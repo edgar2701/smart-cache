@@ -1,0 +1,75 @@
+# Único lugar de versiones del build (PLAN.md §11, T-0.5). Cada bloque indica
+# la fecha de consulta y la fuente. Decisiones y verificaciones: ADR-027.
+# Consultas del 2026-12-11. Un cambio de versión exige repetir la consulta y
+# regenerar gradle/verification-metadata.xml.
+
+[versions]
+# Consulta 2026-12-11: kotlin-gradle-plugin 2.3.21 (última 2.3.x estable) en Maven Central
+# y su marcador en el Gradle Plugin Portal (2.5.0 existe, fuera de la línea 2.3 de R-28).
+kotlin = "2.3.21"
+
+# Consulta 2026-12-11: kotlinx-coroutines-core y -test 1.11.0 (Maven Central, metadatos del artefacto).
+# DM-2: kotlinx-coroutines-test tiene la misma versión que core. Se descarta 1.10.2.
+kotlinx-coroutines = "1.11.0"
+
+# Consulta 2026-12-11: kotlinx-serialization 1.11.0 (V-26). La última publicada
+# es 1.13.0; no se adopta porque V-26 mide 1.11.0 y el plan la fija.
+kotlinx-serialization = "1.11.0"
+
+# Consulta 2026-12-11: at.yawk.lz4:lz4-java 1.15.0 (V-23, última estable).
+lz4-java = "1.15.0"
+
+# Consulta 2026-12-11: Jackson 2 LTS 2.21.9, último parche de la línea 2.21
+# (DM-13, mínimo 2.21). Línea 2.23.0 fuera de LTS.
+jackson2 = "2.21.9"
+
+# Consulta 2026-12-11: Jackson 3 LTS 3.1.9, último parche de la línea 3.1
+# (DM-13, mínimo 3.1). Línea 3.3.0 fuera de LTS.
+jackson3 = "3.1.9"
+
+# Consulta 2026-12-11: opentelemetry-api 1.68.0 (DM-13, mínimo 1.40).
+opentelemetry = "1.68.0"
+
+# Consulta 2026-12-11: JUnit Jupiter 5.14.5 (DM-4, línea 5.14.x) y
+# junit-platform-launcher 1.14.5 (la plataforma que corresponde a JUnit 5.14.5).
+junit = "5.14.5"
+junit-platform = "1.14.5"
+
+# Consulta 2026-12-11: mockk 1.14.13 (última estable, sin sufijo de pre-release).
+mockk = "1.14.13"
+
+# Consulta 2026-12-11: plugin com.diffplug.spotless 8.12.0 y ktlint-cli 1.8.0
+# (última estable de ambos en Maven Central).
+spotless = "8.12.0"
+ktlint = "1.8.0"
+
+# Consulta 2026-12-11: plugin org.jetbrains.kotlinx.kover 0.9.11 (última 0.9.x).
+kover = "0.9.11"
+
+# Consulta 2026-12-11: plugin org.cyclonedx.bom 3.6.1 (DM-42). Se resuelve por el
+# id del plugin en el Gradle Plugin Portal; el artefacto org.cyclonedx:cyclonedx-gradle-plugin
+# 1.4.0 de Maven Central es otra línea y no se usa (ADR-027).
+cyclonedx = "3.6.1"
+
+[libraries]
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
+kotlinx-serialization-protobuf = { module = "org.jetbrains.kotlinx:kotlinx-serialization-protobuf", version.ref = "kotlinx-serialization" }
+lz4-java = { module = "at.yawk.lz4:lz4-java", version.ref = "lz4-java" }
+jackson2-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson2" }
+jackson2-module-kotlin = { module = "com.fasterxml.jackson.module:jackson-module-kotlin", version.ref = "jackson2" }
+jackson3-databind = { module = "tools.jackson.core:jackson-databind", version.ref = "jackson3" }
+jackson3-module-kotlin = { module = "tools.jackson.module:jackson-module-kotlin", version.ref = "jackson3" }
+opentelemetry-api = { module = "io.opentelemetry:opentelemetry-api", version.ref = "opentelemetry" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junit-platform" }
+mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
+ktlint-cli = { module = "com.pinterest.ktlint:ktlint-cli", version.ref = "ktlint" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
+kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }
+cyclonedx = { id = "org.cyclonedx.bom", version.ref = "cyclonedx" }
