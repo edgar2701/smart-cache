@@ -1,5 +1,5 @@
 # ADR-027: Verificación de dependencias de Gradle (SHA-256 y PGP)
-Estado: Propuesto
+Estado: Aceptado de forma condicional (decisión del mantenedor, 2026-12-11). Condición: el punto R-28 para el JAR propio se verifica empíricamente en T-0.6 (ver Decisión, punto 4).
 Fecha: 2026-12-11
 
 ## Contexto / pregunta
@@ -83,11 +83,15 @@ Consecuencias:
 1. PLAN §11 (T-0.5), §9.1 y §14: DM-4 (JUnit 5.14.5), DM-13 (Jackson 2.21.9, Jackson 3.1.9 y OpenTelemetry 1.68.0 cumplen los mínimos), DM-42 (CycloneDX 3.6.1 por `org.cyclonedx.bom`).
 2. R-33: `at.yawk.lz4:lz4-java` 1.15.0 está fijado y su firma se verifica.
 3. Cualquier cambio de versión regenera `gradle/verification-metadata.xml` con el procedimiento de Método, en un home nuevo, y repite la comprobación de firmas.
-4. **Estado Propuesto**: el punto R-28 para el JAR propio sigue pendiente. Se cierra en T-0.6 o T-R.1, cuando exista el módulo, con un consumidor Kotlin 2.3 que use el JAR. Hasta entonces este ADR no está completo.
+4. **Aceptado de forma condicional** (decisión del mantenedor, 2026-12-11). El punto R-28 para el JAR propio se verifica empíricamente en T-0.6, con un consumidor Kotlin 2.3 que use el JAR, cuando exista el módulo. **Tarea responsable: T-0.6.** Es la única excepción a la DoD §0.10.5 registrada en T-0.5 y se aprueba para no bloquear el cierre de T-0.5.
+5. **Aplazamiento a T-0.6 (registrado como desviación del plan):** (a) eliminar las 8 entradas `regex="true"` y sustituirlas por una lista de confianza por componente; (b) regenerar `gradle/verification-metadata.xml` completa al configurar Kover, Spotless y CycloneDX; (c) alinear `kotlin-stdlib` 2.3.20 con el plugin 2.3.21. Hasta entonces, las regex se mantienen y el riesgo queda abierto como se describe en la Desviación 2.
 
 Desviaciones y puntos para el mantenedor:
-1. **Claves obtenidas de servidores de claves públicos**: no se contrastaron con la publicación de cada titular. La huella de cada clave aparece en `trusted-keys`; el mantenedor debe confirmarlas antes de aceptar el ADR.
-2. **Entradas `regex="true"` (8)**: Gradle las genera para grupos de Apache, FasterXML y Squareup (`<trusting>` y `<trusted-key>`). No son `<trusted-artifacts>` y AT-OS13 no las prohíbe literalmente, pero dan confianza a un grupo completo. Decisión del mantenedor.
+1. **Claves obtenidas de servidores de claves públicos, no contrastadas** (riesgo aceptado por el mantenedor, 2026-12-11, opción b). Las 56 huellas de `trusted-keys` se aceptan tal cual para T-0.5. No se han contrastado con las páginas oficiales de cada proyecto. **Críticas para contraste manual** (en T-0.6 o en T-11.1, antes de publicar): Gradle, Kotlin (`org.jetbrains.kotlin`, `org.jetbrains.kotlinx`, `org.jetbrains`), kotlinx (`org.jetbrains.kotlinx`), Valkey/glide (`at.yawk.lz4` y cualquier coordenada de glide o valkey que entre en el catálogo) y Caffeine (`com.github.ben-manes`, cuando entre en el catálogo). No bloquea el cierre de T-0.5.
+2. **Entradas `regex="true"` (8): mantenidas en T-0.5, eliminación en T-0.6.** Gradle las genera para los grupos de Apache, FasterXML, Squareup, JetBrains, JUnit y ajalt (`<trusting>` y `<trusted-key>`). Intentar quitarlas en T-0.5 hace fallar `./gradlew help`: con `verify-signatures=true`, Gradle comprueba la firma remota de cada artefacto firmado aunque no tenga `<pgp>` en la metadata. Fallan 81 artefactos del classpath de plugins (48 componentes), que solo estaban aceptados por 6 claves de grupos enteros (`3D12CA2A` fasterxml/jackson/woodstox, `66B50994` squareup, `9EB80E92` apache, `3A387D43` apache maven, `C2148900` jetbrains intellij deps, `85911F42` junit). **Tarea responsable: T-0.6**, junto con la regeneración completa de la metadata (Desviación 3).
+   - **Riesgo aceptado:** confianza en grupos enteros (Apache, FasterXML, Squareup, JetBrains, JUnit) en lugar de artefactos concretos; menor granularidad de confianza en la cadena de suministro de build. Se acepta mientras T-0.6 no lo cierre.
+   - AT-OS13 no prohíbe estas entradas de forma literal (no son `<trusted-artifacts>` con comodines), pero el criterio de mínima confianza del plan sí se incumple hasta T-0.6.
+   - Además, quedan 28 entradas de grupo sin `name`/`version` y 5 `trusting` sin regex. Se registran y se acotan en T-0.6 si su alcance no está justificado.
 3. **Sonda temporal**: la metadata se generó con una tarea que copia las librerías del catálogo, retirada después. Kover, Spotless y CycloneDX no se ejecutan en T-0.5; su cierre transitivo en ejecución no está. T-0.6 debe regenerar la metadata al configurarlos.
 4. **Cinco POM sin `<sha256>`**: Gradle los registró solo con `<pgp>`. Se añadió su SHA-256 calculado sobre el archivo de la caché de Gradle, comparado con el mismo POM de Maven Central (coinciden). El atributo `origin` lo indica.
 5. **Seis `trusted-key` por grupo añadidas a mano**: las firmas de esas seis entradas usan claves que Gradle no declaraba en `trusted-keys`. Se declaran con el grupo del componente que firman.
