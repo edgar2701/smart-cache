@@ -1,5 +1,5 @@
 # ADR-031: Excepción temporal a G0 mientras el repositorio es privado
-Estado: Propuesto
+Estado: Aceptado
 Fecha: 2026-12-10
 Ámbito: T-0.2 (GATE G0) y las tareas que dependen de él en cadena (T-0.3 a T-0.9). No cambia ninguna decisión de PLAN §14 ni la forma de la protección de `main` (ADR-008).
 
@@ -57,4 +57,4 @@ Entorno: macOS, `gh` CLI autenticado con la cuenta del mantenedor, plan gratuito
 
 6. **Riesgo aceptado.** Mientras el repositorio sea privado, un `push` directo a `develop` o a `main` no queda bloqueado técnicamente. Lo impide el proceso de la decisión 3.
 
-7. **Revisión.** Este ADR pasa a **Aceptado** cuando el mantenedor lo apruebe. Hasta entonces no se abre ningún PR de T-0.3 a T-0.9.
+7. **Revisión.** Este ADR está **Aceptado** desde el 2026-12-10, por decisión del mantenedor. Los PR de T-0.3 a T-0.9 pueden abrirse a partir de la fusión de este ADR en `develop`.
