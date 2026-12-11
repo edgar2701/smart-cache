@@ -50,6 +50,7 @@
    - **Ejecutor de spikes**: una persona, con `valkey-server` real. Entrega el ADR con método, entorno y datos medidos (§11, Fase 1). No es un agente.
 3. **Puertas humanas**: (a) antes de cada commit, el mantenedor confirma mensaje, `Signed-off-by` y correo `noreply`; (b) antes de cada PR, el mantenedor confirma que el PR se abre; (c) cualquier acción en GitHub (crear repo, *push*, PR, *merge*, cambiar ajustes) la confirma el mantenedor en el momento. La aprobación de un PR anterior no sirve para el siguiente.
 5. **Ramas**. `develop` es la rama de integración: cada PR de tarea tiene como base `develop`. `main` no recibe merges durante el desarrollo; el cierre de 0.1.0 es un único PR `develop` → `main`, que el mantenedor revisa como último paso. La protección de `develop` se decide en T-0.2 (el ruleset de §2 es para `main`).
+6. **Visibilidad del repositorio**. El repositorio es **privado** durante el desarrollo (T-0.1 a T-11.x). Se hace **público** solo al abrir el PR final `develop` → `main`, para que el revisor externo (IA gratuita, solo repositorios públicos) pueda revisarlo. Antes de ese cambio, el mantenedor confirma que no hay datos personales ni secretos en el historial (`git log --format='%ae %ce'` solo con `@users.noreply.github.com` y el escaneo de AT-OS10). El cambio de visibilidad es una acción del mantenedor en GitHub, no de un rol.
 4. **Un rol no cambia el plan**. Si un contrato, símbolo o constante no encaja, abre un issue `plan-defect` (§0.11). Si un spike contradice el plan, rige §0.4.
 
 ---
