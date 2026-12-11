@@ -1,5 +1,5 @@
 # ADR-014: Uso nominativo de «Valkey» en artefactos
-Estado: Propuesto
+Estado: Aceptado
 Fecha: 2026-12-10
 
 ## Contexto / pregunta
