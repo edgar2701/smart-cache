@@ -1,5 +1,5 @@
 # ADR-004: Java mínimo por módulo, JUnit 5 vs 6 y matriz de CI
-Estado: Propuesto
+Estado: Aceptado
 Fecha: 2026-12-11
 
 ## Contexto / pregunta
@@ -25,9 +25,9 @@ Entorno: macOS, `curl` del sistema.
 - Guía de JUnit 6.1.3: «JUnit requires Java 17 (or higher) at runtime.» Confirma la premisa de DM-4 para 6.1.x.
 - Guía de JUnit 5.14.5: «JUnit 5 requires Java 8 (or higher) at runtime.» Las guías 5.14.1, 5.14.2 y 5.14.3 dicen lo mismo.
 - Consecuencia para la matriz JDK 11/17/21 de DM-4: JUnit 5.14.x puede ejecutarse en JDK 11; JUnit 6.1.x no puede ejecutarse en JDK 11.
-- **Pendiente:** la URL de la guía no aparece en este ADR. AT-OS10 solo permite en `.md` los dominios de su lista, y el dominio de la guía no está. Sin esa URL, el Método no es reproducible por un tercero, así que este ADR queda en **Propuesto**. Para pasarlo a Aceptado, el mantenedor debe decidir una de estas opciones: ampliar la lista de dominios de AT-OS10 o aceptar otra fuente permitida.
+- Fuentes citadas en el Método: `docs.junit.org` está en la lista de AT-OS10 para `.md` desde el 2026-12-11 (decisión del mantenedor, nota de AT-OS10).
 
 ## Decisión y consecuencias (secciones de PLAN.md afectadas)
 1. JUnit Jupiter 5.14.x (DM-4). La matriz de CI es JDK 11, 17 y 21, con jackson3 solo en 17 y 21 (AT-OS08, DM-4).
 2. Java 11 para el bytecode de `smart-cache-jackson2` (DM-5), la misma cadena de toolchain y CI que el núcleo.
-3. Este ADR no pasa a Aceptado hasta que el punto «Pendiente» del Resultado esté resuelto.
+3. Aceptado el 2026-12-11, con el Método completo y reproducible.
