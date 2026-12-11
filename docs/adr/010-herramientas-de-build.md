@@ -45,3 +45,7 @@ Entorno: macOS, `curl` del sistema.
 2. No se adoptan Dokka (la documentación de la API se genera con `javadoc`), el plugin `com.vanniktech.maven.publish` (la publicación usa `maven-publish` + `signing`) ni JMH (DM-3).
 3. Consecuencias en PLAN §11: T-11.1 pasa a L por el uso de `maven-publish` + `signing`; el SBOM CycloneDX y la atestación de procedencia van en `release.yml` (T-11.2, ADR-028).
 4. Las versiones de los plugins las fija T-0.5 en `gradle/libs.versions.toml`, con la discrepancia de CycloneDX indicada arriba.
+
+## Pendiente (enmienda 2026-12-11)
+- La tabla de alternativas no registra ninguna alternativa para Spotless + ktlint ni para la validación ABI, y la plantilla exige ≥ 2. Deuda registrada en PLAN §11, T-0.6, punto 7. Hasta completarla, la sección de alternativas de este ADR está incompleta.
+- La discrepancia de CycloneDX (3.6.1 frente a 1.4.0) quedó resuelta en T-0.5: se usa el plugin `org.cyclonedx.bom` en 3.6.1 (`gradle/libs.versions.toml`, ADR-027).
