@@ -5,5 +5,8 @@
 | ADR | Tema | Estado |
 |---|---|---|
 | [ADR-000](000-nombre-y-colisiones.md) | Nombre del proyecto y colisiones conocidas | Aceptado |
+| [ADR-004](004-java-minimo-junit-y-matriz.md) | Java mínimo por módulo, JUnit 5 vs 6 y matriz de CI | Aceptado |
+| [ADR-009](009-aprobacion-kotlinx-coroutines-test.md) | Aprobación de kotlinx-coroutines-test (DM-2) | Aceptado |
+| [ADR-010](010-herramientas-de-build.md) | Herramientas de build (DM-3 y DM-42) | Aceptado |
 | [ADR-014](014-uso-nominativo-valkey.md) | Uso nominativo de «Valkey» en artefactos | Aceptado |
 | [ADR-031](031-excepcion-g0-repo-privado.md) | Excepción temporal a G0 mientras el repositorio es privado | Aceptado |
