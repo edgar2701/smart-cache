@@ -1333,7 +1333,7 @@ jobs:
       - uses: actions/checkout@v4   # se fija por SHA en T-0.9
         with:
           persist-credentials: false
-      - run: echo "T-0.1 placeholder: el job ci existe y es requerido; el build real entra en T-0.9"
+      - run: 'echo "T-0.1 placeholder: el job ci existe y es requerido; el build real entra en T-0.9"'
 ```
 
 **`.gitignore` mínimo (T-0.1)**, lo que T-0.1 cita como «lista en Anexo C»:
