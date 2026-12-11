@@ -19,7 +19,7 @@ Fecha de las consultas: 2026-12-10 (fecha local).
 
 1. Búsqueda web «LF Projects trademark policy Valkey nominative use third party products» y «Valkey trademark usage guidelines LF Projects». No devolvieron una guía de uso específica de Valkey.
 2. Lectura de la política de marca de LF Projects, LLC: https://lfprojects.org/policies/trademark-policy (consulta de 2026-12-10). Las reglas siguientes son un resumen propio; el texto original está en esa URL.
-3. Referencias encontradas, sin validar: aviso «Valkey and the Valkey logo are trademarks of LF Projects, LLC» (sitio de Valkey, según resultado de búsqueda); registro «VALKEY» de LF Projects, LLC con fecha 2026-02-10 según https://trademarkdir.com/trademark/valkey-98472245 (agregador, no comprobado en la base de datos de la USPTO).
+3. Referencias encontradas, sin validar: aviso «Valkey and the Valkey logo are trademarks of LF Projects, LLC» (sitio de Valkey, según resultado de búsqueda); un registro «VALKEY» de LF Projects, LLC citado por un agregador de marcas no verificado (enlace retirado; no se usa como fuente).
 
 ## Resultado
 Reglas concretas encontradas en la política de LF Projects (resumen; el texto original está en la URL del Método):
