@@ -1,0 +1,13 @@
+name: ci
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4   # se fija por SHA en T-0.9
+        with:
+          persist-credentials: false
+      - run: echo "T-0.1 placeholder: el job ci existe y es requerido; el build real entra en T-0.9"
