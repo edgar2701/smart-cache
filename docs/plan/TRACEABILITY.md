@@ -33,7 +33,7 @@ Este archivo es **derivado**: se genera a partir de las columnas *Dueña* y *REQ
 | REQ-016 Esquema del DTO en la clave y despliegue gradual. | AT-S05, AT-S06, AT-S08, IT-07, IT-09 | INV-I9 |
 | REQ-017 *Heartbeat* periódico por instancia. | AD-05, AT-D09 | — |
 | REQ-018 L1 acotado por entradas y por peso. | AT-K12, AT-K20, AT-N06 | — |
-| REQ-019 Normas open source. | AT-DOC01, AT-OS01, AT-OS02, AT-OS04, AT-OS05, AT-OS06, AT-OS07, AT-OS10 | — |
+| REQ-019 Normas open source. | AT-DOC01, AT-OS01, AT-OS02, AT-OS04, AT-OS05, AT-OS06, AT-OS07, AT-OS10, AT-OS17 | — |
 | REQ-020 Protección del repositorio activa antes de la Fase 1. | AT-OS03, AT-OS05, AT-OS09, AT-OS11 | — |
 | REQ-021 Cobertura. | AT-COV01 | — |
 | REQ-022 Compatibilidad de bytecode y JDK. | AT-M09, AT-OS08 | — |
@@ -53,7 +53,7 @@ Este archivo es **derivado**: se genera a partir de las columnas *Dueña* y *REQ
 | REQ-036 Cortacircuitos de L2. | AT-B01, AT-B02, IT-11, UT-BREAKER | — |
 | REQ-037 Aislamiento por namespace. | AT-C01, IT-10 | — |
 | REQ-038 Robustez del canal frente a mensajes manipulados. | AD-05b, AT-D11, AT-D17, AT-D18, AT-D19, AT-D19b, AT-D22, UT-FUZZ-WIRE | INV-I10 |
-| REQ-039 Cadena de suministro y publicación verificable. | AT-OS11, AT-OS12, AT-OS13 | — |
+| REQ-039 Cadena de suministro y publicación verificable. | AT-OS11, AT-OS12, AT-OS13, AT-OS16, AT-OS17 | — |
 | REQ-040 Contrato real automatizado y plataformas. | AT-OS14, AT-OS15, CT-BUS-VKR, CT-L2-VKR | — |
 
 Pruebas sin REQ propio (apoyo, siempre dentro de una tarea): las `UT-*` con REQ `—` en ACCEPTANCE §13. Cada prueba citada en un criterio de PLAN §10 lleva ese REQ en ACCEPTANCE (comprobado por el script).
@@ -84,7 +84,7 @@ INV-I1 se apoya además en UT-TRACKER (T-4.2) e INV-I6 en UT-SINGLEFLIGHT (T-2.3
 | T-0.2 | AT-OS03, AT-OS05 |
 | T-0.3 | AT-OS01, AT-OS06, AT-OS07, AT-OS12 |
 | T-0.5 | AT-OS13 |
-| T-0.6 | AT-M06, AT-M09 |
+| T-0.6 | AT-M06, AT-M09, AT-OS16, AT-OS17 |
 | T-0.7 | UT-RED-TAG |
 | T-0.8a | AT-M01, AT-M02, AT-M03, AT-M04, AT-M05, AT-M07, AT-M11 |
 | T-0.8b | AT-M08, AT-M10, AT-M12, AT-OS02, AT-S01 |
