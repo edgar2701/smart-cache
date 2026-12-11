@@ -1,0 +1,76 @@
+# Contributing to smart-cache
+
+Thank you for your interest in smart-cache. This document explains how to propose a change and what the project requires for every commit.
+
+## Before you start
+
+- Read [PLAN.md](PLAN.md). It is the design plan, and it defines the task IDs (`T-x.y`) used in commit messages.
+- For a bug or a feature idea, open an issue with the matching template first.
+- For a defect in the plan itself, use the *plan defect* issue template. It asks for the cited section.
+- Report security problems privately, as described in [SECURITY.md](SECURITY.md). Do not open a public issue for them.
+
+## Developer Certificate of Origin (DCO)
+
+smart-cache uses the [Developer Certificate of Origin 1.1](https://developercertificate.org/). By signing off a commit you certify that you wrote the change, or that you have the right to submit it under the Apache-2.0 license of this project.
+
+Every commit must contain a `Signed-off-by` trailer with your name and email address:
+
+```
+Signed-off-by: Your Name <ID+USERNAME@users.noreply.github.com>
+```
+
+Git adds the trailer when you pass `-s` (`--signoff`):
+
+```
+git commit -s -m "docs(oss): explain DCO [T-0.3]"
+```
+
+### Using a privacy email address
+
+Use the GitHub no-reply address for your account in commits. It has the form `ID+USERNAME@users.noreply.github.com`, and GitHub shows it in *Settings → Emails* when *Keep my email addresses private* is enabled. Set it for this repository with:
+
+```
+git config user.email "ID+USERNAME@users.noreply.github.com"
+```
+
+### Fixing a missing sign-off
+
+If a commit lacks `Signed-off-by`:
+
+- **Last commit only:** amend it with the sign-off added:
+
+  ```
+  git commit --amend -s --no-edit
+  ```
+
+- **Several commits:** rebase them onto the base branch and add the sign-off to each one:
+
+  ```
+  git rebase --signoff origin/develop
+  ```
+
+  Then push the branch again with `git push --force-with-lease`. Only force-push your own branch, and never a branch that other people are working on.
+
+### Status of the DCO check
+
+The DCO check is not yet a required status check on this repository. Until it is, maintainers verify the `Signed-off-by` trailer of every commit by hand before merging (see [MAINTAINERS.md](MAINTAINERS.md)). Please sign off your commits anyway.
+
+## Workflow
+
+1. Create a branch from `develop`.
+2. Make a focused change. Each pull request should implement one task from PLAN.md.
+3. Use Conventional Commits with the task ID: `<type>(<module>): <summary> [T-x.y]`.
+4. Open a pull request against `develop`. The pull request template lists the definition of done; complete every item.
+5. Wait for the `ci` check to pass. Maintainers merge with squash merge, and the final commit message keeps the `Signed-off-by` trailer.
+
+`main` does not receive merges during development.
+
+## Code and license
+
+- Every source file starts with an `SPDX-License-Identifier: Apache-2.0` header.
+- Public API documentation (KDoc and Javadoc) is written in English.
+- Do not commit secrets, credentials, personal data or local file paths.
+
+## Code of conduct
+
+Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
