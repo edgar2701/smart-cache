@@ -17,7 +17,7 @@ B. **JUnit Jupiter 6.1.x (descartada).** Según la guía, requiere Java 17 o sup
 ## Método
 Fuentes de la decisión: PLAN §14, DM-4 **DECIDIDA** (5.14.x, decidido por el mantenedor) y DM-5 **DECIDIDA** (Java 11 para jackson2).
 
-Comprobación externa, consulta del 2026-12-11 (fecha local): lectura de la guía de usuario de JUnit del proyecto JUnit con `curl`, versiones 5.14.5 y 6.1.3.
+Comprobación externa, consulta del 2026-12-11 (fecha local): lectura de la guía de usuario de JUnit con `curl -sL`, versiones 6.1.3 (https://docs.junit.org/6.1.3/overview.html) y 5.14.5 (https://docs.junit.org/5.14.5/overview.html).
 
 Entorno: macOS, `curl` del sistema.
 
