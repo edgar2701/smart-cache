@@ -4,3 +4,4 @@
 
 | ADR | Tema | Estado |
 |---|---|---|
+| [ADR-031](031-excepcion-g0-repo-privado.md) | Excepción temporal a G0 mientras el repositorio es privado | Aceptado |
