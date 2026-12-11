@@ -1,0 +1,97 @@
+# ADR-027: Verificación de dependencias de Gradle (SHA-256 y PGP)
+Estado: Propuesto
+Fecha: 2026-12-11
+
+## Contexto / pregunta
+T-0.5 (PLAN.md §11) fija las versiones en `gradle/libs.versions.toml`, genera el wrapper con `distributionSha256Sum` y deja la verificación de dependencias y plugins en modo estricto (AT-OS13). Quedan tres preguntas abiertas que el plan marca como **[VERIFICAR]**:
+
+1. ¿Qué hace Gradle con `verify-signatures=true` cuando un artefacto no tiene firma: falla, avisa o lo acepta por SHA-256?
+2. ¿Se consume el build desde Kotlin 2.3 (R-28), en lugar de Kotlin 2.4?
+3. ¿Qué versión de `assertThrows` reificado y de CycloneDX se usa (PLAN §9.1, §14 DM-42)?
+
+## Alternativas evaluadas (≥ 2) y criterios
+Criterios: que un artefacto alterado falle, que el build sea reproducible, que no haya claves ignoradas (AT-OS13 lo prohíbe) y que no se publiquen datos personales (AT-OS10).
+
+A. **Solo SHA-256** (sin `verify-signatures`). Descartada: no comprueba la firma del autor, y AT-OS13 exige `verify-signatures=true`.
+
+B. **SHA-256 para todo, PGP con llavero local y `trusted-keys` explícitas (elegida).** `gradle/verification-metadata.xml` con `verify-metadata` y `verify-signatures` en `true`; las claves públicas de los firmantes van en `gradle/verification-keyring.keys`; los artefactos sin firma publicada se aceptan por SHA-256 y figuran en `docs/unsigned-dependencies.md`.
+
+C. **Dejar que Gradle descargue las claves durante la generación.** Descartada: en la primera generación, Gradle no obtuvo 11 claves y añadió `<ignored-keys>` de forma automática; AT-OS13 prohíbe esa entrada.
+
+D. **Aceptar `<ignored-keys>` como estado por defecto de Gradle.** Descartada por AT-OS13.
+
+## Método
+Entorno: macOS (Darwin), JDK 21 (OpenJDK 21.0.13 de Homebrew) para el toolchain y para el propio Gradle, Gradle 9.9.4 en el wrapper, Kotlin Gradle plugin 2.3.21. Sin Valkey (no aplica a T-0.5).
+
+Consulta de versiones del 2026-12-11 contra Maven Central (`maven-metadata.xml`) y el Gradle Plugin Portal (marcadores de plugin). Para cada versión elegida se comprobó que el POM o el JAR existe. Versiones descartadas y motivo:
+
+| Componente | Versión elegida | Fuente | Nota |
+|---|---|---|---|
+| Gradle (wrapper) | 9.9.4 | Versión estable actual según la API de versiones oficial de Gradle | SHA-256 del ZIP descargado = `.sha256` oficial (`b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b`). Generado con Gradle 9.9.2 del sistema: `gradle wrapper --gradle-version 9.9.4 --gradle-distribution-sha256-sum …` |
+| Kotlin (plugin, stdlib) | 2.3.21 | Maven Central y portal | Última 2.3.x estable. 2.3.21-RC y 2.3.21-RC2 no se usan. 2.5.0 existe y queda fuera de R-28 |
+| kotlinx-coroutines-core y -test | 1.11.0 | Maven Central | DM-2: el test tiene la misma versión que el core. Se descarta 1.10.2 (última de la línea 1.10) para evitar mezclar versiones; V-7 ya vio 1.11.0 como estable |
+| kotlinx-serialization-json y -protobuf | 1.11.0 | V-26 | Existe 1.13.0; no se adopta porque V-26 mide 1.11.0 y el plan lo fija |
+| lz4-java | 1.15.0 | V-23 | Última estable |
+| Jackson 2 (databind, module-kotlin) | 2.21.9 | Maven Central | Último parche de la línea LTS 2.21 (DM-13). 2.23.0 no es LTS |
+| Jackson 3 (databind, module-kotlin) | 3.1.9 | Maven Central | Último parche de la línea LTS 3.1 (DM-13). 3.3.0 no es LTS |
+| OpenTelemetry API | 1.68.0 | Maven Central | DM-13 exige ≥ 1.40 |
+| JUnit Jupiter, BOM | 5.14.5 | Maven Central | DM-4 (línea 5.14.x) |
+| junit-platform-launcher | 1.14.5 | Maven Central | Plataforma que corresponde a JUnit 5.14.5 |
+| mockk | 1.14.13 | Maven Central | Última estable; V-7 registra 1.14.12 |
+| Spotless (plugin `com.diffplug.spotless`) | 8.12.0 | Maven Central y portal | DM-3 |
+| ktlint (`com.pinterest.ktlint:ktlint-cli`) | 1.8.0 | Maven Central | Lo usa Spotless. No se añade el plugin `org.jlleitschuh` (ver Desviaciones) |
+| Kover (plugin `org.jetbrains.kotlinx.kover`) | 0.9.11 | Maven Central y portal | |
+| CycloneDX (plugin `org.cyclonedx.bom`) | 3.6.1 | Gradle Plugin Portal | Resuelve la discrepancia del plan: el artefacto `org.cyclonedx:cyclonedx-gradle-plugin` de Maven Central está en la serie 1.4.0 y no se usa |
+
+Generación de la metadata: `./gradlew --write-verification-metadata pgp,sha256 help`, con dos cambios de método descritos en Desviaciones: una tarea temporal que copia todas las librerías del catálogo (para que entren en la metadata) y ejecución con `--rerun-tasks` en un `GRADLE_USER_HOME` nuevo. Las claves públicas se obtuvieron por ID largo de servidores de claves públicos, se importaron con gpg y se guardaron sin identidades (UID), de modo que el llavero no contiene datos personales.
+
+Spike (`[VERIFICAR]` de T-0.5): en un directorio temporal fuera del repositorio se creó un repositorio Maven local con un artefacto `com.example:unsigned:1.0` sin `.asc`, y un proyecto Gradle 9.9.4 desechable con `verify-metadata=true` y `verify-signatures=true`. Se ejecutó `resolve` de ese artefacto con tres metadatas:
+
+- A: entrada SHA-256 correcta, sin firma.
+- A′: entrada SHA-256 con un valor incorrecto.
+- B: sin entrada para el artefacto.
+
+Comprobación R-28: se compiló un fuente de prueba con `languageVersion` y `apiVersion` = 2.3 y verificación activa, contra los JAR reales de `libs.versions.toml`: kotlinx-coroutines-core 1.11.0, kotlinx-serialization-json y -protobuf 1.11.0 (con `ProtoBuf` y `@OptIn`), lz4-java 1.15.0, jackson-module-kotlin 2.21.9 y 3.1.9, opentelemetry-api 1.68.0.
+
+Comprobación `assertThrows` reificado: se compilaron `assertThrowsReified` (wrapper inline reificado de `Assertions.assertThrows`) y `assertThrowsSuspend` (forma del Anexo A, con bloque `suspend`) contra junit-jupiter-api 5.14.5 y Kotlin 2.3.21.
+
+## Resultado
+Spike (comportamiento de Gradle con `verify-signatures=true`):
+
+| Caso | Resultado |
+|---|---|
+| A: artefacto sin firma y entrada SHA-256 correcta | **Acepta** por SHA-256, sin aviso |
+| A′: SHA-256 incorrecto | **Falla** (`Dependency verification failed`) |
+| B: artefacto sin entrada | **Falla** (`Dependency verification failed`) |
+
+El comportamiento coincide con el plan: un artefacto sin firma se acepta solo por SHA-256. Caso observado en el proyecto real: un artefacto con `.asc` cuya clave no está en el llavero ni se puede descargar **falla** (`Key … couldn't be found in local key file or remote key servers`). Gradle no lo acepta por SHA-256 en ese caso, y por eso las claves se incluyen en el llavero.
+
+Metadata final (`gradle/verification-metadata.xml`, 1498 líneas): 205 componentes, 333 artefactos, 333 con SHA-256, 9 con `<pgp>` registrado, 56 entradas en `trusted-keys`, 0 `<ignored-keys>`, 0 `<trusted-artifacts>`. `gradle/verification-keyring.keys`: 56 claves públicas sin identidades.
+
+Artefactos sin firma publicada (comprobado con petición `HEAD` al `.asc` del nombre canónico en Maven Central y en el Gradle Plugin Portal, 2026-12-11): 8 archivos de 5 coordenadas, listados en `docs/unsigned-dependencies.md`. Ocho artefactos que tenían otro nombre en la metadata sí tienen `.asc` con su nombre canónico y se verifican por firma.
+
+Verificación de build:
+- `./gradlew help` con verificación activa, en un `GRADLE_USER_HOME` nuevo: BUILD SUCCESSFUL.
+- Con la sonda y `--rerun-tasks`: BUILD SUCCESSFUL. Con un SHA-256 de `jackson-databind` 2.21.9 alterado: falla, lo que demuestra que la verificación de las librerías está activa.
+- R-28 (consumo desde Kotlin 2.3 de las librerías del catálogo): compila. **Pendiente**: el consumo del JAR propio de smart-cache, que no existe hasta T-0.6/T-R.1.
+- `assertThrows` reificado: compila con JUnit 5.14.5 y Kotlin 2.3.21. El comportamiento en ejecución se prueba en T-R.1.
+
+## Decisión y consecuencias (secciones de PLAN.md afectadas)
+Decisión: opción B. Versiones de la tabla anterior. Gradle 9.9.4 con `distributionSha256Sum`. Kotlin 2.3.21 con `languageVersion` y `apiVersion` 2.3. Verificación estricta con llavero local.
+
+Consecuencias:
+1. PLAN §11 (T-0.5), §9.1 y §14: DM-4 (JUnit 5.14.5), DM-13 (Jackson 2.21.9, Jackson 3.1.9 y OpenTelemetry 1.68.0 cumplen los mínimos), DM-42 (CycloneDX 3.6.1 por `org.cyclonedx.bom`).
+2. R-33: `at.yawk.lz4:lz4-java` 1.15.0 está fijado y su firma se verifica.
+3. Cualquier cambio de versión regenera `gradle/verification-metadata.xml` con el procedimiento de Método, en un home nuevo, y repite la comprobación de firmas.
+4. **Estado Propuesto**: el punto R-28 para el JAR propio sigue pendiente. Se cierra en T-0.6 o T-R.1, cuando exista el módulo, con un consumidor Kotlin 2.3 que use el JAR. Hasta entonces este ADR no está completo.
+
+Desviaciones y puntos para el mantenedor:
+1. **Claves obtenidas de servidores de claves públicos**: no se contrastaron con la publicación de cada titular. La huella de cada clave aparece en `trusted-keys`; el mantenedor debe confirmarlas antes de aceptar el ADR.
+2. **Entradas `regex="true"` (8)**: Gradle las genera para grupos de Apache, FasterXML y Squareup (`<trusting>` y `<trusted-key>`). No son `<trusted-artifacts>` y AT-OS13 no las prohíbe literalmente, pero dan confianza a un grupo completo. Decisión del mantenedor.
+3. **Sonda temporal**: la metadata se generó con una tarea que copia las librerías del catálogo, retirada después. Kover, Spotless y CycloneDX no se ejecutan en T-0.5; su cierre transitivo en ejecución no está. T-0.6 debe regenerar la metadata al configurarlos.
+4. **Cinco POM sin `<sha256>`**: Gradle los registró solo con `<pgp>`. Se añadió su SHA-256 calculado sobre el archivo de la caché de Gradle, comparado con el mismo POM de Maven Central (coinciden). El atributo `origin` lo indica.
+5. **Seis `trusted-key` por grupo añadidas a mano**: las firmas de esas seis entradas usan claves que Gradle no declaraba en `trusted-keys`. Se declaran con el grupo del componente que firman.
+6. **`gradle/verification-keyring.keys`** no figura en el plan. Es el mecanismo que Gradle usa para resolver claves sin red; sin él, las firmas quedan sin comprobar.
+7. **ktlint** entra por Spotless (`ktlint-cli` 1.8.0) y no con el plugin `org.jlleitschuh`, que el plan no nombra.
+8. **Alineación de Kotlin stdlib**: `kotlinx-coroutines` 1.11.0 pide `kotlin-stdlib` 2.2.20 y el grafo resuelve 2.3.20. T-0.6 debe alinear la stdlib con el plugin 2.3.21.
+9. **`spikes/` y `examples/`** no existen; sus comprobaciones condicionales no aplican todavía.
