@@ -47,7 +47,7 @@ Entorno: macOS, `gh` CLI autenticado con la cuenta del mantenedor, plan gratuito
       git rev-list origin/develop..HEAD | while read -r c; do git show -s --format=%B "$c" | grep -q '^Signed-off-by: ' || echo "FALTA DCO: $c"; done
       ```
       Sin salida = correcto. Sustituye a la parte de DCO del punto 9 de §0.10 hasta que el check `DCO` sea requerido.
-   e. Correos: `git log --format='%ae %ce' origin/develop..HEAD` solo puede mostrar `@users.noreply.github.com` (criterio de T-0.1).
+   e. Correos: `git log --format='%ae %ce' origin/develop..HEAD` solo puede mostrar `@users.noreply.github.com` en autor y committer, salvo `noreply@github.com` en el committer de los squash que GitHub hace desde la web (enmienda 2026-12-11; criterio de T-0.1 y AT-OS10).
    f. No se hace force-push a `develop` ni a una rama que ya tenga PR abierto.
    g. Por instrucción del mantenedor (2026-12-10), la confirmación de cada commit local de §0.12, punto 3 a, se sustituye por la confirmación de cada PR (punto 3 b). Los commits locales en la rama de la tarea los hace el orquestador.
 
@@ -58,3 +58,13 @@ Entorno: macOS, `gh` CLI autenticado con la cuenta del mantenedor, plan gratuito
 6. **Riesgo aceptado.** Mientras el repositorio sea privado, un `push` directo a `develop` o a `main` no queda bloqueado técnicamente. Lo impide el proceso de la decisión 3.
 
 7. **Revisión.** Este ADR está **Aceptado** desde el 2026-12-10, por decisión del mantenedor. Los PR de T-0.3 a T-0.9 pueden abrirse a partir de la fusión de este ADR en `develop`.
+
+## Enmienda 2026-12-11: incidencias registradas
+La decisión no cambia. Se registran las incidencias que la auditoría externa encontró en T-0.1 a T-0.5, sin reescribir historia.
+
+1. **Commits directos en `develop` sin PR** (R-68). `115c8cc` y `86d2d51` (CI de T-0.1) y `cf8fd47` y `5b0bdd9` (PLAN §0.12, ramas y visibilidad). El PR #1 se cerró sin fusionar. T-0.1 solo permitía un push directo (el commit inicial). Estado: incidencia abierta; se revisa en el PR final `develop` → `main` y antes del cambio a público.
+2. **Correo de committer** (R-69). Los squash desde la web dejan `noreply@github.com`. Se acepta como excepción de la plataforma (punto 3e). Estado: enmienda aprobada; falta ejecutarla en T-0.9.
+3. **Control 3c sin efecto** (R-67). `ci.yml` solo ejecuta un `echo`, así que «ci en verde» no verifica nada. Se corrige en T-0.6, primer paso.
+4. **Aplazamientos de ADR-027** a T-0.6 (R-64, R-65, R-66, R-28). Quedan en PLAN §11, fila T-0.6.
+
+Los issues `plan-defect` (§0.11) de estas desviaciones aún no están abiertos: requieren confirmación del mantenedor en el momento (§0.12, punto 3).
