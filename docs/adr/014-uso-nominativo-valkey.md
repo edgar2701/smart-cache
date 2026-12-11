@@ -18,11 +18,11 @@ C. **Mantener el nombre y pedir confirmación escrita a LF Projects** antes de d
 Fecha de las consultas: 2026-12-10 (fecha local).
 
 1. Búsqueda web «LF Projects trademark policy Valkey nominative use third party products» y «Valkey trademark usage guidelines LF Projects». No devolvieron una guía de uso específica de Valkey.
-2. Lectura de la política de marca de LF Projects, LLC: https://lfprojects.org/policies/trademark-policy (consulta de 2026-12-10). Se pidió citar literalmente las reglas sobre referencias, terceros, uso referencial y avisos.
+2. Lectura de la política de marca de LF Projects, LLC: https://lfprojects.org/policies/trademark-policy (consulta de 2026-12-10). Las reglas siguientes son un resumen propio; el texto original está en esa URL.
 3. Referencias encontradas, sin validar: aviso «Valkey and the Valkey logo are trademarks of LF Projects, LLC» (sitio de Valkey, según resultado de búsqueda); registro «VALKEY» de LF Projects, LLC con fecha 2026-02-10 según https://trademarkdir.com/trademark/valkey-98472245 (agregador, no comprobado en la base de datos de la USPTO).
 
 ## Resultado
-Reglas concretas encontradas en la política de LF Projects (texto citado o resumido):
+Reglas concretas encontradas en la política de LF Projects (resumen; el texto original está en la URL del Método):
 - Uso como adjetivo seguido del nombre genérico («a trademark should be used only as an adjective followed by the generic name/noun»). No en plural ni en posesivo.
 - «A trademark should not be used as part of your product name.» Regla que afecta a `smart-cache-valkey`.
 - Compatibilidad: se permite la forma «<producto> compatible with <marca>» si es exacta y no crea confusión. El uso no puede dar a entender que LF Projects patrocina o respalda el producto. La forma «<marca> by <empresa>» es incorrecta.
@@ -33,11 +33,11 @@ Reglas concretas encontradas en la política de LF Projects (texto citado o resu
 
 No se encontró: una guía de uso específica de Valkey, ni una regla de logotipo de Valkey.
 
-Conclusión de V-15: la regla de nombre de producto contradice el nombre `smart-cache-valkey` de DM-10. El texto de la descripción nominativa («compatible with Valkey») sí es conforme. Esta ADR no decide el cambio de nombre: se somete al mantenedor (PLAN §0.4). Por eso queda en **Propuesto**.
+Conclusión de V-15: la regla de nombre de producto contradice el nombre `smart-cache-valkey` de DM-10. El texto de la descripción nominativa («compatible with Valkey») sí es conforme. La contradicción se sometió al mantenedor (PLAN §0.4).
 
 ## Decisión y consecuencias (secciones de PLAN.md afectadas)
-Pendiente de decisión del mantenedor entre A, B y C. Mientras tanto:
+**Decidido por el mantenedor (2026-12-10): alternativa A.** Se mantiene `smart-cache-valkey` (DM-10 sin cambios). Se acepta el riesgo de que la regla de nombre de producto de la política de LF Projects no se cumpla literalmente. No se pide confirmación escrita a LF Projects en este momento. Consecuencias:
 1. La documentación usa «Valkey» solo como adjetivo y con la forma «compatible with Valkey» (PLAN §12).
 2. El aviso de marca de PLAN §12 se publica en el README (texto exacto).
-3. Ningún archivo nuevo usará «Valkey» como parte de un nombre de producto hasta que esta ADR se acepte.
-4. Secciones de PLAN afectadas si se elige B: §5 (nombre de artefacto), §12 y §14 (DM-10). Si se elige A o C, DM-10 se mantiene con la condición de esta ADR.
+3. Ningún nombre de producto nuevo usará «Valkey». El nombre existente se mantiene por esta decisión.
+4. Si LF Projects pide un cambio, se reabre esta ADR y, en ese caso, se revisan §5 (nombre de artefacto), §12 y DM-10 (B).

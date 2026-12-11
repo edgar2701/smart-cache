@@ -55,6 +55,8 @@ If a commit lacks `Signed-off-by`:
 
 The DCO check is not yet a required status check on this repository. Until it is, maintainers verify the `Signed-off-by` trailer of every commit by hand before merging (see [MAINTAINERS.md](MAINTAINERS.md)). Please sign off your commits anyway.
 
+The project plans to use the DCO2 app as its check. How it behaves with GitHub no-reply addresses is still being verified, so the no-reply recommendation above may change once that check is in place.
+
 ## Workflow
 
 1. Create a branch from `develop`.
