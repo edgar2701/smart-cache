@@ -38,7 +38,7 @@ Entorno: macOS, `curl` del sistema.
 - Validación ABI: integrada en el Kotlin Gradle plugin, según la documentación oficial de Kotlin.
 - CycloneDX: plugin de Gradle existente (`org.cyclonedx.bom`).
 - Versiones: no se fijan en este ADR. Discrepancia pendiente para T-0.5: la página del portal de plugins de Gradle muestra 3.6.1 para `org.cyclonedx.bom`, mientras que el artefacto Maven `org.cyclonedx:cyclonedx-gradle-plugin` tiene como última versión 1.4.0. T-0.5 debe comprobar cuál es la versión correcta antes de fijarla en `libs.versions.toml`.
-- Nota: las URL del portal de plugins de Gradle no aparecen en este documento porque AT-OS10 no permite ese dominio en archivos `.md`.
+- Nota: el dominio del portal de plugins de Gradle (`plugins.gradle.org`) está en la lista de AT-OS10 para `.md` desde el 2026-12-11 (decisión del mantenedor, nota de AT-OS10). Las comprobaciones de los puntos 2 y 4 se citan por nombre de plugin.
 
 ## Decisión y consecuencias (secciones de PLAN.md afectadas)
 1. Se adoptan Spotless con ktlint, la validación ABI integrada de Kotlin y el plugin CycloneDX (DM-3 y DM-42).
