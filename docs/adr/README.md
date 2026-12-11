@@ -4,4 +4,6 @@
 
 | ADR | Tema | Estado |
 |---|---|---|
+| [ADR-000](000-nombre-y-colisiones.md) | Nombre del proyecto y colisiones conocidas | Aceptado |
+| [ADR-014](014-uso-nominativo-valkey.md) | Uso nominativo de «Valkey» en artefactos | Aceptado |
 | [ADR-031](031-excepcion-g0-repo-privado.md) | Excepción temporal a G0 mientras el repositorio es privado | Aceptado |
