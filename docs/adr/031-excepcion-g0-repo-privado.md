@@ -6,14 +6,14 @@ Fecha: 2026-12-10
 ## Contexto / pregunta
 G0 (PLAN §11, T-0.2) exige el ruleset de `main` (§2), el check `DCO` y el check `ci` requeridos, y la verificación de §2 con `scripts/verify-repo-protection.sh`. Según §11, T-0.3 a T-0.9 dependen de T-0.2 en cadena, así que ninguna puede empezar mientras G0 no se cumpla.
 
-El repositorio es privado y está en una cuenta personal con plan gratuito. El plan dispone que sea privado durante el desarrollo y que se haga público solo al abrir el PR final `develop` → `main` (§0.12, punto 6). Medido el 2026-12-10, la API de rulesets y la de protección de `main` devuelven HTTP 403. Sin un plan de pago, G0 no se puede cumplir mientras el repositorio sea privado.
+El repositorio es privado y está en una cuenta personal con plan gratuito. El plan dispone que sea privado durante el desarrollo y que se haga público solo al abrir el PR final `develop` → `main` (§0.12, punto 6). Medido el 2026-12-10, la API de rulesets y la de protección de `main` devuelven HTTP 403. El mantenedor atribuye ese resultado al plan gratuito; la causa exacta no se verificó por separado. Mientras el repositorio sea privado, G0 no se puede cumplir con el plan actual.
 
 Pregunta: cómo avanzar con T-0.3 a T-0.9 sin cumplir G0 durante el desarrollo, sin perder la protección antes del cierre de 0.1.0.
 
 ## Alternativas evaluadas (≥ 2) y criterios
 Criterios: coste económico, exposición pública de trabajo sin cerrar, cumplimiento del plan y riesgo de fusionar sin revisión.
 
-A. **Contratar un plan de pago** que permita rulesets en repositorios privados. Cumple G0 tal como está escrito. Tiene un coste mensual recurrente y no aporta nada al proyecto distinto de los rulesets.
+A. **Contratar un plan de pago** que permita rulesets en repositorios privados. Cumple G0 tal como está escrito. Tiene un coste económico (no cuantificado en este ADR) y no aporta nada al proyecto distinto de los rulesets.
 
 B. **Hacer público el repositorio ya.** Permite rulesets y DCO en el plan gratuito. Expone la fase de diseño antes de tiempo y contradice §0.12, punto 6, que reserva la publicación al PR final para el revisor externo.
 
