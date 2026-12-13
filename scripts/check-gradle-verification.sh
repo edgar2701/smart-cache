@@ -48,6 +48,11 @@ check_metadata() {
     fail "AT-OS13: $label: <trusted-artifacts> uses wildcards"
   fi
 
+  # AT-OS16: no trust entry may use regex="true" (trusted-key or trusting), anywhere in the file.
+  if grep -q 'regex="true"' "$file"; then
+    fail "AT-OS16: $label: regex=\"true\" trust entries are not allowed"
+  fi
+
   # Every PGP signer key recorded in the metadata must be listed in trusted-keys.
   local pgp_values trusted_ids v t ok
   pgp_values=$(grep -o '<pgp value="[^"]*"' "$file" | sed 's/.*value="//; s/"$//' | tr 'a-f' 'A-F')

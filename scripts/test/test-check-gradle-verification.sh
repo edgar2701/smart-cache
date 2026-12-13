@@ -79,6 +79,14 @@ expect_fail "AT-OS13_neg_missing_sha" \
 # AT-OS13: no verification metadata at all.
 expect_fail "AT-OS13_neg_no_metadata" "rm -f gradle/verification-metadata.xml"
 
+# AT-OS16: a trusting entry with regex="true" (confianza por grupo entero).
+expect_fail "AT-OS16_neg_regex_trusting" \
+  "sed 's#<verify-signatures>true</verify-signatures>#&<trusting group=\"^org[.]example\" regex=\"true\"/>#' gradle/verification-metadata.xml > t && mv t gradle/verification-metadata.xml"
+
+# AT-OS16: a trusted-key with regex="true".
+expect_fail "AT-OS16_neg_regex_trusted_key" \
+  "sed 's#<trusted-key id=\"\([^\"]*\)\"#<trusted-key id=\"\1\" group=\"^org[.]example\" regex=\"true\"/><trusted-key id=\"\1\"#' gradle/verification-metadata.xml > t && mv t gradle/verification-metadata.xml"
+
 echo "----"
 echo "Cases: $total, OK: $((total - failed)), FALLO: $failed"
 [ "$failed" -eq 0 ]
