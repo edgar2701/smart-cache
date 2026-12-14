@@ -91,14 +91,15 @@ XML
 
 run() { bash "$SCRIPT" "$1/metadata.xml" "$KEYRING" "$1/cache" >"$1/out.txt" 2>&1; }
 
-# 1. A regex group entry becomes one own entry per component; the signer is a subkey.
+# 1. A regex group entry becomes one own entry per component. The signer is a subkey and the
+#    entry carries the fingerprint of the signing key itself (the one Gradle compares), not the primary.
 c="$(new_case regex_expands)"
 sign "$SUB_A" "$c/cache" org.a lib 1.0
 sign "$SUB_A" "$c/cache" org.a.sub other 2.0
 write_metadata "$c/metadata.xml" "         <trusted-key id=\"$FPR_A\" group=\"^org[.]a(\$|([.].*))\" regex=\"true\"/>"
 if run "$c" \
-  && grep -qF "<trusted-key id=\"$FPR_A\" group=\"org.a\" name=\"lib\" version=\"1.0\"/>" "$c/metadata.xml" \
-  && grep -qF "<trusted-key id=\"$FPR_A\" group=\"org.a.sub\" name=\"other\" version=\"2.0\"/>" "$c/metadata.xml" \
+  && grep -qF "<trusted-key id=\"$SUB_A\" group=\"org.a\" name=\"lib\" version=\"1.0\"/>" "$c/metadata.xml" \
+  && grep -qF "<trusted-key id=\"$SUB_A\" group=\"org.a.sub\" name=\"other\" version=\"2.0\"/>" "$c/metadata.xml" \
   && ! grep -q 'regex="true"' "$c/metadata.xml"; then
   report "regex_expands_per_component" OK
 else
@@ -129,12 +130,12 @@ else
 fi
 
 # 4. The fingerprint comes from the keyring, not from the metadata: a signer that is in the
-#    keyring but has no <trusted-key> yet gets its own entry with the full primary fingerprint.
+#    keyring but has no <trusted-key> yet gets its own entry with its full fingerprint.
 c="$(new_case fingerprint_from_keyring)"
 sign "$SUB_A" "$c/cache" org.b lib 1.0
 write_metadata "$c/metadata.xml" "         <trusted-key id=\"$FPR_B\" group=\"org.b\"/>"
 if run "$c" \
-  && grep -qF "<trusted-key id=\"$FPR_A\" group=\"org.b\" name=\"lib\" version=\"1.0\"/>" "$c/metadata.xml"; then
+  && grep -qF "<trusted-key id=\"$SUB_A\" group=\"org.b\" name=\"lib\" version=\"1.0\"/>" "$c/metadata.xml"; then
   report "fingerprint_from_keyring" OK
 else
   report "fingerprint_from_keyring" FALLO
