@@ -137,6 +137,9 @@ EOF
 # AT-OS13: the root build has the strict metadata.
 check_metadata "$ROOT" "root build"
 
+# AT-OS13 (amended 2026-12-14, T-0.6): build-logic is a build of its own and carries its own metadata.
+check_metadata "$ROOT/build-logic" "build-logic/"
+
 # AT-OS13: the wrapper pins the distribution SHA-256.
 if [ ! -f "$WRAPPER_PROPERTIES" ]; then
   fail "AT-OS13: gradle/wrapper/gradle-wrapper.properties is missing"
