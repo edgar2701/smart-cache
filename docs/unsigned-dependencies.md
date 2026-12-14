@@ -2,11 +2,13 @@
 
 Gradle dependency verification runs with `verify-signatures=true` (see `gradle/verification-metadata.xml` and ADR-027). Every artifact listed below has no published `.asc` signature, so Gradle accepts it by its SHA-256 entry only. The reason for each entry is the absence of a signature in the repository that serves it.
 
-Last checked: 2026-12-11.
+Last checked: 2026-12-14 (the three plugin marker rows at the end of the table; the others 2026-12-11).
 
 ## Method
 
 For each artifact, a `HEAD` request was sent for `<artifact>.asc` in Maven Central and in the Gradle Plugin Portal, using the canonical file name `<name>-<version>.<extension>`. Each row below returned a status other than 200 in both repositories. The check is repeated whenever the verification metadata is regenerated.
+
+The three plugin marker rows are the exception to the rule above: Maven Central does publish their `.asc`. They are listed because the repository that serves them does not. Moving `mavenCentral()` before `gradlePluginPortal()` in `pluginManagement` would let Gradle verify them by signature; that is a build decision and is not part of this change.
 
 Artifacts whose file name in the metadata differs from the canonical name were rechecked with the canonical name. Those with a published `.asc` are not listed here.
 
@@ -19,6 +21,9 @@ Artifacts whose file name in the metadata differs from the canonical name were r
 | `org.cyclonedx:cyclonedx-gradle-plugin:3.6.1` | `cyclonedx-gradle-plugin-3.6.1.jar`, `cyclonedx-gradle-plugin-3.6.1.module` | No `.asc` published in Maven Central or the Gradle Plugin Portal (2026-12-11). Implementation artifact of the CycloneDX plugin (`org.cyclonedx.bom`, DM-42). |
 | `org.cyclonedx.bom:org.cyclonedx.bom.gradle.plugin:3.6.1` | `org.cyclonedx.bom.gradle.plugin-3.6.1.pom` | No `.asc` published in the Gradle Plugin Portal (2026-12-11). Plugin marker artifact. |
 | `org.sonatype.oss:oss-parent:7` | `oss-parent-7.pom` | No `.asc` published in Maven Central (2026-12-11). Parent POM. |
+| `com.diffplug.spotless:com.diffplug.spotless.gradle.plugin:8.12.0` | `com.diffplug.spotless.gradle.plugin-8.12.0.pom` | Served by the Gradle Plugin Portal, which publishes no `.asc` (HTTP 404, 2026-12-14). Maven Central does publish an `.asc` for the same file, but Gradle resolves plugin markers from the Plugin Portal first (`settings.gradle.kts`), so this file is accepted by SHA-256. Plugin marker artifact. |
+| `org.jetbrains.kotlin.jvm:org.jetbrains.kotlin.jvm.gradle.plugin:2.3.21` | `org.jetbrains.kotlin.jvm.gradle.plugin-2.3.21.pom` | Served by the Gradle Plugin Portal, which publishes no `.asc` (HTTP 404, 2026-12-14). Maven Central does publish an `.asc` for the same file, but Gradle resolves plugin markers from the Plugin Portal first (`settings.gradle.kts`), so this file is accepted by SHA-256. Plugin marker artifact. |
+| `org.jetbrains.kotlinx.kover:org.jetbrains.kotlinx.kover.gradle.plugin:0.9.11` | `org.jetbrains.kotlinx.kover.gradle.plugin-0.9.11.pom` | Served by the Gradle Plugin Portal, which publishes no `.asc` (HTTP 404, 2026-12-14). Maven Central does publish an `.asc` for the same file, but Gradle resolves plugin markers from the Plugin Portal first (`settings.gradle.kts`), so this file is accepted by SHA-256. Plugin marker artifact. |
 
 ## Review
 
