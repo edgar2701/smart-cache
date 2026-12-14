@@ -53,15 +53,18 @@ expect_fail() { # id mutation [pattern]
   fi
 }
 
-# Same as expect_fail, but the check must pass after the mutation.
+# Same as expect_fail, but the check must not report an AT-OS13 failure after the
+# mutation. Failures of other items (AT-OS16 regex entries) are tolerated, so this
+# case tests AT-OS13 on its own.
 expect_pass() { # id mutation
-  local dir
+  local dir out
   dir="$(make_fixture "$1")"
   (cd "$dir" && eval "$2") || { report "$1" FALLO; return; }
-  if bash "$dir/scripts/check-gradle-verification.sh" "$dir" >/dev/null 2>&1; then
-    report "$1" OK
-  else
+  out="$(bash "$dir/scripts/check-gradle-verification.sh" "$dir" 2>&1)"
+  if printf '%s\n' "$out" | grep -E '^FAIL: ' | grep -vF 'AT-OS16' | grep -q .; then
     report "$1" FALLO
+  else
+    report "$1" OK
   fi
 }
 
