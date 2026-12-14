@@ -78,6 +78,21 @@ Verificación de build:
 - R-28 (consumo desde Kotlin 2.3 de las librerías del catálogo): compila. **Pendiente**: el consumo del JAR propio de smart-cache, que no existe hasta T-0.6/T-R.1.
 - `assertThrows` reificado: compila con JUnit 5.14.5 y Kotlin 2.3.21. El comportamiento en ejecución se prueba en T-R.1.
 
+## Contraste de huellas críticas (T-0.6, paso 4; 2026-12-14)
+Qué hay en `gradle/verification-keyring.keys` y de dónde viene: 119 IDs de clave (primarias y subclaves) de 56 claves públicas, obtenidas en T-0.5 de servidores de claves públicos por ID largo y sin identidades (UID). T-0.6 no añade ni cambia ninguna clave del llavero.
+
+Huellas que firman los grupos críticos de PLAN §11 y resultado del contraste:
+
+| Grupo | Huella (trusted-key) | Fuentes oficiales consultadas (2026-12-14) | Resultado |
+|---|---|---|---|
+| Gradle (distribución) | No es una clave del catálogo: la distribución se fija con `distributionSha256Sum` | SHA-256 del ZIP contra el `.sha256` oficial (ya en ADR-027, Resultado) | Contrastado por SHA-256, no por huella de clave |
+| Kotlin (`org.jetbrains.kotlin`) | `6F538074CCEBF35F28AF9B066A0975F8B1127B83` | https://jetbrains.com/privacy-security/binaries-signatures: solo firma Authenticode y notarización, sin huellas GPG. Búsqueda web sin resultado oficial | **No contrastada** |
+| kotlinx (`org.jetbrains.kotlinx`) | `E7DC75FC24FB3C8DFE8086AD3D5839A2262CBBFB` | READMEs de kotlinx.coroutines y kotlinx.serialization en GitHub: sin claves. Búsqueda web sin resultado oficial | **No contrastada** |
+| lz4-java (`at.yawk.lz4`) | `C5D9B9B0683DBD130CA4B8C7BF3FE5E70418D06D` | README de lz4/lz4-java: sin claves. Claves GPG de GitHub de los mantenedores `jpountz` y `yawkat`: no publicadas (`github.com/<usuario>.gpg` vacío) | **No contrastada** |
+| Valkey/glide, Caffeine | No están en el catálogo | — | No aplica todavía |
+
+Consecuencia: el paso 4 no se cumple y **T-0.6 no se puede dar por cerrado** (PLAN T-0.6, paso 4). Las tres huellas críticas se usan con la confianza que dio su obtención por servidor de claves (riesgo R-65). Pendiente para más adelante, sin bloquear el resto de T-0.6: buscar una fuente oficial por proyecto (página de releases firmadas, documentación de firma del proyecto o un canal que el mantenedor de cada proyecto publique) o una decisión del mantenedor de aceptar el riesgo con fecha.
+
 ## Decisión y consecuencias (secciones de PLAN.md afectadas)
 Decisión: opción B. Versiones de la tabla anterior. Gradle 9.9.4 con `distributionSha256Sum`. Kotlin 2.3.21 con `languageVersion` y `apiVersion` 2.3. Verificación estricta con llavero local.
 
