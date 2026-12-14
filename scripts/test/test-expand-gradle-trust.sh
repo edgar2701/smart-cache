@@ -47,9 +47,13 @@ SUB_A="$(gpg --with-colons --list-keys "$FPR_A" 2>/dev/null | awk -F: '$1 == "su
 FPR_B="$(gen_key keyB sign)"
 # Key C: generated but kept out of the keyring.
 FPR_C="$(gen_key keyC sign)"
+# Key D: primary key without subkeys, exported without user ids (as in the repository keyring),
+# so the keyring holds no signature that shows its full fingerprint.
+FPR_D="$(gen_key keyD sign)"
 
 KEYRING="$WORK/keyring.keys"
 gpg --armor --export "$FPR_A" "$FPR_B" > "$KEYRING"
+gpg --armor --export-filter 'keep-uid=uid=none' --export "$FPR_D" >> "$KEYRING"
 
 # sign <signer fingerprint> <cache dir> <group> <name> <version>
 sign() {
@@ -124,16 +128,16 @@ else
   report "signer_not_in_keyring_fails" FALLO
 fi
 
-# 4. A signer in the keyring whose fingerprint is not among the metadata trusted keys:
-#    the script never invents trust, so it fails and leaves the metadata untouched.
-c="$(new_case signer_not_trusted)"
-sign "$FPR_B" "$c/cache" org.b lib 1.0
-write_metadata "$c/metadata.xml" "         <trusted-key id=\"$FPR_A\" group=\"org.b\"/>"
-cp "$c/metadata.xml" "$c/before.xml"
-if ! run "$c" && cmp -s "$c/before.xml" "$c/metadata.xml" && grep -q 'org.b:lib:1.0' "$c/out.txt"; then
-  report "signer_not_trusted_fails" OK
+# 4. The fingerprint comes from the keyring, not from the metadata: a signer that is in the
+#    keyring but has no <trusted-key> yet gets its own entry with the full primary fingerprint.
+c="$(new_case fingerprint_from_keyring)"
+sign "$SUB_A" "$c/cache" org.b lib 1.0
+write_metadata "$c/metadata.xml" "         <trusted-key id=\"$FPR_B\" group=\"org.b\"/>"
+if run "$c" \
+  && grep -qF "<trusted-key id=\"$FPR_A\" group=\"org.b\" name=\"lib\" version=\"1.0\"/>" "$c/metadata.xml"; then
+  report "fingerprint_from_keyring" OK
 else
-  report "signer_not_trusted_fails" FALLO
+  report "fingerprint_from_keyring" FALLO
 fi
 
 # 5. A component that already has SHA-256 in the metadata is not given a trusted-key.
@@ -189,6 +193,18 @@ if run "$c" \
   report "trusting_expands_per_component" OK
 else
   report "trusting_expands_per_component" FALLO
+fi
+
+# 9. A primary key without user ids in the keyring: its fingerprint comes from the issuer
+#    fingerprint of the .asc, and only if it matches the key id found in the keyring.
+c="$(new_case fingerprint_from_signature)"
+sign "$FPR_D" "$c/cache" org.d lib 1.0
+write_metadata "$c/metadata.xml" "         <trusted-key id=\"$FPR_B\" group=\"org.d\"/>"
+if run "$c" \
+  && grep -qF "<trusted-key id=\"$FPR_D\" group=\"org.d\" name=\"lib\" version=\"1.0\"/>" "$c/metadata.xml"; then
+  report "fingerprint_from_signature_for_uidless_key" OK
+else
+  report "fingerprint_from_signature_for_uidless_key" FALLO
 fi
 
 echo "----"

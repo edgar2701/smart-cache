@@ -8,11 +8,10 @@
 # Gradle writes the group-wide entries itself when it generates the metadata
 # from scratch. This script narrows them. It reads the signer of every
 # <artifact>.asc in a Gradle cache (caches/modules-2/files-2.1), maps the
-# signing subkey to its primary key through the keyring, and takes the primary
-# fingerprint from the <trusted-key> ids already in the metadata. It never
-# invents trust: a signer that is not in the keyring, or whose fingerprint is
-# not among the trusted keys of the metadata, is an error and the metadata is
-# left unchanged. Gradle still verifies the signatures when the build runs.
+# signing subkey to its primary key through the keyring, and computes the
+# primary fingerprint from the key material in the keyring (v4: SHA-1 of the
+# public key packet). It never invents trust: a signer that is not in the
+# keyring is an error and the metadata is left unchanged. Gradle still verifies the signatures when the build runs.
 #
 # Artifacts that have their own <sha256> entry are left to that entry. Artifacts
 # without an .asc get no entry.
@@ -39,21 +38,49 @@ grep -q '<trusted-keys>' "$META" || { echo "error: $META has no <trusted-keys> b
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-# Signing key id -> primary key id (a primary key maps to itself).
-gpg --list-packets "$KEYRING" 2>/dev/null | awk '
-  /^:public key packet:/     { want = "primary"; next }
-  /^:public sub key packet:/ { want = "sub"; next }
-  /^[ \t]*keyid:/ {
-    id = toupper($2)
-    if (want == "primary") { primary = id; print id, id }
-    else if (want == "sub") { print id, primary }
-    want = ""
-  }
-' > "$TMP/keyring-map"
+# The keyring may hold several armored blocks; work on the binary form.
+gpg --dearmor < "$KEYRING" > "$TMP/keyring.bin" 2>/dev/null
+[ -s "$TMP/keyring.bin" ] || { echo "error: no keys could be read from $KEYRING" >&2; exit 2; }
 
-# Primary key id (last 16 hex digits) -> fingerprint, from the trusted keys of the metadata.
-grep -o '<trusted-key id="[^"]*"' "$META" | sed 's/.*id="//; s/"$//' | tr 'a-f' 'A-F' | sort -u \
-  | awk '{ print substr($0, length($0) - 15), $0 }' > "$TMP/fingerprints"
+if command -v sha1sum >/dev/null 2>&1; then SHA1() { sha1sum | cut -c1-40; }; else SHA1() { shasum -a 1 | cut -c1-40; }; fi
+
+# Public key packets of the keyring: "<kind> <keyid> <body offset> <body length>", kind = primary|sub.
+gpg --list-packets "$TMP/keyring.bin" 2>/dev/null | awk '
+  /^# off=/ {
+    off = $2; sub(/^off=/, "", off); hl = $5; sub(/^hlen=/, "", hl); pl = $6; sub(/^plen=/, "", pl)
+    next
+  }
+  /^:public key packet:/     { kind = "primary"; next }
+  /^:public sub key packet:/ { kind = "sub"; next }
+  /^[ \t]*version / { ver = $2; sub(/,/, "", ver); next }
+  /^[ \t]*keyid:/ {
+    if (kind != "") print kind, toupper($2), off + hl, pl, ver
+    kind = ""
+  }
+' > "$TMP/key-packets"
+
+# Signing key id -> primary key id (a primary key maps to itself), and primary key id -> full
+# fingerprint. The fingerprint is computed from the key material, so it cannot be taken from
+# anywhere else: SHA-1 of 0x99, the two-byte packet length and the packet body (version 4 keys).
+: > "$TMP/keyring-map"
+: > "$TMP/fingerprints"
+primary=""
+while read -r kind keyid start len ver; do
+  if [ "$kind" = "primary" ]; then
+    primary="$keyid"
+    echo "$keyid $keyid" >> "$TMP/keyring-map"
+    if [ "$ver" = "4" ]; then
+      fpr="$({
+        printf '\231'
+        printf "\\$(printf '%03o' $((len / 256)))\\$(printf '%03o' $((len % 256)))"
+        tail -c +$((start + 1)) "$TMP/keyring.bin" | head -c "$len"
+      } | SHA1 | tr 'a-f' 'A-F')"
+      case "$fpr" in *"$keyid") echo "$keyid $fpr" >> "$TMP/fingerprints" ;; esac
+    fi
+  else
+    echo "$keyid $primary" >> "$TMP/keyring-map"
+  fi
+done < "$TMP/key-packets"
 
 # Attributes helper shared by the awk programs below.
 ATTR='
@@ -108,7 +135,7 @@ while IFS= read -r asc; do
   fi
   fpr="$(awk -v k="$primary" '$1 == k { print $2; exit }' "$TMP/fingerprints")"
   if [ -z "$fpr" ]; then
-    echo "error: $coord: $file is signed by key $primary, whose fingerprint is not among the trusted keys of the metadata" >&2
+    echo "error: $coord: $file is signed by key $primary, whose fingerprint could not be computed from the keyring (only version 4 keys are supported)" >&2
     errors=$((errors + 1)); continue
   fi
   echo "$fpr $group $name $version" >> "$TMP/own-new"
