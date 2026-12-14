@@ -40,7 +40,7 @@ Entorno: macOS, `curl` del sistema.
 - ktlint: plugin de Gradle existente en el portal (`org.jlleitschuh.gradle.ktlint`). Se usa a través de Spotless.
 - Validación ABI: integrada en el Kotlin Gradle plugin, según la documentación oficial de Kotlin.
 - CycloneDX: plugin de Gradle existente (`org.cyclonedx.bom`).
-- Versiones: no se fijan en este ADR. Discrepancia pendiente para T-0.5: la página del portal de plugins de Gradle muestra 3.6.1 para `org.cyclonedx.bom`, mientras que el artefacto Maven `org.cyclonedx:cyclonedx-gradle-plugin` tiene como última versión 1.4.0. T-0.5 debe comprobar cuál es la versión correcta antes de fijarla en `libs.versions.toml`.
+- Versiones: no se fijan en este ADR. La discrepancia de CycloneDX que señalaba este punto se resolvió en T-0.5 (ver «Pendiente»).
 - Nota: el dominio del portal de plugins de Gradle (`plugins.gradle.org`) está en la lista de AT-OS10 para `.md` desde el 2026-12-11 (decisión del mantenedor, nota de AT-OS10). Las comprobaciones de los puntos 2 y 4 se citan por nombre de plugin.
 
 ## Decisión y consecuencias (secciones de PLAN.md afectadas)
@@ -72,4 +72,5 @@ Cierra la deuda de T-0.6 punto 7 (issue #13). Criterios: existencia verificada e
 Cumplimiento de la plantilla (≥ 2 alternativas por herramienta): formato tiene dos alternativas verificadas (B y C). ABI tiene una alternativa verificada (B) y una evaluada solo por su descripción (C); se registra así y no se da por probada.
 
 ## Pendiente
+- Deuda de T-0.6 punto 7 resuelta en la sección «Alternativas evaluadas» de este ADR (2026-12-14).
 - La discrepancia de CycloneDX (3.6.1 frente a 1.4.0) quedó resuelta en T-0.5: se usa el plugin `org.cyclonedx.bom` en 3.6.1 (`gradle/libs.versions.toml`, ADR-027).
