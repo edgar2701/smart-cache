@@ -30,6 +30,9 @@ Comprobaciones externas, consulta del 2026-12-11 (fecha local):
 3. Validación ABI integrada de Kotlin: documentación oficial en https://kotlinlang.org/docs/gradle-binary-compatibility-validation.html (HTTP 200). Dice: «The Kotlin Gradle plugin includes support for binary compatibility validation».
 4. Plugin CycloneDX para Gradle: README del proyecto en https://github.com/CycloneDX/cyclonedx-gradle-plugin, que contiene `id 'org.cyclonedx.bom'`. La página del plugin en el portal de plugins de Gradle también responde (HTTP 200).
 
+5. (2026-12-14, T-0.6 paso 7) Alternativas de formato: plugin `org.jlleitschuh.gradle.ktlint` (portal, HTTP 200, última versión 15.0.1; README: ktlint mínimo 1.0.1); `com.ncorti.ktfmt.gradle` (portal, última versión 0.29.0); README de Spotless (`plugin-gradle/README.md`): lista ktfmt y ktlint como pasos de Kotlin.
+6. (2026-12-14) Alternativas de ABI: documentación oficial de la validación integrada (`abiValidation {}` con `@OptIn(ExperimentalAbiValidation::class)`, sin versión de inicio citada); README de `Kotlin/binary-compatibility-validator` (plugin `org.jetbrains.kotlinx.binary-compatibility-validator` 0.18.2, Maven Central, en modo de mantenimiento); plugin `me.champeau.gradle.japicmp` (portal, versión 0.4.6; descripción del portal: plugin de Gradle para JApicmp, comparación de bytecode). El README de japicmp no se pudo leer.
+
 Entorno: macOS, `curl` del sistema.
 
 ## Resultado
@@ -46,6 +49,27 @@ Entorno: macOS, `curl` del sistema.
 3. Consecuencias en PLAN §11: T-11.1 pasa a L por el uso de `maven-publish` + `signing`; el SBOM CycloneDX y la atestación de procedencia van en `release.yml` (T-11.2, ADR-028).
 4. Las versiones de los plugins las fija T-0.5 en `gradle/libs.versions.toml`, con la discrepancia de CycloneDX indicada arriba.
 
-## Pendiente (enmienda 2026-12-11)
-- La tabla de alternativas no registra ninguna alternativa para Spotless + ktlint ni para la validación ABI, y la plantilla exige ≥ 2. Deuda registrada en PLAN §11, T-0.6, punto 7. Hasta completarla, la sección de alternativas de este ADR está incompleta.
+## Alternativas evaluadas para Spotless+ktlint y para la validación ABI (2026-12-14)
+
+Cierra la deuda de T-0.6 punto 7 (issue #13). Criterios: existencia verificada en la fuente oficial, integración con el build de Gradle, estado de mantenimiento y coste para el proyecto.
+
+**Formato (Spotless + ktlint):**
+
+| Opción | Verificación | Resultado |
+|---|---|---|
+| A. Spotless + ktlint (**adoptada**, DM-3) | Plugin `com.diffplug.spotless` 8.12.0 en portal y Maven Central; README con soporte de ktlint | Se mantiene. Un solo plugin de formato, ktlint 1.8.0 fijado en el catálogo |
+| B. Plugin ktlint directo, `org.jlleitschuh.gradle.ktlint` | Portal (200), última versión 15.0.1; README: ktlint mínimo 1.0.1 | Descartada: mismo formateador sin Spotless, y DM-3 ya fija Spotless. Compatibilidad con ktlint 1.8.0 no probada |
+| C. Spotless con ktfmt en lugar de ktlint | README de Spotless: ktfmt es un paso de Kotlin | Descartada: cambia el estilo de código (ktfmt, no ktlint) y DM-3 fija ktlint. Cambiarlo requiere decisión del mantenedor |
+
+**Validación ABI:**
+
+| Opción | Verificación | Resultado |
+|---|---|---|
+| A. Validación integrada de Kotlin Gradle plugin (**adoptada**, DM-3) | Documentación oficial: `abiValidation {}` | Se mantiene, con un riesgo: la función está marcada como experimental (`@OptIn(ExperimentalAbiValidation)`). Mitigación: versión de Kotlin fija en 2.3.21, dump de API en el repositorio (T-R.1) y revisión al cambiar de Kotlin |
+| B. kotlinx binary-compatibility-validator 0.18.2 | Maven Central y portal; README: el plugin está en modo de mantenimiento y las funciones nuevas van a la validación integrada | Descartada como primera opción: no recibe funciones nuevas. Es la alternativa de respaldo si la integrada cambia de forma incompatible |
+| C. japicmp (`me.champeau.gradle.japicmp` 0.4.6) | Portal: plugin de Gradle para JApicmp, que compara bytecode | Descartada en esta revisión: compara bytecode, no la API de Kotlin, y no se probó con Kotlin 2.3. No es una alternativa verificada en funcionamiento |
+
+Cumplimiento de la plantilla (≥ 2 alternativas por herramienta): formato tiene dos alternativas verificadas (B y C). ABI tiene una alternativa verificada (B) y una evaluada solo por su descripción (C); se registra así y no se da por probada.
+
+## Pendiente
 - La discrepancia de CycloneDX (3.6.1 frente a 1.4.0) quedó resuelta en T-0.5: se usa el plugin `org.cyclonedx.bom` en 3.6.1 (`gradle/libs.versions.toml`, ADR-027).
