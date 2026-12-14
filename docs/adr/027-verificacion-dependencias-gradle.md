@@ -68,7 +68,7 @@ El comportamiento coincide con el plan: un artefacto sin firma se acepta solo po
 
 Metadata de T-0.5 (superada): 205 componentes, 333 artefactos con SHA-256, 8 entradas `regex="true"`. De esas 333 entradas SHA-256, 317 llevaban `reason="A key couldn't be downloaded"` y 11 `reason="Artifact is not signed"`: Gradle las escribió porque no pudo verificar la firma, no por diseño.
 
-Metadata final de T-0.6 (`gradle/verification-metadata.xml`, 382 líneas): 277 `<trusted-key>` propias (una por componente firmado), 17 `<component>` con SHA-256 solo para artefactos sin firma en el repositorio que los sirve (11 archivos), 0 `regex="true"`, 0 `<ignored-keys>`, 0 `<trusted-artifacts>`. `gradle/verification-keyring.keys`: 56 claves públicas sin identidades.
+Metadata final de T-0.6 (`gradle/verification-metadata.xml`, 382 líneas): 277 `<trusted-key>` con group, name y version, una por componente firmado (sin `regex`). En `<components>` hay 17 componentes con SHA-256: 8 sin firma publicada (11 archivos, en `docs/unsigned-dependencies.md`) y 9 firmados que además llevan su `<trusted-key>` propia. Los componentes firmados sin SHA-256 no aparecen en `<components>`; el comprobador de AT-OS13 no los ve, y su cobertura solo la verifica el build estricto (`./gradlew help`, en CI). 0 `<ignored-keys>`, 0 `<trusted-artifacts>`.
 
 Artefactos sin firma publicada (comprobado con petición `HEAD` al `.asc` del nombre canónico en Maven Central y en el Gradle Plugin Portal, 2026-12-11): 8 archivos de 5 coordenadas, listados en `docs/unsigned-dependencies.md`. Ocho artefactos que tenían otro nombre en la metadata sí tienen `.asc` con su nombre canónico y se verifican por firma.
 

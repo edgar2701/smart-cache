@@ -98,9 +98,15 @@ expect_fail "AT-OS13_neg_wildcard" \
 expect_fail "AT-OS13_neg_ignored_keys" \
   "sed 's#<verify-signatures>true</verify-signatures>#&<ignored-keys><ignored-key id=\"ABCDEF0123456789\"/></ignored-keys>#' gradle/verification-metadata.xml > t && mv t gradle/verification-metadata.xml"
 
-# AT-OS13: components without any SHA-256 and not listed in docs/unsigned-dependencies.md.
+# AT-OS13 (amended 2026-12-13): a listed component with neither SHA-256 nor its own
+# trusted-key, and not listed in docs/unsigned-dependencies.md. The mutation removes the
+# SHA-256 entries of com.google:google:5 and changes the version of its own trusted-key, so
+# the signer stays trusted but the component is no longer covered. Components that are
+# signed but not listed in <components> are not visible to this check; the strict Gradle
+# run in CI is the check for them.
 expect_fail "AT-OS13_neg_missing_sha" \
-  "sed '/<sha256 /d' gradle/verification-metadata.xml > t && mv t gradle/verification-metadata.xml"
+  "awk '/<component group=\"com.google\" name=\"google\" version=\"5\">/{f=1} f && /<sha256 /{next} f && /<\/component>/{f=0} {print}' gradle/verification-metadata.xml | sed '/name=\"google\" version=\"5\"\/>/s/version=\"5\"/version=\"0\"/' > t && mv t gradle/verification-metadata.xml" \
+  "com.google:google:5"
 
 # AT-OS13: no verification metadata at all.
 expect_fail "AT-OS13_neg_no_metadata" "rm -f gradle/verification-metadata.xml"
