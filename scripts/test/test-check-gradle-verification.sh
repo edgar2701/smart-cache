@@ -37,17 +37,40 @@ make_fixture() { # name -> prints fixture path
 }
 
 # Runs the check on a fixture where the mutation (a shell command run inside
-# the fixture) breaks one checked item. The check must fail.
-expect_fail() { # id mutation
-  local dir
+# the fixture) breaks one checked item. The check must fail. When <pattern> is
+# given, the failure output must also contain it, so a fixture cannot pass
+# because of an unrelated failure.
+expect_fail() { # id mutation [pattern]
+  local dir out
   dir="$(make_fixture "$1")"
   (cd "$dir" && eval "$2") || { report "$1" FALLO; return; }
-  if bash "$dir/scripts/check-gradle-verification.sh" "$dir" >/dev/null 2>&1; then
+  if out="$(bash "$dir/scripts/check-gradle-verification.sh" "$dir" 2>&1)"; then
+    report "$1" FALLO
+  elif [ -n "${3:-}" ] && ! printf '%s' "$out" | grep -qF -- "$3"; then
     report "$1" FALLO
   else
     report "$1" OK
   fi
 }
+
+# Same as expect_fail, but the check must pass after the mutation.
+expect_pass() { # id mutation
+  local dir
+  dir="$(make_fixture "$1")"
+  (cd "$dir" && eval "$2") || { report "$1" FALLO; return; }
+  if bash "$dir/scripts/check-gradle-verification.sh" "$dir" >/dev/null 2>&1; then
+    report "$1" OK
+  else
+    report "$1" FALLO
+  fi
+}
+
+# Shell snippet run inside a fixture: adds the component com.example:own:1 without
+# SHA-256, plus a trusted-key for it. $KEY_ID is the key id the entry uses.
+ADD_OWN_KEY_COMPONENT='
+  sed "s#</components>#<component group=\"com.example\" name=\"own\" version=\"1\"><artifact name=\"own-1.jar\"><pgp value=\"$KEY_ID\"/></artifact></component></components>#" gradle/verification-metadata.xml > t && mv t gradle/verification-metadata.xml
+  sed "s#<trusted-keys>#&<trusted-key id=\"$KEY_ID\" group=\"com.example\" name=\"own\" version=\"1\"/>#" gradle/verification-metadata.xml > t && mv t gradle/verification-metadata.xml'
+REAL_KEY_ID='KEY_ID=$(grep -o "<trusted-key id=\"[^\"]*\"" gradle/verification-metadata.xml | head -1 | sed "s/.*id=\"//; s/\"\$//")'
 
 # The check must pass on the repository itself.
 if bash "$CHECK" "$REPO" >/dev/null 2>&1; then
@@ -86,6 +109,20 @@ expect_fail "AT-OS16_neg_regex_trusting" \
 # AT-OS16: a trusted-key with regex="true".
 expect_fail "AT-OS16_neg_regex_trusted_key" \
   "sed 's#<trusted-key id=\"\([^\"]*\)\"#<trusted-key id=\"\1\" group=\"^org[.]example\" regex=\"true\"/><trusted-key id=\"\1\"#' gradle/verification-metadata.xml > t && mv t gradle/verification-metadata.xml"
+
+# AT-OS13 (amended 2026-12-13): a component without SHA-256 is covered by its own
+# trusted-key (group, name, version) whose key is in the keyring.
+expect_pass "AT-OS13_pos_component_with_own_key" "$REAL_KEY_ID; $ADD_OWN_KEY_COMPONENT"
+
+# AT-OS13: the same component, but its trusted-key is not in gradle/verification-keyring.keys.
+expect_fail "AT-OS13_neg_own_key_not_in_keyring" \
+  "KEY_ID=0000000000000000000000000000000000000001; $ADD_OWN_KEY_COMPONENT" \
+  "com.example:own:1"
+
+# AT-OS13: a signer key that only matches a trusted key by a substring in the middle of its id.
+expect_fail "AT-OS13_neg_signer_substring" \
+  "$REAL_KEY_ID; sed \"s#</components>#<component group=\\\"com.example\\\" name=\\\"sub\\\" version=\\\"1\\\"><artifact name=\\\"sub-1.jar\\\"><pgp value=\\\"\$(printf %s \"\$KEY_ID\" | cut -c5-20)\\\"/><sha256 value=\\\"00\\\"/></artifact></component></components>#\" gradle/verification-metadata.xml > t && mv t gradle/verification-metadata.xml" \
+  "is not in trusted-keys"
 
 echo "----"
 echo "Cases: $total, OK: $((total - failed)), FALLO: $failed"
