@@ -133,6 +133,12 @@ expect_fail "AT-OS13_neg_signer_substring" \
   "$REAL_KEY_ID; sed \"s#</components>#<component group=\\\"com.example\\\" name=\\\"sub\\\" version=\\\"1\\\"><artifact name=\\\"sub-1.jar\\\"><pgp value=\\\"\$(printf %s \"\$KEY_ID\" | cut -c5-20)\\\"/><sha256 value=\\\"00\\\"/></artifact></component></components>#\" gradle/verification-metadata.xml > t && mv t gradle/verification-metadata.xml" \
   "is not in trusted-keys"
 
+# AT-OS13 (amended, T-0.6): build-logic is a build of its own and must carry its own
+# verification metadata. Without it the check reports the missing file.
+expect_fail "AT-OS13_neg_buildlogic_no_metadata" \
+  "rm -f build-logic/gradle/verification-metadata.xml" \
+  "build-logic/ lacks gradle/verification-metadata.xml"
+
 echo "----"
 echo "Cases: $total, OK: $((total - failed)), FALLO: $failed"
 [ "$failed" -eq 0 ]
