@@ -48,21 +48,62 @@ check_metadata() {
     fail "AT-OS13: $label: <trusted-artifacts> uses wildcards"
   fi
 
-  # Every PGP signer key recorded in the metadata must be listed in trusted-keys.
+  # AT-OS16: no trust entry may use regex="true" (trusted-key or trusting), anywhere in the file.
+  if grep -q 'regex="true"' "$file"; then
+    fail "AT-OS16: $label: regex=\"true\" trust entries are not allowed"
+  fi
+
+  # Key ids (16 hex digits, primary keys and subkeys) present in the keyring.
+  local keyring="$dir/gradle/verification-keyring.keys" keyring_ids=""
+  if [ ! -f "$keyring" ]; then
+    fail "AT-OS13: $label lacks gradle/verification-keyring.keys"
+  elif ! command -v gpg >/dev/null 2>&1; then
+    fail "AT-OS13: gpg is required to read gradle/verification-keyring.keys"
+  else
+    keyring_ids=$(gpg --list-packets "$keyring" 2>/dev/null \
+      | sed -n 's/^[[:space:]]*keyid:[[:space:]]*\([0-9A-Fa-f]*\)$/\1/p' | tr 'a-f' 'A-F')
+    [ -n "$keyring_ids" ] || fail "AT-OS13: $label: no keys could be read from gradle/verification-keyring.keys"
+  fi
+
+  # Every trusted-key must be in the keyring (its last 16 hex digits are a key id there).
   local pgp_values trusted_ids v t ok
-  pgp_values=$(grep -o '<pgp value="[^"]*"' "$file" | sed 's/.*value="//; s/"$//' | tr 'a-f' 'A-F')
   trusted_ids=$(grep -o '<trusted-key id="[^"]*"' "$file" | sed 's/.*id="//; s/"$//' | tr 'a-f' 'A-F')
+  for t in $trusted_ids; do
+    printf '%s\n' "$keyring_ids" | grep -qxF "$(printf %s "$t" | tail -c 16)" \
+      || fail "AT-OS13: $label: trusted key $t is not in gradle/verification-keyring.keys"
+  done
+
+  # Every PGP signer key recorded in the metadata must be one of the trusted keys.
+  # The match is exact: equal, or one id is the suffix of the other (long id against fingerprint).
+  pgp_values=$(grep -o '<pgp value="[^"]*"' "$file" | sed 's/.*value="//; s/"$//' | tr 'a-f' 'A-F')
   for v in $pgp_values; do
     ok=0
     for t in $trusted_ids; do
-      case "$t" in *"$v"*) ok=1; break ;; esac
-      case "$v" in *"$t"*) ok=1; break ;; esac
+      case "$t" in *"$v") ok=1; break ;; esac
+      case "$v" in *"$t") ok=1; break ;; esac
     done
     [ "$ok" -eq 1 ] || fail "AT-OS13: $label: signer key $v is not in trusted-keys"
   done
 
-  # Every component needs SHA-256 entries, or must be listed with its reason in docs/unsigned-dependencies.md.
-  local components coord status
+  # Own trust entries (group, name and version, no regex): "<key id> <group:name:version>".
+  local own_entries
+  own_entries=$(awk '
+    function attr(line, k) {
+      if (match(line, "[ ]" k "=\"[^\"]*\"")) return substr(line, RSTART + length(k) + 3, RLENGTH - length(k) - 4)
+      return ""
+    }
+    function emit(id, line,   g, n, v) {
+      g = attr(line, "group"); n = attr(line, "name"); v = attr(line, "version")
+      if (id != "" && g != "" && n != "" && v != "" && line !~ /regex="true"/) print toupper(id), g ":" n ":" v
+    }
+    /<trusted-key / { cur = attr($0, "id"); emit(cur, $0); if ($0 ~ /\/>[ \t]*$/) cur = "" }
+    /<trusting / { emit(cur, $0) }
+    /<\/trusted-key>/ { cur = "" }
+  ' "$file")
+
+  # Every component is covered by a SHA-256 entry, or by its own trusted-key whose key is in the
+  # keyring, or is listed with its reason in docs/unsigned-dependencies.md (AT-OS13, amended 2026-12-13).
+  local components coord status covered kid
   components=$(awk '
     /<component / {
       inside = 1; has = 0
@@ -80,8 +121,12 @@ check_metadata() {
   while IFS=$'\t' read -r status coord; do
     [ -n "$status" ] || continue
     if [ "$status" = "NOSHA" ]; then
-      if [ ! -f "$UNSIGNED_DOC" ] || ! grep -qF "\`$coord\`" "$UNSIGNED_DOC"; then
-        fail "AT-OS13: $label: $coord has no SHA-256 and is not in docs/unsigned-dependencies.md"
+      covered=0
+      for kid in $(printf '%s\n' "$own_entries" | awk -v c="$coord" '$2 == c { print $1 }'); do
+        if printf '%s\n' "$keyring_ids" | grep -qxF "$(printf %s "$kid" | tail -c 16)"; then covered=1; break; fi
+      done
+      if [ "$covered" -eq 0 ] && { [ ! -f "$UNSIGNED_DOC" ] || ! grep -qF "\`$coord\`" "$UNSIGNED_DOC"; }; then
+        fail "AT-OS13: $label: $coord has no SHA-256 and no own trusted-key in the keyring, and is not in docs/unsigned-dependencies.md"
       fi
     fi
   done <<EOF
