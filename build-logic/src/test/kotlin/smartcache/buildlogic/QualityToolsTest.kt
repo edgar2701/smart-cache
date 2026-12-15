@@ -10,34 +10,27 @@ import java.io.File
 
 // Cableado de herramientas de calidad (PLAN T-0.6, DM-3): Spotless con ktlint en la raíz y Kover en
 // los módulos publicados. Solo cableado: los umbrales de Kover (AT-COV01) son de T-9.5, y koverVerify
-// no entra en check ni en build hasta entonces (PLAN §9.3). Los datos salen de una configuración real.
+// no entra en check ni en build hasta entonces (PLAN §9.3). Los datos de plugins y tareas salen de una
+// configuración real del build; la versión de ktlint se comprueba en el texto del build raíz, porque
+// Spotless resuelve ktlint en tiempo de ejecución y no expone su versión en configuración.
 
 /** Proyecto raíz del build (settings.gradle.kts). */
 internal const val ROOT_PROJECT: String = "smart-cache"
 
-/** Versión de una entrada de [versions] del catálogo: la única fuente de versiones del build. */
-internal fun catalogVersion(key: String): String =
-    Regex("(?m)^$key = \"([^\"]+)\"").find(File(repoRoot(), "gradle/libs.versions.toml").readText())
-        ?.groupValues?.get(1)
-        ?: error("el catálogo no tiene la versión $key")
-
-/** Hechos observados por proyecto: plugins, tareas de check y build y configuración de Spotless. */
+/** Hechos observados por proyecto: plugins, tareas de check y build. */
 internal data class QualityFacts(
     val projects: Set<String>,
     val spotlessPlugin: Set<String>,
     val koverReady: Set<String>,
     val checkDeps: Map<String, Set<String>>,
     val buildDeps: Map<String, Set<String>>,
-    val spotlessConf: Map<String, Set<String>>,
 )
 
-/** Diferencias con el cableado exigido. Vacía cuando todo está. */
-internal fun qualityProblems(facts: QualityFacts, ktlintVersion: String): List<String> {
+/** Diferencias con el cableado de plugins y tareas exigido. Vacía cuando todo está. */
+internal fun qualityProblems(facts: QualityFacts): List<String> {
     val problems = mutableListOf<String>()
     if (ROOT_PROJECT !in facts.spotlessPlugin) problems += "$ROOT_PROJECT sin plugin com.diffplug.spotless"
     if ("spotlessCheck" !in facts.checkDeps[ROOT_PROJECT].orEmpty()) problems += "$ROOT_PROJECT: spotlessCheck no es dependencia de check"
-    val ktlint = "com.pinterest.ktlint:ktlint-cli:$ktlintVersion"
-    if (ktlint !in facts.spotlessConf[ROOT_PROJECT].orEmpty()) problems += "$ROOT_PROJECT sin $ktlint en la configuración spotless"
 
     PUBLISHED_MODULES.filter { it !in facts.koverReady }
         .forEach { problems += "$it sin plugin Kover o sin koverXmlReport" }
@@ -47,6 +40,17 @@ internal fun qualityProblems(facts: QualityFacts, ktlintVersion: String): List<S
         if ("koverVerify" in facts.buildDeps[p].orEmpty()) problems += "$p: koverVerify en build (solo tras T-9.5)"
     }
     return problems
+}
+
+/** Diferencias en el build raíz: ktlint debe tomar su versión del catálogo en kotlin y en kotlinGradle. */
+internal fun ktlintProblems(rootScript: String): List<String> {
+    val fromCatalog = Regex("val ktlintVersion = libs\\.versions\\.ktlint\\.get\\(\\)").containsMatchIn(rootScript)
+    val used = Regex("ktlint\\(ktlintVersion\\)").findAll(rootScript).count()
+    return if (fromCatalog && used == 2) {
+        emptyList()
+    } else {
+        listOf("build.gradle.kts no pasa la versión de ktlint del catálogo a Spotless en kotlin y kotlinGradle")
+    }
 }
 
 /** Lee las líneas QP|proyecto|tipo|valor que imprime el init script. */
@@ -61,7 +65,6 @@ internal fun parseQualityProbe(output: String): QualityFacts {
         koverReady = flagged("KOVER"),
         checkDeps = sets("CHECK"),
         buildDeps = sets("BUILD"),
-        spotlessConf = sets("SPOTLESSCONF"),
     )
 }
 
@@ -71,12 +74,10 @@ allprojects {
     afterEvaluate { p ->
         if (p.name != 'smart-cache' && !p.name.startsWith('smart-cache-')) return
         def deps = { t -> t == null ? '' : t.taskDependencies.getDependencies(t).collect { it.name }.join(',') }
-        def spotlessCfg = p.configurations.findByName('spotless')
         println 'QP|' + p.name + '|SPOTLESS|' + (p.plugins.hasPlugin('com.diffplug.spotless') ? 'yes' : 'no')
         println 'QP|' + p.name + '|KOVER|' + (p.plugins.hasPlugin('org.jetbrains.kotlinx.kover') && p.tasks.findByName('koverXmlReport') != null ? 'yes' : 'no')
         println 'QP|' + p.name + '|CHECK|' + deps(p.tasks.findByName('check'))
         println 'QP|' + p.name + '|BUILD|' + deps(p.tasks.findByName('build'))
-        println 'QP|' + p.name + '|SPOTLESSCONF|' + (spotlessCfg == null ? '' : spotlessCfg.allDependencies.collect { it.group + ':' + it.name + ':' + it.version }.join(','))
     }
 }
 """
@@ -98,7 +99,7 @@ class QualityToolsTest {
     lateinit var workDir: File
 
     @Test
-    fun quality_spotlessKtlintAndKoverWiring_matchRequirements() {
+    fun quality_spotlessAndKoverWiring_matchRequirements() {
         val facts = probeQualityBuild(workDir)
         // Guard: sin datos del probe, la lista de carencias sería igual y el test no probaría nada.
         assertTrue(
@@ -106,32 +107,49 @@ class QualityToolsTest {
             "el probe no leyó todos los proyectos: ${facts.projects}",
         )
 
-        assertEquals(emptyList<String>(), qualityProblems(facts, catalogVersion("ktlint")))
+        assertEquals(emptyList<String>(), qualityProblems(facts))
     }
 
     // NEG: un cableado completo no da problemas; sin Spotless en la raíz, sin Kover en core y con
     // koverVerify en check de core, cada hueco se reporta con su texto exacto.
     @Test
     fun quality_neg_missingWiring_isReported() {
-        val ktlint = catalogVersion("ktlint")
         val complete = QualityFacts(
             projects = PUBLISHED_MODULES.toSet() + ROOT_PROJECT,
             spotlessPlugin = setOf(ROOT_PROJECT),
             koverReady = PUBLISHED_MODULES.toSet(),
             checkDeps = mapOf(ROOT_PROJECT to setOf("spotlessCheck", "test")),
             buildDeps = emptyMap(),
-            spotlessConf = mapOf(ROOT_PROJECT to setOf("com.pinterest.ktlint:ktlint-cli:$ktlint")),
         )
-        assertEquals(emptyList<String>(), qualityProblems(complete, ktlint))
+        assertEquals(emptyList<String>(), qualityProblems(complete))
 
         val broken = complete.copy(
             spotlessPlugin = emptySet(),
             koverReady = complete.koverReady - "smart-cache-core",
             checkDeps = complete.checkDeps + ("smart-cache-core" to setOf("koverVerify")),
         )
-        val problems = qualityProblems(broken, ktlint)
+        val problems = qualityProblems(broken)
         assertTrue(problems.contains("smart-cache sin plugin com.diffplug.spotless"), problems.toString())
         assertTrue(problems.contains("smart-cache-core sin plugin Kover o sin koverXmlReport"), problems.toString())
         assertTrue(problems.contains("smart-cache-core: koverVerify en check (solo tras T-9.5)"), problems.toString())
+    }
+
+    // ktlint: el build raíz pasa la versión del catálogo a los dos bloques de Spotless. NEG: un literal
+    // en uno de ellos, o la versión escrita a mano, falla.
+    @Test
+    fun ktlint_versionComesFromCatalog() {
+        val script = File(repoRoot(), "build.gradle.kts").readText()
+        assertEquals(emptyList<String>(), ktlintProblems(script))
+    }
+
+    @Test
+    fun ktlint_neg_literalVersionOrSingleBlock_isReported() {
+        val literal = File(repoRoot(), "build.gradle.kts").readText()
+            .replace("ktlint(ktlintVersion)", "ktlint(\"1.8.0\")")
+        assertTrue(ktlintProblems(literal).isNotEmpty(), "un literal debe fallar")
+
+        val oneBlock = File(repoRoot(), "build.gradle.kts").readText()
+            .replaceFirst("ktlint(ktlintVersion)", "")
+        assertTrue(ktlintProblems(oneBlock).isNotEmpty(), "un solo bloque debe fallar")
     }
 }
