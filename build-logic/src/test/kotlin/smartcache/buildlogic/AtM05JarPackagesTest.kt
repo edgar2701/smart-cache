@@ -45,9 +45,10 @@ class AtM05JarPackagesTest {
 
         val basePath = ModularityRules.basePackagePath(basePackageGroupFromGradleProperties())
         val jars = JAR_MODULES.map { module ->
-            File(repoRoot(), "smart-cache-$module/build/libs").listFiles { f ->
-                f.name.startsWith("smart-cache-$module-") && f.name.endsWith(".jar")
-            }.orEmpty().single()
+            // El JAR principal se llama smart-cache-<módulo>.jar (sin versión). El de test-fixtures se excluye por nombre.
+            File(repoRoot(), "smart-cache-$module/build/libs/smart-cache-$module.jar").also {
+                assertTrue(it.isFile, "no existe el JAR principal de $module: ${it.path}")
+            }
         }
         // Guard: sin los ocho JAR, la comprobación pasaría vacía y no probaría nada.
         assertEquals(JAR_MODULES.size, jars.size)
