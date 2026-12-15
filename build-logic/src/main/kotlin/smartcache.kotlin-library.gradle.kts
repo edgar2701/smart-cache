@@ -49,6 +49,12 @@ dependencies {
     testImplementation(platform(catalog.findLibrary("junit-bom").get()))
     testImplementation(catalog.findLibrary("junit-jupiter").get())
     testRuntimeOnly(catalog.findLibrary("junit-platform-launcher").get())
+
+    // kotlin-stdlib follows the Kotlin plugin version (PLAN T-0.6, step 6). It is a constraint, so it adds no
+    // artifact today; it keeps transitive requests (kotlinx-coroutines pulls an older stdlib) at 2.3.21.
+    constraints {
+        implementation("org.jetbrains.kotlin:kotlin-stdlib:${catalog.findVersion("kotlin").get().requiredVersion}")
+    }
 }
 
 // Test JDK: the toolchain's 21 by default; -PtestJdk=11|17|21 selects another one per task (PLAN T-0.6).
