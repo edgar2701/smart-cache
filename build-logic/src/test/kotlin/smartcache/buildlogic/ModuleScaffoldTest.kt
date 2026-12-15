@@ -62,6 +62,9 @@ internal data class ScaffoldFacts(
     val testRuntime: Map<String, Set<String>>,
     val testTasks: Map<String, Map<String, TestTaskFacts>>,
     val constraints: Map<String, Set<String>> = emptyMap(),
+    val abiEnabled: Set<String> = emptySet(),
+    val apiCheckTask: Set<String> = emptySet(),
+    val checkDeps: Map<String, Set<String>> = emptyMap(),
 )
 
 /** Diferencias con el andamiaje exigido. Vacía cuando todo está. */
@@ -90,6 +93,11 @@ internal fun scaffoldProblems(facts: ScaffoldFacts): List<String> {
 
         val stdlib = stdlibConstraint()
         if (stdlib !in facts.constraints[module].orEmpty()) problems += "$module sin constraint $stdlib en implementation"
+
+        // ABI (DM-3): validación integrada de Kotlin. Sin dump (T-R.1), apiCheck no puede estar en check.
+        if (module !in facts.abiEnabled) problems += "$module sin abiValidation habilitada"
+        if (module !in facts.apiCheckTask) problems += "$module sin tarea apiCheck"
+        if ("apiCheck" in facts.checkDeps[module].orEmpty()) problems += "$module: apiCheck en check (solo tras T-R.1)"
     }
     COMPILE_ONLY_BY_MODULE.forEach { (module, coordinate) ->
         if (coordinate !in facts.compileOnly[module].orEmpty()) problems += "$module sin compileOnly $coordinate"
@@ -121,6 +129,9 @@ internal fun parseProbe(output: String): ScaffoldFacts {
         testRuntime = byKind("TR"),
         testTasks = tasks,
         constraints = byKind("CS"),
+        abiEnabled = rows.filter { it[2] == "AB" && it[3] == "yes" }.map { it[1] }.toSet(),
+        apiCheckTask = rows.filter { it[2] == "AB" && it[4] == "yes" }.map { it[1] }.toSet(),
+        checkDeps = byKind("CK"),
     )
 }
 
@@ -140,6 +151,11 @@ allprojects {
         println 'SCPROBE|' + p.name + '|TR|' + coords('testRuntimeOnly')
         def impl = p.configurations.findByName('implementation')
         println 'SCPROBE|' + p.name + '|CS|' + (impl == null ? '' : impl.dependencyConstraints.collect { it.group + ':' + it.name + ':' + it.version }.join(','))
+        def abiOn = false
+        try { abiOn = p.extensions.getByName('kotlin').abiValidation.enabled.get() } catch (e) { abiOn = false }
+        println 'SCPROBE|' + p.name + '|AB|' + (abiOn ? 'yes' : 'no') + '|' + (p.tasks.findByName('apiCheck') != null ? 'yes' : 'no')
+        def chk = p.tasks.findByName('check')
+        println 'SCPROBE|' + p.name + '|CK|' + (chk == null ? '' : chk.taskDependencies.getDependencies(chk).collect { it.name }.join(','))
         p.tasks.withType(org.gradle.api.tasks.testing.Test).each { t ->
             def framework = t.options instanceof org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions ? 'junit-platform' : 'other'
             def jdk = t.javaLauncher.get().metadata.languageVersion.asInt()
@@ -191,6 +207,8 @@ class ModuleScaffoldTest {
             testRuntime = PUBLISHED_MODULES.associateWith { setOf(JUNIT_LAUNCHER) },
             testTasks = PUBLISHED_MODULES.associateWith { REQUIRED_TEST_TASKS.associateWith { testTask } },
             constraints = PUBLISHED_MODULES.associateWith { setOf(stdlibConstraint()) },
+            abiEnabled = PUBLISHED_MODULES.toSet(),
+            apiCheckTask = PUBLISHED_MODULES.toSet(),
         )
         assertEquals(emptyList<String>(), scaffoldProblems(complete))
 
@@ -202,6 +220,8 @@ class ModuleScaffoldTest {
             testRuntime = complete.testRuntime + ("smart-cache-opentelemetry" to emptySet()),
             testTasks = complete.testTasks + ("smart-cache-core" to coreTasks),
             constraints = complete.constraints + ("smart-cache-valkey" to emptySet()),
+            abiEnabled = complete.abiEnabled - "smart-cache-core",
+            checkDeps = mapOf("smart-cache-jackson2" to setOf("apiCheck")),
         )
         val problems = scaffoldProblems(broken)
         assertTrue(problems.contains("smart-cache-core sin source set integrationTest"), problems.toString())
@@ -216,5 +236,7 @@ class ModuleScaffoldTest {
             problems.toString(),
         )
         assertTrue(problems.contains("smart-cache-valkey sin constraint ${stdlibConstraint()} en implementation"), problems.toString())
+        assertTrue(problems.contains("smart-cache-core sin abiValidation habilitada"), problems.toString())
+        assertTrue(problems.contains("smart-cache-jackson2: apiCheck en check (solo tras T-R.1)"), problems.toString())
     }
 }
