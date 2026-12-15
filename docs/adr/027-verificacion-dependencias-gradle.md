@@ -1,5 +1,5 @@
 # ADR-027: Verificación de dependencias de Gradle (SHA-256 y PGP)
-Estado: Aceptado de forma condicional (decisión del mantenedor, 2026-12-11). Condición: el punto R-28 para el JAR propio se verifica empíricamente en T-0.6 (ver Decisión, punto 4).
+Estado: Aceptado. La condición del 2026-12-11 (R-28 con el JAR propio, Decisión punto 4) se cumplió en T-0.6 con AT-M15 (2026-12-14). El contraste de las huellas de kotlinx y lz4-java sigue pendiente (R-65); no es condición de este ADR.
 Fecha: 2026-12-11
 
 ## Contexto / pregunta
@@ -75,7 +75,7 @@ Artefactos sin firma publicada (comprobado con petición `HEAD` al `.asc` del no
 Verificación de build:
 - `./gradlew help` con verificación activa, en un `GRADLE_USER_HOME` nuevo, con la metadata final de T-0.6: BUILD SUCCESSFUL. Con la sonda temporal que resuelve el catálogo (69 archivos), también.
 - Con la sonda y `--rerun-tasks`: BUILD SUCCESSFUL. Con un SHA-256 de `jackson-databind` 2.21.9 alterado: falla, lo que demuestra que la verificación de las librerías está activa.
-- R-28 (consumo desde Kotlin 2.3 de las librerías del catálogo): compila. **Pendiente**: el consumo del JAR propio de smart-cache, que no existe hasta T-0.6/T-R.1.
+- R-28 (consumo desde Kotlin 2.3 de las librerías del catálogo): compila. **Verificado en T-0.6** (AT-M15, 2026-12-14): un consumidor con Kotlin 2.3.21 compila contra el JAR de `smart-cache-core`. `CoreScaffold` es público para ello; es un placeholder hasta T-1.x.
 - `assertThrows` reificado: compila con JUnit 5.14.5 y Kotlin 2.3.21. El comportamiento en ejecución se prueba en T-R.1.
 
 ## Contraste de huellas críticas (T-0.6, paso 4; 2026-12-14)
@@ -102,7 +102,7 @@ Consecuencias:
 1. PLAN §11 (T-0.5), §9.1 y §14: DM-4 (JUnit 5.14.5), DM-13 (Jackson 2.21.9, Jackson 3.1.9 y OpenTelemetry 1.68.0 cumplen los mínimos), DM-42 (CycloneDX 3.6.1 por `org.cyclonedx.bom`).
 2. R-33: `at.yawk.lz4:lz4-java` 1.15.0 está fijado y su firma se verifica.
 3. Cualquier cambio de versión regenera `gradle/verification-metadata.xml` con el procedimiento de Método, en un home nuevo, y repite la comprobación de firmas.
-4. **Aceptado de forma condicional** (decisión del mantenedor, 2026-12-11). El punto R-28 para el JAR propio se verifica empíricamente en T-0.6, con un consumidor Kotlin 2.3 que use el JAR, cuando exista el módulo. **Tarea responsable: T-0.6.** Es la única excepción a la DoD §0.10.5 registrada en T-0.5 y se aprueba para no bloquear el cierre de T-0.5.
+4. **Cumplido en T-0.6** (2026-12-14, AT-M15). Antes, **aceptado de forma condicional** (decisión del mantenedor, 2026-12-11). El punto R-28 para el JAR propio se verifica empíricamente en T-0.6, con un consumidor Kotlin 2.3 que use el JAR, cuando exista el módulo. **Tarea responsable: T-0.6.** Es la única excepción a la DoD §0.10.5 registrada en T-0.5 y se aprueba para no bloquear el cierre de T-0.5.
 5. **Aplazamiento a T-0.6 (registrado como desviación del plan):** (a) **hecho en PR #15**: eliminar las `regex="true"`. Con las claves ya en el llavero, Gradle genera desde cero `<trusted-key>` para los artefactos firmados y SHA-256 solo para los no firmados, pero escribe él mismo entradas `regex="true"`; T-0.6 las expande a una `<trusted-key>` por componente con un script versionado y probado, sin editar a mano (quitarlas sin expandir hace fallar 62 artefactos); (b) **hecho en PR #15**: regenerar `gradle/verification-metadata.xml` completa desde cero (`pgp,sha256`, `GRADLE_USER_HOME` nuevo, `--rerun-tasks`) y comprobar que `./gradlew help` pasa en modo estricto, incluidos los POM de marcadores de plugin (en una medición fallaron 6; causa sin determinar); (c) **pendiente**: alinear `kotlin-stdlib` 2.3.20 con el plugin 2.3.21. Las regex se eliminaron en PR #15 (ver Desviación 2).
 
 Desviaciones y puntos para el mantenedor:
