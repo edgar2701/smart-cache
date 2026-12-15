@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Traceability checker (PLAN T-0.7; docs/plan/TRACEABILITY.md, rules 1, 2, 3 and 7).
-# Reads PLAN.md, docs/plan/ACCEPTANCE-TESTS.md and docs/plan/TRACEABILITY.md and
-# exits 0 when they agree, or 1 after printing each violation. Rules 4, 5 and 6
-# are not implemented yet; rule 8 starts with T-R.1.
+# Traceability checker (PLAN T-0.7; docs/plan/TRACEABILITY.md, rules 1 to 7).
+# Reads PLAN.md, docs/plan/ACCEPTANCE-TESTS.md, docs/plan/TRACEABILITY.md and the
+# sources (rule 6) and exits 0 when they agree, or 1 after printing each violation.
+# Rule 8 (stubs) starts with T-R.1.
 #
 # Usage: scripts/check-traceability.sh [repository-root]
 
@@ -96,6 +96,8 @@ for line in plan:
 
 # --- ACCEPTANCE-TESTS: one row per test, owner in column 5, REQ in column 9.
 acc_tests = {}  # test id -> (owner, REQ cell)
+acc_scope = {}  # test id -> (module, level), for rule 4
+MODULE = re.compile(r"^(core|testkit|valkey|jackson2|jackson3|kotlinx|compression|opentelemetry|build-logic)\b")
 ACC_ID = re.compile(r"^((?:AT|AD|CT|UT|IT)-[A-Za-z0-9][A-Za-z0-9-]*)")
 for line in acc:
     c = cells(line)
@@ -111,6 +113,11 @@ for line in acc:
     if test_id in acc_tests:
         err(2, "%s está definida dos veces en ACCEPTANCE-TESTS" % test_id)
     acc_tests[test_id] = (owner, c[-2])
+    # Module and level sit right after each other: "core · test | U" or "testkit · test | C".
+    for i in (2, 3):
+        if i < len(c) and MODULE.match(c[i]) and i + 1 < len(c):
+            acc_scope[test_id] = (c[i], c[i + 1])
+            break
 
 # --- Rule 2: one owner, present in PLAN §11, and listed only by that owner.
 listed = {}  # test id -> task ids whose Pruebas cell names it
@@ -201,12 +208,91 @@ for line in trace:
     if len(c) > 3 and re.match(r"^REQ-\d+ ", c[1] + " ") and RANGE.search(c[2]):
         err(7, "rango en TRACEABILITY para %s" % c[1].split(" ")[0])
 
+# --- Rule 4: core and testkit tests of level other than B and CR are written in red by exactly one
+# T-R.2 task, and no other test is.
+def core_like(tid):
+    module, level = acc_scope.get(tid, ("", ""))
+    return (module.startswith("core") or module.startswith("testkit")) and level not in ("B", "CR")
+
+
+r2_tasks = {}  # test id -> T-R.2 task ids whose row names it
+for line in plan:
+    c = cells(line)
+    if len(c) > 5 and re.match(r"^T-R\.2", c[1]):
+        for tid in test_ids(line):
+            r2_tasks.setdefault(tid, []).append(c[1])
+
+for tid in sorted(acc_tests):
+    if core_like(tid):
+        n = len(r2_tasks.get(tid, []))
+        if n != 1:
+            err(4, "%s (%s, nivel %s) aparece %d veces en T-R.2*; debe aparecer una"
+                % (tid, acc_scope[tid][0], acc_scope[tid][1], n))
+for tid, names in sorted(r2_tasks.items()):
+    if not core_like(tid):
+        err(4, "%s está en %s, pero no es de core o testkit de nivel distinto de B y CR"
+            % (tid, ", ".join(sorted(set(names)))))
+
+# --- Rule 5: each invariant of PLAN §6.2 has its test row in ACCEPTANCE-TESTS.
+inv_ids = []
+in_62 = False
+for line in plan:
+    if line.startswith("### 6.2"):
+        in_62 = True
+        continue
+    if in_62 and line.startswith("#") and not line.startswith("### 6.2"):
+        break
+    if in_62:
+        inv_ids += re.findall(r"\*\*(INV-I\d+[a-z]?)\*\*", line)
+acc_row_ids = set()
+for line in acc:
+    c = cells(line)
+    if len(c) >= 3:
+        m = re.match(r"^(INV-I\d+[a-z]?)\b", c[1])
+        if m:
+            acc_row_ids.add(m.group(1))
+for inv in inv_ids:
+    if inv not in acc_row_ids:
+        err(5, "%s no tiene fila de prueba en ACCEPTANCE-TESTS" % inv)
+
+# --- Rule 6: every @Tag in the code names a row of ACCEPTANCE-TESTS, and each test ID is tagged once per
+# module and source set. The RED tag is not a test ID and is not checked here.
+known_ids = set(acc_tests) | acc_row_ids
+SKIP_DIRS = {".git", "build", ".gradle", ".codegraph", "node_modules"}
+TAG = re.compile(r'@Tag\("([^"]+)"\)')
+tagged = {}  # (scope, tag) -> count
+for dirpath, dirnames, filenames in os.walk(root):
+    dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+    for name in filenames:
+        if not name.endswith((".kt", ".java")):
+            continue
+        path = os.path.join(dirpath, name)
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        parts = rel.split("/")
+        if "src" in parts:
+            i = parts.index("src")
+            scope = ("/".join(parts[:i]), parts[i + 1] if i + 1 < len(parts) else "")
+        else:
+            scope = (rel, "")
+        for m in TAG.finditer(text):
+            tag = m.group(1)
+            if tag == "RED":
+                continue
+            if tag not in known_ids:
+                err(6, "@Tag(%s) en %s no tiene fila en ACCEPTANCE-TESTS" % (tag, rel))
+            tagged[(scope, tag)] = tagged.get((scope, tag), 0) + 1
+for (scope, tag), n in sorted(tagged.items()):
+    if n > 1:
+        err(6, "%s tiene %d @Tag en %s/%s; debe ser uno" % (tag, n, scope[0], scope[1]))
+
 if errors:
     for e in errors:
         print("ERROR " + e)
     print("%d errores" % len(errors))
     sys.exit(1)
 
-print("0 errores: reglas 1, 2, 3 y 7 sobre PLAN.md, ACCEPTANCE-TESTS.md y TRACEABILITY.md "
+print("0 errores: reglas 1 a 7 sobre PLAN.md, ACCEPTANCE-TESTS.md, TRACEABILITY.md y el código "
       "(%d tareas, %d pruebas, %d REQ)" % (len(tasks), len(acc_tests), len(reqs)))
 PY
