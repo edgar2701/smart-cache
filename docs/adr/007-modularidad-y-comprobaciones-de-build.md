@@ -24,6 +24,7 @@ Todas las versiones y coordenadas salen de fuentes consultadas el 2026-12-15:
   - `com.github.ben-manes.caffeine:caffeine:3.3.1`: `org.jspecify:jspecify`, `com.google.errorprone:error_prone_annotations`.
   - `org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0`: `org.jetbrains:annotations`, `org.jetbrains.kotlin:kotlin-stdlib`.
   - `org.slf4j:slf4j-api:2.1.0-alpha1` (la versión que devuelve `maven-metadata.xml` como release): sin dependencias directas de compilación ni de runtime. El POM padre `org.slf4j:slf4j-parent` no se inspeccionó más allá de sus dependencias declaradas.
+- `tools.jackson.core:jackson-databind:3.1.9`: declara `com.fasterxml.jackson.core:jackson-annotations` como dependencia de compilación. Es la medición de la excepción de jackson3.
 - **Classpath de compilación y de runtime real** del build, con `:smart-cache-<módulo>:dependencies --configuration compileClasspath` y `runtimeClasspath` para los ocho módulos publicados.
 - **JAR reales** de los ocho módulos (`:smart-cache-<módulo>:jar`), listados con `java.util.jar`.
 - **Clases compiladas** de cada módulo, leídas por reflexión con su classpath de runtime.
@@ -37,6 +38,8 @@ Todas las versiones y coordenadas salen de fuentes consultadas el 2026-12-15:
 - **Compilación por módulo:** ningún módulo tiene dependencias de terceros fuera de su propiedad, salvo esa excepción. Valkey todavía no declara Glide: su librería llega en T-6.x.
 - **API pública (M-4, DM-16):** cada módulo expone solo tipos de `kotlin.*`, `java.*` o propios. Los scaffolds actuales no tienen API de terceros. La lista permitida (`M4_ALLOWED_EXTERNAL_TYPES_BY_MODULE`) coincide con el plan, con una salvedad: `tools.jackson.databind.json.JsonMapper` de jackson3 sigue marcado [VERIFICAR] en PLAN M-4, porque jackson3 todavía no expone ninguna API pública.
 - **JAR de los ocho módulos:** solo contienen clases bajo `io/github/edgar2701/smartcache/` y entradas de `META-INF/`. Ningún módulo trae clases de terceros.
+- **Corrección tras la revisión de PR #20:** la primera versión de AT-M05 leía el JAR de test-fixtures (vacío) en lugar del JAR principal, y pasaba en vacío. Al leer el JAR correcto aparecieron los scaffolds de los ocho módulos en el paquete por defecto. Se movieron a `io.github.edgar2701.smartcache` (BASE_PKG), y el resultado de arriba corresponde a esa versión.
+- **Corrección de AT-M03:** la primera versión no leía el classpath (la regex no tenía `MULTILINE`) y no veía las dependencias `compileOnly`. Ahora lee `compileClasspath` y `runtimeClasspath`, y tiene una guarda de `kotlin-stdlib` por módulo.
 - **Núcleo sin módulos opcionales (M-9):** la copia compila y su build no nombra ningún opcional. Añadir una dependencia de Valkey al núcleo de la copia hace fallar el build y el error nombra `smart-cache-valkey`.
 
 **Limitación:** la lista de transitivas es la de las versiones medidas (Caffeine 3.3.1, kotlinx 1.11.0, slf4j-api 2.1.0-alpha1). Al subir cualquiera de ellas hay que volver a medir sus POM. AT-M01 comprueba coordenadas, no versiones.

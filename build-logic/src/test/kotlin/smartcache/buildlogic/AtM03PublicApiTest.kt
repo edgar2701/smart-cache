@@ -48,16 +48,19 @@ internal fun publicTypeNames(clazz: Class<*>): Set<String> {
         }
     }
     fun visible(modifiers: Int) = Modifier.isPublic(modifiers) || Modifier.isProtected(modifiers)
+    // PLAN M-4: se excluyen los miembros con @InternalSmartCacheApi, no solo las clases.
+    fun exposed(element: java.lang.reflect.AnnotatedElement, modifiers: Int) =
+        visible(modifiers) && element.annotations.none { it.toString().contains("InternalSmartCacheApi") }
     add(clazz.genericSuperclass)
     clazz.genericInterfaces.forEach(::add)
-    clazz.declaredConstructors.filter { visible(it.modifiers) }.forEach { c: Constructor<*> ->
+    clazz.declaredConstructors.filter { exposed(it, it.modifiers) }.forEach { c: Constructor<*> ->
         c.genericParameterTypes.forEach(::add)
     }
-    clazz.declaredMethods.filter { visible(it.modifiers) }.forEach { m: Method ->
+    clazz.declaredMethods.filter { exposed(it, it.modifiers) }.forEach { m: Method ->
         add(m.genericReturnType)
         m.genericParameterTypes.forEach(::add)
     }
-    clazz.declaredFields.filter { visible(it.modifiers) }.forEach { add(it.genericType) }
+    clazz.declaredFields.filter { exposed(it, it.modifiers) }.forEach { add(it.genericType) }
     return names
 }
 
@@ -94,7 +97,8 @@ class AtM03PublicApiTest {
             .build()
             .output
         val byModule = linkedMapOf<String, MutableList<File>>()
-        Regex("""^CP\|([^|]+)\|(.+)$""").findAll(output).forEach { match ->
+        // MULTILINE: sin él, ^ y $ solo casan con el inicio y el fin de toda la salida y no se lee ninguna línea.
+        Regex("""^C[PC]\|([^|]+)\|(.+)$""", RegexOption.MULTILINE).findAll(output).forEach { match ->
             byModule.getOrPut(match.groupValues[1].removePrefix("smart-cache-")) { mutableListOf() }
                 .add(File(match.groupValues[2].trim()))
         }
@@ -108,6 +112,8 @@ class AtM03PublicApiTest {
         val problems = mutableListOf<String>()
         for (module in API_MODULES) {
             val classesDir = File(repoRoot(), "smart-cache-$module/build/classes/kotlin/main")
+            // Guard: sin classpath leído, las firmas con tipos de terceros no se cargarían y la prueba no probaría nada.
+            assertTrue(classpaths[module].orEmpty().any { it.name.startsWith("kotlin-stdlib") }, "$module: sin classpath leído")
             val classTypes = publicClassTypes(classesDir, classpaths[module].orEmpty())
             // Guard: un módulo sin clases analizadas pasaría vacío y no probaría nada.
             assertTrue(classTypes.isNotEmpty(), "$module: no se analizó ninguna clase pública")
@@ -152,8 +158,10 @@ class AtM03PublicApiTest {
                     def sets = p.extensions.findByName('sourceSets')
                     def main = sets?.findByName('main')
                     if (main == null) { return }
-                    main.runtimeClasspath.files.each { f ->
-                        println 'CP|' + p.name + '|' + f.absolutePath
+                    // CP = runtimeClasspath, CC = compileClasspath: las librerías compileOnly (M-3) solo están en CC.
+                    (main.runtimeClasspath.files.collect { ['CP', it] } + main.compileClasspath.files.collect { ['CC', it] }).each { pair ->
+                        def f = pair[1]
+                        println pair[0] + '|' + p.name + '|' + f.absolutePath
                     }
                 }
             }

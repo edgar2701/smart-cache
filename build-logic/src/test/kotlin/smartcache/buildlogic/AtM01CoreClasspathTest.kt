@@ -20,7 +20,8 @@ internal fun coreRuntimeCoordinates(): List<String> {
         .withTestKitDir(testKitHome())
         .build()
         .output
-    return Regex("""--- ([\w.-]+):([\w.-]+):""").findAll(output)
+    // Acepta "g:n:versión" y "g:n -> versión" (cuando la versión la fija otro constraint).
+    return Regex("""--- ([\w.-]+):([\w.-]+)(?=:|\s|$)""", RegexOption.MULTILINE).findAll(output)
         .map { "${it.groupValues[1]}:${it.groupValues[2]}" }
         .distinct()
         .toList()

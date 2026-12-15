@@ -36,7 +36,8 @@ internal fun compileClasspathsByModule(): Map<String, List<String>> {
             byModule.getOrPut(current) { mutableListOf() }
             continue
         }
-        val coord = Regex("""--- ([\w.-]+):([\w.-]+):""").find(line)
+        // Gradle imprime "g:n:versión" o "g:n -> versión" (cuando la versión la fija otro constraint): ambos casos.
+        val coord = Regex("""--- ([\w.-]+):([\w.-]+)(?=:|\s|$)""").find(line)
         if (coord != null && current != null) {
             byModule.getValue(current).add("${coord.groupValues[1]}:${coord.groupValues[2]}")
         }
@@ -55,6 +56,13 @@ class AtM02OwnershipTest {
         val byModule = compileClasspathsByModule()
         // Guard: sin los ocho módulos leídos, la comprobación pasaría vacía y no probaría nada.
         assertTrue(byModule.keys.containsAll(INTEGRATION_MODULES.map { "smart-cache-$it" }), byModule.keys.toString())
+        // Guard: cada módulo tiene que haber leído al menos kotlin-stdlib; si no, la lectura falló en silencio.
+        for (module in INTEGRATION_MODULES) {
+            assertTrue(
+                byModule.getValue("smart-cache-$module").contains("org.jetbrains.kotlin:kotlin-stdlib"),
+                "smart-cache-$module: no se leyó kotlin-stdlib: ${byModule.getValue("smart-cache-$module")}",
+            )
+        }
         assertEquals(emptyList<String>(), ModularityRules.ownershipViolations(byModule))
     }
 
@@ -65,6 +73,20 @@ class AtM02OwnershipTest {
             mapOf("smart-cache-core" to listOf("io.valkey:valkey-glide:2.6.0")),
         )
         assertTrue(problems.any { it.contains("smart-cache-core") && it.contains("io.valkey") && it.contains("valkey") }, problems.toString())
+    }
+
+    // La excepción medida (jackson-annotations en jackson3) pasa, y la misma coordenada en el núcleo falla.
+    @Test
+    fun thirdPartyLibrary_jackson3AnnotationsException_passesOnlyInJackson3() {
+        val exempt = ModularityRules.ownershipViolations(
+            mapOf("smart-cache-jackson3" to listOf("com.fasterxml.jackson.core:jackson-annotations")),
+        )
+        assertEquals(emptyList<String>(), exempt)
+
+        val inCore = ModularityRules.ownershipViolations(
+            mapOf("smart-cache-core" to listOf("com.fasterxml.jackson.core:jackson-annotations")),
+        )
+        assertTrue(inCore.any { it.contains("jackson-annotations") }, inCore.toString())
     }
 
     // NEG: la excepción medida de jackson3 es estrecha: jackson-databind de jackson2 en jackson3 sí falla.
