@@ -64,7 +64,7 @@ La decisión no cambia. Se registran las incidencias que la auditoría externa e
 
 1. **Commits directos en `develop` sin PR** (R-68). `115c8cc` y `86d2d51` (CI de T-0.1) y `cf8fd47` y `5b0bdd9` (PLAN §0.12, ramas y visibilidad). El PR #1 se cerró sin fusionar. T-0.1 solo permitía un push directo (el commit inicial). Estado: incidencia abierta; se revisa en el PR final `develop` → `main` y antes del cambio a público.
 2. **Correo de committer** (R-69). Los squash desde la web dejan `noreply@github.com`. Se acepta como excepción de la plataforma (punto 3e). Estado: enmienda aprobada; falta ejecutarla en T-0.9.
-3. **Control 3c sin efecto** (R-67). `ci.yml` solo ejecuta un `echo`, así que «ci en verde» no verifica nada. Se corrige en T-0.6, primer paso.
+3. **Control 3c sin efecto** (R-67). `ci.yml` solo ejecuta un `echo`, así que «ci en verde» no verifica nada. Corregido en T-0.6: `ci.yml` ejecuta los scripts de gobernanza (AT-OS17).
 4. **Aplazamientos de ADR-027** a T-0.6 (R-64, R-65, R-66, R-28). Quedan en PLAN §11, fila T-0.6.
 
 Los issues `plan-defect` (§0.11) de estas desviaciones aún no están abiertos: requieren confirmación del mantenedor en el momento (§0.12, punto 3).

@@ -74,12 +74,19 @@ Run these before you open a pull request:
 - `./gradlew check`: runs the Spotless format check (ktlint) and the tests of each module.
 - `./gradlew spotlessApply`: formats the Kotlin sources and the Gradle scripts with ktlint.
 - `./gradlew -p build-logic test`: runs the tests of the build checks.
+- `./gradlew verifyRedIsRed verifyNoRedLeft`: runs the RED tests (the `*Red` tasks) and checks that each one fails
+  only on the `TODO` of its owner or of a task it depends on. With no RED test, both pass (PLAN §9.3).
+- `scripts/check-traceability.sh`: checks that every requirement, test, owner and dependency agrees across
+  `PLAN.md`, `ACCEPTANCE-TESTS.md`, `TRACEABILITY.md` and the code (PLAN T-0.7).
+- `FLAKY_CHECK_RUNS=<n> scripts/flaky-check.sh <command>`: repeats a command (200 runs by default) to catch flaky
+  tests (PLAN §9.2).
 - `for t in scripts/test/*.sh; do bash "$t"; done`: runs the tests of the repository scripts. The scripts
   themselves are in `scripts/`.
 - `./gradlew checkKotlinAbi`: checks the public API against its dump. It is not part of `check` until the
   first dump exists (PLAN T-R.1).
 
-CI runs the repository scripts today. The Gradle checks join CI with the full pipeline (PLAN T-0.9).
+CI runs the governance scripts today (AT-OS17) and the tests of `scripts/test/`. `check-traceability.sh`, the RED
+checks and the Gradle checks join CI with the full pipeline (PLAN T-0.9).
 
 ## Code and license
 
