@@ -89,7 +89,7 @@ internal fun probeQualityBuild(workDir: File): QualityFacts {
     val result = GradleRunner.create()
         .withProjectDir(repoRoot())
         .withArguments("help", "--init-script", script.absolutePath)
-        .withTestKitDir(testKitHome(workDir))
+        .withTestKitDir(testKitHome())
         .build()
     return parseQualityProbe(result.output)
 }

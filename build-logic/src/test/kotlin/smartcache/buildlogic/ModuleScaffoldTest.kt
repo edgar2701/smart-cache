@@ -170,12 +170,11 @@ gradle.taskGraph.whenReady {
 """
 
 /**
- * Home de Gradle de las ejecuciones de TestKit, sin daemon. Un daemon que sigue vivo escribe en esa home
- * mientras JUnit borra el @TempDir, y la limpieza falla. `--no-daemon` no es válido en TestKit, así que se
- * fija con gradle.properties de la propia home.
+ * Home de Gradle de las ejecuciones de TestKit: estable entre tests (en build/, ignorado por git) y sin daemon.
+ * Si está en el @TempDir, un daemon que sigue vivo escribe ahí mientras JUnit lo borra.
  */
-internal fun testKitHome(workDir: File): File =
-    File(workDir, "testkit").apply {
+internal fun testKitHome(): File =
+    File(repoRoot(), "build-logic/build/testkit-home").apply {
         mkdirs()
         File(this, "gradle.properties").writeText("org.gradle.daemon=false\n")
     }
@@ -186,7 +185,7 @@ internal fun probeRootBuild(workDir: File): ScaffoldFacts {
     val result = GradleRunner.create()
         .withProjectDir(repoRoot())
         .withArguments("help", "--init-script", script.absolutePath)
-        .withTestKitDir(testKitHome(workDir))
+        .withTestKitDir(testKitHome())
         .build()
     return parseProbe(result.output)
 }

@@ -16,11 +16,11 @@ import java.io.File
 // API level 2.3 that the build declares. The consumer is a temporary project (TestKit), not versioned.
 
 /** Construye el JAR de smart-cache-core con el build raíz y devuelve su ruta. */
-internal fun buildCoreJar(workDir: File): File {
+internal fun buildCoreJar(): File {
     GradleRunner.create()
         .withProjectDir(repoRoot())
         .withArguments(":smart-cache-core:jar")
-        .withTestKitDir(testKitHome(workDir))
+        .withTestKitDir(testKitHome())
         .build()
     return File(repoRoot(), "smart-cache-core/build/libs")
         .listFiles { f -> f.name.startsWith("smart-cache-core") && f.name.endsWith(".jar") && !f.name.contains("test-fixtures") }
@@ -58,7 +58,7 @@ internal fun compileConsumer(workDir: File, name: String, jar: File, source: Str
     val runner = GradleRunner.create()
         .withProjectDir(consumer)
         .withArguments("compileKotlin")
-        .withTestKitDir(testKitHome(workDir))
+        .withTestKitDir(testKitHome())
     val result = if (expectFailure) runner.buildAndFail() else runner.build()
     return consumer to result
 }
@@ -71,7 +71,7 @@ class ConsumerKotlin23Test {
 
     @Test
     fun coreJar_compilesFromKotlin23Consumer() {
-        val jar = buildCoreJar(workDir)
+        val jar = buildCoreJar()
         val (consumer, result) = compileConsumer(
             workDir, "consumer", jar, "val consumedCoreScaffold: Any = CoreScaffold\n", expectFailure = false,
         )
@@ -83,7 +83,7 @@ class ConsumerKotlin23Test {
     // NEG: a consumer that names a symbol the JAR does not have must not compile.
     @Test
     fun coreJar_compilesFromKotlin23Consumer_neg() {
-        val jar = buildCoreJar(workDir)
+        val jar = buildCoreJar()
         val (_, result) = compileConsumer(
             workDir, "consumer-neg", jar, "val missing: Any = NoSuchSmartCacheSymbol\n", expectFailure = true,
         )
