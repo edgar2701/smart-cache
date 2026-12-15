@@ -106,20 +106,27 @@ check_metadata() {
   local components coord status covered kid
   components=$(awk '
     /<component / {
-      inside = 1; has = 0
+      inside = 1; has = 0; unsigned = 0
       match($0, /group="[^"]*"/); g = substr($0, RSTART + 7, RLENGTH - 8)
       match($0, / name="[^"]*"/); n = substr($0, RSTART + 7, RLENGTH - 8)
       match($0, /version="[^"]*"/); v = substr($0, RSTART + 9, RLENGTH - 10)
       coord = g ":" n ":" v
     }
-    inside && /<sha256 / { has = 1 }
-    inside && /<\/component>/ { print (has ? "SHA" : "NOSHA") "\t" coord; inside = 0 }
+    inside && /<sha256 / { has = 1; if ($0 ~ /reason="Artifact is not signed"/) unsigned = 1 }
+    inside && /<\/component>/ {
+      print (has ? "SHA" : "NOSHA") "\t" (unsigned ? "UNSIGNED" : "-") "\t" coord; inside = 0
+    }
   ' "$file")
   if [ -z "$components" ]; then
     fail "AT-OS13: $label: no components in the verification metadata"
   fi
-  while IFS=$'\t' read -r status coord; do
+  while IFS=$'\t' read -r status unsigned coord; do
     [ -n "$status" ] || continue
+    # AT-OS13 (amended, T-0.6): a SHA-256 entry that records "Artifact is not signed" is accepted by
+    # hash only, so the artifact must be listed as unsigned in docs/unsigned-dependencies.md.
+    if [ "$unsigned" = "UNSIGNED" ] && { [ ! -f "$UNSIGNED_DOC" ] || ! grep -qF "\`$coord\`" "$UNSIGNED_DOC"; }; then
+      fail "AT-OS13: $label: $coord has an unsigned SHA-256 entry and is not in docs/unsigned-dependencies.md"
+    fi
     if [ "$status" = "NOSHA" ]; then
       covered=0
       for kid in $(printf '%s\n' "$own_entries" | awk -v c="$coord" '$2 == c { print $1 }'); do

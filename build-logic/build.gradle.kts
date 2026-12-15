@@ -13,6 +13,7 @@ repositories {
 dependencies {
     implementation(libs.kotlin.gradle.plugin)
     testImplementation(libs.junit.jupiter)
+    testImplementation(gradleTestKit())
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

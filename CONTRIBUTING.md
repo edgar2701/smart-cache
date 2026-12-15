@@ -67,6 +67,20 @@ The project plans to use the DCO2 app as its check. How it behaves with GitHub n
 
 `main` does not receive merges during development.
 
+## Local checks
+
+Run these before you open a pull request:
+
+- `./gradlew check`: runs the Spotless format check (ktlint) and the tests of each module.
+- `./gradlew spotlessApply`: formats the Kotlin sources and the Gradle scripts with ktlint.
+- `./gradlew -p build-logic test`: runs the tests of the build checks.
+- `for t in scripts/test/*.sh; do bash "$t"; done`: runs the tests of the repository scripts. The scripts
+  themselves are in `scripts/`.
+- `./gradlew checkKotlinAbi`: checks the public API against its dump. It is not part of `check` until the
+  first dump exists (PLAN T-R.1).
+
+CI runs the repository scripts today. The Gradle checks join CI with the full pipeline (PLAN T-0.9).
+
 ## Code and license
 
 - Every source file starts with an `SPDX-License-Identifier: Apache-2.0` header.

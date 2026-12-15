@@ -133,6 +133,13 @@ expect_fail "AT-OS13_neg_signer_substring" \
   "$REAL_KEY_ID; sed \"s#</components>#<component group=\\\"com.example\\\" name=\\\"sub\\\" version=\\\"1\\\"><artifact name=\\\"sub-1.jar\\\"><pgp value=\\\"\$(printf %s \"\$KEY_ID\" | cut -c5-20)\\\"/><sha256 value=\\\"00\\\"/></artifact></component></components>#\" gradle/verification-metadata.xml > t && mv t gradle/verification-metadata.xml" \
   "is not in trusted-keys"
 
+# AT-OS13 (amended, T-0.6): a component with an unsigned SHA-256 entry (reason "Artifact is not
+# signed") must be listed in docs/unsigned-dependencies.md, even though its SHA-256 covers it. The
+# mutation drops aopalliance from that list.
+expect_fail "AT-OS13_neg_unsigned_sha_not_documented" \
+  "grep -v 'aopalliance:aopalliance:1.0' docs/unsigned-dependencies.md > t && mv t docs/unsigned-dependencies.md" \
+  "aopalliance:aopalliance:1.0 has an unsigned SHA-256 entry"
+
 # AT-OS13 (amended, T-0.6): build-logic is a build of its own and must carry its own
 # verification metadata. Without it the check reports the missing file.
 expect_fail "AT-OS13_neg_buildlogic_no_metadata" \
