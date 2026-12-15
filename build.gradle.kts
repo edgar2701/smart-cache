@@ -72,9 +72,10 @@ gradle.projectsEvaluated {
 }
 
 // True when a dependsOn entry (a task, a provider, or a list of them) is the task named taskName.
-fun Any?.namesTask(taskName: String): Boolean = when (this) {
-    is org.gradle.api.Task -> name == taskName
-    is List<*> -> any { it.namesTask(taskName) }
-    is org.gradle.api.provider.Provider<*> -> runCatching { get().namesTask(taskName) }.getOrDefault(false)
-    else -> false
-}
+fun Any?.namesTask(taskName: String): Boolean =
+    when (this) {
+        is org.gradle.api.Task -> name == taskName
+        is List<*> -> any { it.namesTask(taskName) }
+        is org.gradle.api.provider.Provider<*> -> runCatching { get().namesTask(taskName) }.getOrDefault(false)
+        else -> false
+    }
