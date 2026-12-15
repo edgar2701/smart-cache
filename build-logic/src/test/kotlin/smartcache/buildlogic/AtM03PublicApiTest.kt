@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+package smartcache.buildlogic
+
+import org.gradle.testkit.runner.GradleRunner
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import smartcache.buildlogic.fixtures.LeakyApi
+import java.io.File
+import java.lang.reflect.Constructor
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import java.lang.reflect.ParameterizedType
+import java.lang.reflect.Type
+import java.lang.reflect.TypeVariable
+import java.lang.reflect.WildcardType
+import java.net.URLClassLoader
+
+// AT-M03 publicApi_exposesNoThirdPartyTypes (docs/plan/ACCEPTANCE-TESTS.md, §7; PLAN M-4 y DM-16; ADR-007).
+// La API pública de cada módulo no expone tipos de terceros, salvo la lista cerrada M4_ALLOWED_EXTERNAL_TYPES.
+// Se leen las clases compiladas del módulo y su classpath de runtime; se excluyen ..internal.. y @InternalSmartCacheApi.
+
+private val API_MODULES = listOf("core", "valkey", "jackson2", "jackson3", "kotlinx", "compression", "opentelemetry", "testkit")
+
+/** Tipos que aparecen en la firma pública de una clase: supertipos, constructores, métodos, campos y genéricos. */
+internal fun publicTypeNames(clazz: Class<*>): Set<String> {
+    val names = mutableSetOf<String>()
+    fun add(type: Type?) {
+        when (type) {
+            null -> Unit
+            is Class<*> -> {
+                var base: Class<*> = type
+                while (base.isArray) base = base.componentType
+                if (!base.isPrimitive) names += base.name
+            }
+            is ParameterizedType -> {
+                add(type.rawType)
+                type.actualTypeArguments.forEach(::add)
+            }
+            is WildcardType -> {
+                type.upperBounds.forEach(::add)
+                type.lowerBounds.forEach(::add)
+            }
+            is TypeVariable<*> -> type.bounds.forEach(::add)
+            is java.lang.reflect.GenericArrayType -> add(type.genericComponentType)
+        }
+    }
+    fun visible(modifiers: Int) = Modifier.isPublic(modifiers) || Modifier.isProtected(modifiers)
+    add(clazz.genericSuperclass)
+    clazz.genericInterfaces.forEach(::add)
+    clazz.declaredConstructors.filter { visible(it.modifiers) }.forEach { c: Constructor<*> ->
+        c.genericParameterTypes.forEach(::add)
+    }
+    clazz.declaredMethods.filter { visible(it.modifiers) }.forEach { m: Method ->
+        add(m.genericReturnType)
+        m.genericParameterTypes.forEach(::add)
+    }
+    clazz.declaredFields.filter { visible(it.modifiers) }.forEach { add(it.genericType) }
+    return names
+}
+
+/** Tipos públicos de cada clase compilada de un módulo, por nombre de clase. */
+internal fun publicClassTypes(classesDir: File, runtimeClasspath: List<File>): Map<String, Set<String>> {
+    val urls = (listOf(classesDir) + runtimeClasspath).map { it.toURI().toURL() }.toTypedArray()
+    val loader = URLClassLoader(urls, ClassLoader.getPlatformClassLoader())
+    return classesDir.walkTopDown()
+        .filter { it.isFile && it.name.endsWith(".class") }
+        .map { it.relativeTo(classesDir).path.removeSuffix(".class").replace(File.separatorChar, '.') }
+        .filterNot { ".internal." in ".$it." }
+        .mapNotNull { name ->
+            val clazz = Class.forName(name, false, loader)
+            val hidden = clazz.annotations.any { it.toString().contains("InternalSmartCacheApi") }
+            if (!Modifier.isPublic(clazz.modifiers) || hidden) null else name to publicTypeNames(clazz)
+        }
+        .toMap()
+}
+
+@Tag("AT-M03")
+class AtM03PublicApiTest {
+
+    @TempDir
+    lateinit var workDir: File
+
+    /** Ruta del classpath de runtime de cada módulo, leída con un init script de TestKit. */
+    private fun runtimeClasspaths(): Map<String, List<File>> {
+        val probe = File(workDir, "runtime-classpath.gradle").apply { writeText(RUNTIME_CLASSPATH_PROBE) }
+        val args = API_MODULES.map { ":smart-cache-$it:classes" } + listOf("--init-script", probe.absolutePath)
+        val output = GradleRunner.create()
+            .withProjectDir(repoRoot())
+            .withArguments(args)
+            .withTestKitDir(testKitHome())
+            .build()
+            .output
+        val byModule = linkedMapOf<String, MutableList<File>>()
+        Regex("""^CP\|([^|]+)\|(.+)$""").findAll(output).forEach { match ->
+            byModule.getOrPut(match.groupValues[1].removePrefix("smart-cache-")) { mutableListOf() }
+                .add(File(match.groupValues[2].trim()))
+        }
+        return byModule
+    }
+
+    @Test
+    fun publicApi_exposesNoThirdPartyTypes() {
+        val classpaths = runtimeClasspaths()
+        val ownPackage = basePackageGroupFromGradleProperties()
+        val problems = mutableListOf<String>()
+        for (module in API_MODULES) {
+            val classesDir = File(repoRoot(), "smart-cache-$module/build/classes/kotlin/main")
+            val classTypes = publicClassTypes(classesDir, classpaths[module].orEmpty())
+            // Guard: un módulo sin clases analizadas pasaría vacío y no probaría nada.
+            assertTrue(classTypes.isNotEmpty(), "$module: no se analizó ninguna clase pública")
+            problems += ModularityRules.externalTypeViolations(module, classTypes, ownPackage)
+        }
+        assertEquals(emptyList<String>(), problems)
+    }
+
+    // NEG: un tipo externo no listado falla; un tipo listado de otro módulo también; el listado en su módulo pasa.
+    // Y un fixture real con TestInfo en su firma pública lo reporta por reflexión.
+    @Test
+    fun publicApi_exposesNoThirdPartyTypes_neg() {
+        val own = "io.github.edgar2701.smartcache"
+        val unlisted = ModularityRules.externalTypeViolations(
+            "core", mapOf("$own.Api" to setOf("com.fasterxml.jackson.databind.ObjectMapper")), own,
+        )
+        assertTrue(unlisted.any { it.contains("ObjectMapper") }, unlisted.toString())
+
+        val otherModule = ModularityRules.externalTypeViolations(
+            "jackson3", mapOf("$own.Api" to setOf("com.fasterxml.jackson.databind.ObjectMapper")), own,
+        )
+        assertTrue(otherModule.any { it.contains("ObjectMapper") }, otherModule.toString())
+
+        val listed = ModularityRules.externalTypeViolations(
+            "jackson2", mapOf("$own.Api" to setOf("com.fasterxml.jackson.databind.ObjectMapper")), own,
+        )
+        assertEquals(emptyList<String>(), listed)
+
+        val fixtureName = LeakyApi::class.java.name
+        val fixture = ModularityRules.externalTypeViolations(
+            "fixture", mapOf(fixtureName to publicTypeNames(LeakyApi::class.java)), "smartcache.buildlogic.fixtures",
+        )
+        assertTrue(fixture.any { it.contains("org.junit.jupiter.api.TestInfo") }, fixture.toString())
+    }
+
+    private companion object {
+        // Init script: imprime CP|<proyecto>|<ruta> por cada entrada del runtimeClasspath de los módulos.
+        val RUNTIME_CLASSPATH_PROBE = """
+            gradle.projectsEvaluated {
+                rootProject.allprojects { p ->
+                    if (!p.name.startsWith('smart-cache-')) { return }
+                    def sets = p.extensions.findByName('sourceSets')
+                    if (sets == null) { return }
+                    sets.getByName('main').runtimeClasspath.files.each { f ->
+                        println 'CP|' + p.name + '|' + f.absolutePath
+                    }
+                }
+            }
+        """.trimIndent()
+    }
+}
