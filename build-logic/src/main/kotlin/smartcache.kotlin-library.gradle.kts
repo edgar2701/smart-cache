@@ -10,6 +10,7 @@ import org.gradle.api.tasks.testing.Test
 import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
 
 plugins {
     id("org.jetbrains.kotlin.jvm")
@@ -26,6 +27,13 @@ kotlin {
         languageVersion.set(KotlinVersion.KOTLIN_2_3)
         apiVersion.set(KotlinVersion.KOTLIN_2_3)
         freeCompilerArgs.addAll("-Xjdk-release=$jvmRelease", "-jvm-default=enable")
+    }
+
+    // ABI validation with the built-in Kotlin support (DM-3). The API dump is generated in T-R.1; until then
+    // checkKotlinAbi is not wired into check (KGP does not add it); the dump comes in T-R.1.
+    @OptIn(ExperimentalAbiValidation::class)
+    abiValidation {
+        enabled.set(true)
     }
 }
 
