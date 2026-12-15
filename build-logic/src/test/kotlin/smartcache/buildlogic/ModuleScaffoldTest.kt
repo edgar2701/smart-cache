@@ -4,13 +4,15 @@ package smartcache.buildlogic
 import org.gradle.testkit.runner.GradleRunner
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-// Andamiaje de módulos (PLAN T-0.6, M-3): source sets, compileOnly, tareas de prueba y JUnit de los
-// módulos publicados. No hay AT-ID propio todavía; es precondición de AT-M10 y AT-M12 (T-0.8b).
-// Los datos salen de una configuración real del build raíz, leída con un init script de TestKit.
+// AT-M13 moduleScaffold (docs/plan/ACCEPTANCE-TESTS.md, §7; REQ-010). Source sets, compileOnly, tareas de
+// prueba, JUnit, restricción de kotlin-stdlib y validación ABI de los módulos publicados (PLAN T-0.6, M-3).
+// Es precondición de AT-M10 y AT-M12 (T-0.8b). Los datos salen de una configuración real del build raíz,
+// leída con un init script de TestKit.
 
 /** Source sets que todo módulo publicado debe tener (PLAN T-0.6). */
 internal val REQUIRED_SOURCE_SETS: List<String> = listOf("integrationTest", "acceptanceTest", "testFixtures")
@@ -189,6 +191,7 @@ internal fun probeRootBuild(workDir: File): ScaffoldFacts {
     return parseProbe(result.output)
 }
 
+@Tag("AT-M13")
 class ModuleScaffoldTest {
 
     @TempDir
@@ -208,7 +211,7 @@ class ModuleScaffoldTest {
 
     // NEG: un control completo no da problemas; cada hueco se reporta con su texto exacto.
     @Test
-    fun scaffold_neg_missingPieces_areReported() {
+    fun scaffold_matchesRequirements_neg() {
         val full = COMPILE_ONLY_BY_MODULE.mapValues { setOf(it.value) }
         val testTask = TestTaskFacts(framework = "junit-platform", jdk = DEFAULT_TEST_JDK, agentFlag = true, classesFromSourceSet = true)
         val complete = ScaffoldFacts(

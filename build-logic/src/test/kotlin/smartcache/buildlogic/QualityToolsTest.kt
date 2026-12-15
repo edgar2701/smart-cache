@@ -4,13 +4,14 @@ package smartcache.buildlogic
 import org.gradle.testkit.runner.GradleRunner
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-// Cableado de herramientas de calidad (PLAN T-0.6, DM-3): Spotless con ktlint en la raíz y Kover en
-// los módulos publicados. Solo cableado: los umbrales de Kover (AT-COV01) son de T-9.5, y koverVerify
-// no entra en check ni en build hasta entonces (PLAN §9.3). Los datos de plugins y tareas salen de una
+// AT-M14 qualityToolsWiring (docs/plan/ACCEPTANCE-TESTS.md, §7; REQ-021). Cableado de herramientas de calidad
+// (PLAN T-0.6, DM-3): Spotless con ktlint en la raíz y Kover en los módulos publicados. Solo cableado: los
+// umbrales de Kover (AT-COV01) son de T-9.5, y koverVerify no entra en check ni en build hasta entonces (PLAN §9.3). Los datos de plugins y tareas salen de una
 // configuración real del build; la versión de ktlint se comprueba en el texto del build raíz, porque
 // Spotless resuelve ktlint en tiempo de ejecución y no expone su versión en configuración.
 
@@ -93,6 +94,7 @@ internal fun probeQualityBuild(workDir: File): QualityFacts {
     return parseQualityProbe(result.output)
 }
 
+@Tag("AT-M14")
 class QualityToolsTest {
 
     @TempDir
@@ -113,7 +115,7 @@ class QualityToolsTest {
     // NEG: un cableado completo no da problemas; sin Spotless en la raíz, sin Kover en core y con
     // koverVerify en check de core, cada hueco se reporta con su texto exacto.
     @Test
-    fun quality_neg_missingWiring_isReported() {
+    fun quality_spotlessAndKoverWiring_matchRequirements_neg() {
         val complete = QualityFacts(
             projects = PUBLISHED_MODULES.toSet() + ROOT_PROJECT,
             spotlessPlugin = setOf(ROOT_PROJECT),
@@ -143,7 +145,7 @@ class QualityToolsTest {
     }
 
     @Test
-    fun ktlint_neg_literalVersionOrSingleBlock_isReported() {
+    fun ktlint_versionComesFromCatalog_neg() {
         val literal = File(repoRoot(), "build.gradle.kts").readText()
             .replace("ktlint(ktlintVersion)", "ktlint(\"1.8.0\")")
         assertTrue(ktlintProblems(literal).isNotEmpty(), "un literal debe fallar")
