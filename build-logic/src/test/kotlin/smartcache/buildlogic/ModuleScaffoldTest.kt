@@ -63,7 +63,7 @@ internal data class ScaffoldFacts(
     val testTasks: Map<String, Map<String, TestTaskFacts>>,
     val constraints: Map<String, Set<String>> = emptyMap(),
     val abiEnabled: Set<String> = emptySet(),
-    val apiCheckTask: Set<String> = emptySet(),
+    val checkKotlinAbiTask: Set<String> = emptySet(),
     val checkDeps: Map<String, Set<String>> = emptyMap(),
 )
 
@@ -94,10 +94,10 @@ internal fun scaffoldProblems(facts: ScaffoldFacts): List<String> {
         val stdlib = stdlibConstraint()
         if (stdlib !in facts.constraints[module].orEmpty()) problems += "$module sin constraint $stdlib en implementation"
 
-        // ABI (DM-3): validación integrada de Kotlin. Sin dump (T-R.1), apiCheck no puede estar en check.
+        // ABI (DM-3): validación integrada de Kotlin. Sin dump (T-R.1), checkKotlinAbi no puede estar en check.
         if (module !in facts.abiEnabled) problems += "$module sin abiValidation habilitada"
-        if (module !in facts.apiCheckTask) problems += "$module sin tarea apiCheck"
-        if ("apiCheck" in facts.checkDeps[module].orEmpty()) problems += "$module: apiCheck en check (solo tras T-R.1)"
+        if (module !in facts.checkKotlinAbiTask) problems += "$module sin tarea checkKotlinAbi"
+        if ("checkKotlinAbi" in facts.checkDeps[module].orEmpty()) problems += "$module: checkKotlinAbi en check (solo tras T-R.1)"
     }
     COMPILE_ONLY_BY_MODULE.forEach { (module, coordinate) ->
         if (coordinate !in facts.compileOnly[module].orEmpty()) problems += "$module sin compileOnly $coordinate"
@@ -130,7 +130,7 @@ internal fun parseProbe(output: String): ScaffoldFacts {
         testTasks = tasks,
         constraints = byKind("CS"),
         abiEnabled = rows.filter { it[2] == "AB" && it[3] == "yes" }.map { it[1] }.toSet(),
-        apiCheckTask = rows.filter { it[2] == "AB" && it[4] == "yes" }.map { it[1] }.toSet(),
+        checkKotlinAbiTask = rows.filter { it[2] == "AB" && it[4] == "yes" }.map { it[1] }.toSet(),
         checkDeps = byKind("CK"),
     )
 }
@@ -153,7 +153,7 @@ allprojects {
         println 'SCPROBE|' + p.name + '|CS|' + (impl == null ? '' : impl.dependencyConstraints.collect { it.group + ':' + it.name + ':' + it.version }.join(','))
         def abiOn = false
         try { abiOn = p.extensions.getByName('kotlin').abiValidation.enabled.get() } catch (e) { abiOn = false }
-        println 'SCPROBE|' + p.name + '|AB|' + (abiOn ? 'yes' : 'no') + '|' + (p.tasks.findByName('apiCheck') != null ? 'yes' : 'no')
+        println 'SCPROBE|' + p.name + '|AB|' + (abiOn ? 'yes' : 'no') + '|' + (p.tasks.findByName('checkKotlinAbi') != null ? 'yes' : 'no')
         def chk = p.tasks.findByName('check')
         println 'SCPROBE|' + p.name + '|CK|' + (chk == null ? '' : chk.taskDependencies.getDependencies(chk).collect { it.name }.join(','))
         p.tasks.withType(org.gradle.api.tasks.testing.Test).each { t ->
@@ -167,13 +167,24 @@ allprojects {
 }
 """
 
-/** Configura el build raíz con TestKit (sin daemon compartido) y devuelve los hechos observados. */
+/**
+ * Home de Gradle de las ejecuciones de TestKit, sin daemon. Un daemon que sigue vivo escribe en esa home
+ * mientras JUnit borra el @TempDir, y la limpieza falla. `--no-daemon` no es válido en TestKit, así que se
+ * fija con gradle.properties de la propia home.
+ */
+internal fun testKitHome(workDir: File): File =
+    File(workDir, "testkit").apply {
+        mkdirs()
+        File(this, "gradle.properties").writeText("org.gradle.daemon=false\n")
+    }
+
+/** Configura el build raíz con TestKit (sin daemon) y devuelve los hechos observados. */
 internal fun probeRootBuild(workDir: File): ScaffoldFacts {
     val script = File(workDir, "probe.gradle").apply { writeText(PROBE_SCRIPT.trimIndent()) }
     val result = GradleRunner.create()
         .withProjectDir(repoRoot())
         .withArguments("help", "--init-script", script.absolutePath)
-        .withTestKitDir(File(workDir, "testkit"))
+        .withTestKitDir(testKitHome(workDir))
         .build()
     return parseProbe(result.output)
 }
@@ -208,7 +219,7 @@ class ModuleScaffoldTest {
             testTasks = PUBLISHED_MODULES.associateWith { REQUIRED_TEST_TASKS.associateWith { testTask } },
             constraints = PUBLISHED_MODULES.associateWith { setOf(stdlibConstraint()) },
             abiEnabled = PUBLISHED_MODULES.toSet(),
-            apiCheckTask = PUBLISHED_MODULES.toSet(),
+            checkKotlinAbiTask = PUBLISHED_MODULES.toSet(),
         )
         assertEquals(emptyList<String>(), scaffoldProblems(complete))
 
@@ -221,7 +232,7 @@ class ModuleScaffoldTest {
             testTasks = complete.testTasks + ("smart-cache-core" to coreTasks),
             constraints = complete.constraints + ("smart-cache-valkey" to emptySet()),
             abiEnabled = complete.abiEnabled - "smart-cache-core",
-            checkDeps = mapOf("smart-cache-jackson2" to setOf("apiCheck")),
+            checkDeps = mapOf("smart-cache-jackson2" to setOf("checkKotlinAbi")),
         )
         val problems = scaffoldProblems(broken)
         assertTrue(problems.contains("smart-cache-core sin source set integrationTest"), problems.toString())
@@ -237,6 +248,6 @@ class ModuleScaffoldTest {
         )
         assertTrue(problems.contains("smart-cache-valkey sin constraint ${stdlibConstraint()} en implementation"), problems.toString())
         assertTrue(problems.contains("smart-cache-core sin abiValidation habilitada"), problems.toString())
-        assertTrue(problems.contains("smart-cache-jackson2: apiCheck en check (solo tras T-R.1)"), problems.toString())
+        assertTrue(problems.contains("smart-cache-jackson2: checkKotlinAbi en check (solo tras T-R.1)"), problems.toString())
     }
 }

@@ -18,7 +18,7 @@ internal fun buildCoreJar(workDir: File): File {
     GradleRunner.create()
         .withProjectDir(repoRoot())
         .withArguments(":smart-cache-core:jar")
-        .withTestKitDir(File(workDir, "testkit"))
+        .withTestKitDir(testKitHome(workDir))
         .build()
     return File(repoRoot(), "smart-cache-core/build/libs")
         .listFiles { f -> f.name.startsWith("smart-cache-core") && f.name.endsWith(".jar") && !f.name.contains("test-fixtures") }
@@ -62,7 +62,7 @@ class ConsumerKotlin23Test {
         val result = GradleRunner.create()
             .withProjectDir(consumer)
             .withArguments("compileKotlin")
-            .withTestKitDir(File(workDir, "testkit"))
+            .withTestKitDir(testKitHome(workDir))
             .build()
 
         assertEquals(TaskOutcome.SUCCESS, result.task(":compileKotlin")?.outcome, result.output)
