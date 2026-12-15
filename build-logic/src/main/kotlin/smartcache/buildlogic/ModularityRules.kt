@@ -36,6 +36,81 @@ object ModularityRules {
             .map { "coordenada fuera de la lista cerrada del núcleo: $it" }
 
     /**
+     * Librería de integración → módulo dueño (PLAN M-1, AT-M02). La clave es un grupo (cubre sus subgrupos: el grupo
+     * `com.fasterxml.jackson.core` cae bajo `com.fasterxml.jackson`) o un grupo con prefijo de artefacto (`g:a`).
+     * Gana la clave más larga.
+     */
+    val THIRD_PARTY_OWNER_BY_GROUP: Map<String, String> = mapOf(
+        "io.valkey" to "valkey",
+        "com.fasterxml.jackson" to "jackson2",
+        "tools.jackson" to "jackson3",
+        "io.opentelemetry" to "opentelemetry",
+        "com.github.ben-manes.caffeine" to "core",
+        "at.yawk.lz4" to "compression",
+        "org.jetbrains.kotlinx:kotlinx-serialization" to "kotlinx",
+    )
+
+    /** Grupos compartidos permitidos en cualquier módulo (PLAN M-1): Kotlin, annotations, slf4j y coroutines. */
+    private val SHARED_GROUPS: Set<String> = setOf("org.jetbrains", "org.jetbrains.kotlin", "org.slf4j")
+    private val SHARED_ARTIFACT_PREFIXES: List<String> = listOf("org.jetbrains.kotlinx:kotlinx-coroutines")
+
+    /**
+     * Excepciones medidas (ADR-007), por módulo y por artefacto exacto. jackson3 arrastra jackson-annotations, que
+     * Jackson 3 sigue publicando bajo el grupo com.fasterxml.jackson.core; no se generaliza a todo el grupo.
+     */
+    val OWNERSHIP_EXCEPTIONS: Map<String, Set<String>> = mapOf(
+        "smart-cache-jackson3" to setOf("com.fasterxml.jackson.core:jackson-annotations"),
+    )
+
+    private fun groupOf(coordinate: String): String = coordinate.substringBefore(':')
+
+    private fun matchesGroup(group: String, key: String): Boolean = group == key || group.startsWith("$key.")
+
+    /** Dueño de una coordenada según THIRD_PARTY_OWNER_BY_GROUP, o null si no es librería de integración. */
+    private fun ownerOf(coordinate: String): String? {
+        val group = groupOf(coordinate)
+        return THIRD_PARTY_OWNER_BY_GROUP.entries
+            .filter { (key, _) ->
+                if (key.contains(':')) coordinate.startsWith(key) else matchesGroup(group, key)
+            }
+            .maxByOrNull { it.key.length }
+            ?.value
+    }
+
+    private fun isShared(coordinate: String): Boolean {
+        val group = groupOf(coordinate)
+        return group in SHARED_GROUPS || SHARED_ARTIFACT_PREFIXES.any { coordinate.startsWith(it) }
+    }
+
+    /**
+     * Librerías de integración en módulos que no las poseen (AT-M02). Entrada: coordenadas group:name del
+     * compileClasspath de cada módulo, por nombre de proyecto (smart-cache-core, ...).
+     */
+    fun ownershipViolations(byModule: Map<String, Collection<String>>): List<String> =
+        byModule.entries.sortedBy { it.key }.flatMap { (module, coordinates) ->
+            val moduleName = module.removePrefix("smart-cache-")
+            coordinates.distinct().sorted().mapNotNull { coordinate ->
+                if (isShared(coordinate) || coordinate in OWNERSHIP_EXCEPTIONS[module].orEmpty()) return@mapNotNull null
+                val owner = ownerOf(coordinate) ?: return@mapNotNull null
+                if (owner == moduleName) null else "$module usa $coordinate, cuyo dueño es $owner"
+            }
+        }
+
+    /** Ruta de paquete de BASE_PKG a partir del grupo: puntos a barras, guiones a guiones bajos, con barra final. */
+    fun basePackagePath(group: String): String = group.replace('.', '/').replace('-', '_') + "/"
+
+    /**
+     * Entradas de un JAR que no están bajo BASE_PKG ni bajo META-INF (AT-M05). Un directorio que es prefijo de
+     * BASE_PKG (io/, io/github/) se permite como entrada de directorio.
+     */
+    fun jarEntryViolations(entries: Collection<String>, basePath: String): List<String> =
+        entries.filterNot { entry ->
+            entry.startsWith("META-INF/") ||
+                entry.startsWith(basePath) ||
+                (entry.endsWith("/") && basePath.startsWith(entry))
+        }.sorted()
+
+    /**
      * Patrones prohibidos que aparecen en los bytes de un .class, con el nombre del archivo que los contiene.
      * Los nombres de clase de la constant pool son ASCII, así que la lectura ISO-8859-1 basta.
      */

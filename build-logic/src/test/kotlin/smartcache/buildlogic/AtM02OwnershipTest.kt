@@ -32,7 +32,7 @@ internal fun compileClasspathsByModule(): Map<String, List<String>> {
     for (line in output.lines()) {
         val header = Regex("""^(?:Project|Root project) '([^']+)'""").find(line)
         if (header != null) {
-            current = header.groupValues[1]
+            current = header.groupValues[1].removePrefix(":")
             byModule.getOrPut(current) { mutableListOf() }
             continue
         }
