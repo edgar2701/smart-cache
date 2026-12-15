@@ -10,6 +10,7 @@ plugins {
     alias(libs.plugins.spotless)
     alias(libs.plugins.kover) apply false
     alias(libs.plugins.cyclonedx) apply false
+    id("smartcache.red-tags")
 }
 
 kotlin {

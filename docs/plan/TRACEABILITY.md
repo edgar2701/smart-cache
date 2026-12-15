@@ -38,7 +38,7 @@ Este archivo es **derivado**: se genera a partir de las columnas *Dueña* y *REQ
 | REQ-021 Cobertura. | AT-COV01, AT-M14 | — |
 | REQ-022 Compatibilidad de bytecode y JDK. | AT-M09, AT-M15, AT-OS08 | — |
 | REQ-023 Uso nominativo de Valkey. | AT-OS04 | — |
-| REQ-024 Invariantes. | IT-08, IT-12 | INV-I1, INV-I10, INV-I1b, INV-I2, INV-I3, INV-I4, INV-I4b, INV-I5, INV-I6, INV-I7, INV-I8, INV-I9 |
+| REQ-024 Invariantes. | IT-08, IT-12, UT-FLAKY | INV-I1, INV-I10, INV-I1b, INV-I2, INV-I3, INV-I4, INV-I4b, INV-I5, INV-I6, INV-I7, INV-I8, INV-I9 |
 | REQ-025 Ciclo de vida. | AD-07, AT-C02, AT-C03 | INV-I7 |
 | REQ-026 Formatos JSON y Protobuf (kotlinx.serialization). | AT-E01, AT-M11, AT-P01, AT-P02, AT-P03, AT-P04, AT-P05, AT-P06 | — |
 | REQ-027 Compresión LZ4 por caché con umbral. | AD-14, AT-E02, AT-Z01, AT-Z02, AT-Z03, AT-Z04, AT-Z05, AT-Z06, AT-Z07, AT-Z08, AT-Z09 | — |
@@ -85,7 +85,7 @@ INV-I1 se apoya además en UT-TRACKER (T-4.2) e INV-I6 en UT-SINGLEFLIGHT (T-2.3
 | T-0.3 | AT-OS01, AT-OS06, AT-OS07, AT-OS12 |
 | T-0.5 | AT-OS13 |
 | T-0.6 | AT-M06, AT-M09, AT-M13, AT-M14, AT-M15, AT-OS16, AT-OS17 |
-| T-0.7 | UT-RED-TAG |
+| T-0.7 | UT-RED-TAG, UT-FLAKY |
 | T-0.8a | AT-M01, AT-M02, AT-M03, AT-M04, AT-M05, AT-M07, AT-M11, AT-M16 |
 | T-0.8b | AT-M08, AT-M10, AT-M12, AT-OS02, AT-S01 |
 | T-0.9 | AT-OS08, AT-OS09, AT-OS10 |
@@ -141,4 +141,4 @@ INV-I1 se apoya además en UT-TRACKER (T-4.2) e INV-I6 en UT-SINGLEFLIGHT (T-2.3
 Tareas sin pruebas propias (su criterio de aceptación está en PLAN §11 y en la DoD de §0.10): S-0, S-1, S-2, S-3, S-4, S-5, S-6, T-0.1, T-0.4, T-11.1, T-11.3, T-11.4, T-3.1, T-5.6, T-6.5, T-R.1, T-R.2a, T-R.2b, T-R.2c1, T-R.2c2, T-R.2d. T-R.2a, T-R.2b, T-R.2c1, T-R.2c2 y T-R.2d **escriben** en rojo pruebas que poseen otras tareas (cada una las pone en verde).
 
 ## 4. Estado de la comprobación
-Generada el 2026-12-10 con un script provisional que aplica las reglas 1 a 5 y 7 sobre PLAN.md y ACCEPTANCE-TESTS.md: 0 errores (222 pruebas, 77 tareas). `scripts/check-traceability.sh` (T-0.7) sustituye a ese script y añade la regla 6.
+Generada el 2026-12-10 con un script provisional (0 errores; 222 pruebas, 77 tareas). `scripts/check-traceability.sh` (T-0.7) lo sustituye. El 2026-12-15 aplica las reglas 1 a 7 sobre PLAN.md, ACCEPTANCE-TESTS.md, TRACEABILITY.md y el código: 0 errores (221 pruebas, 77 tareas, 40 REQ). La regla 8 (stubs) empieza con T-R.1. El conteo de pruebas no está conciliado con el del script provisional (222 frente a 221).
