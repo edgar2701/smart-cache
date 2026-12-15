@@ -45,6 +45,15 @@ internal data class TestTaskFacts(
     val classesFromSourceSet: Boolean,
 )
 
+/** Versión de una entrada de [versions] del catálogo: la única fuente de versiones del build. */
+internal fun catalogVersion(key: String): String =
+    Regex("(?m)^$key = \"([^\"]+)\"").find(File(repoRoot(), "gradle/libs.versions.toml").readText())
+        ?.groupValues?.get(1)
+        ?: error("el catálogo no tiene la versión $key")
+
+/** Restricción de kotlin-stdlib en implementation: alinea el stdlib con el plugin Kotlin (PLAN T-0.6, paso 6). */
+internal fun stdlibConstraint(): String = "org.jetbrains.kotlin:kotlin-stdlib:" + catalogVersion("kotlin")
+
 /** Hechos de cada proyecto publicado: source sets, coordenadas por configuración y tareas de prueba. */
 internal data class ScaffoldFacts(
     val sourceSets: Map<String, Set<String>>,
@@ -52,6 +61,7 @@ internal data class ScaffoldFacts(
     val testCompile: Map<String, Set<String>>,
     val testRuntime: Map<String, Set<String>>,
     val testTasks: Map<String, Map<String, TestTaskFacts>>,
+    val constraints: Map<String, Set<String>> = emptyMap(),
 )
 
 /** Diferencias con el andamiaje exigido. Vacía cuando todo está. */
@@ -77,6 +87,9 @@ internal fun scaffoldProblems(facts: ScaffoldFacts): List<String> {
         JUNIT_TEST_COORDINATES.filter { it !in facts.testCompile[module].orEmpty() }
             .forEach { problems += "$module sin $it en testImplementation" }
         if (JUNIT_LAUNCHER !in facts.testRuntime[module].orEmpty()) problems += "$module sin $JUNIT_LAUNCHER en testRuntimeOnly"
+
+        val stdlib = stdlibConstraint()
+        if (stdlib !in facts.constraints[module].orEmpty()) problems += "$module sin constraint $stdlib en implementation"
     }
     COMPILE_ONLY_BY_MODULE.forEach { (module, coordinate) ->
         if (coordinate !in facts.compileOnly[module].orEmpty()) problems += "$module sin compileOnly $coordinate"
@@ -107,6 +120,7 @@ internal fun parseProbe(output: String): ScaffoldFacts {
         testCompile = byKind("TI"),
         testRuntime = byKind("TR"),
         testTasks = tasks,
+        constraints = byKind("CS"),
     )
 }
 
@@ -124,6 +138,8 @@ allprojects {
         println 'SCPROBE|' + p.name + '|CO|' + coords('compileOnly')
         println 'SCPROBE|' + p.name + '|TI|' + coords('testImplementation')
         println 'SCPROBE|' + p.name + '|TR|' + coords('testRuntimeOnly')
+        def impl = p.configurations.findByName('implementation')
+        println 'SCPROBE|' + p.name + '|CS|' + (impl == null ? '' : impl.dependencyConstraints.collect { it.group + ':' + it.name + ':' + it.version }.join(','))
         p.tasks.withType(org.gradle.api.tasks.testing.Test).each { t ->
             def framework = t.options instanceof org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions ? 'junit-platform' : 'other'
             def jdk = t.javaLauncher.get().metadata.languageVersion.asInt()
@@ -174,6 +190,7 @@ class ModuleScaffoldTest {
             testCompile = PUBLISHED_MODULES.associateWith { JUNIT_TEST_COORDINATES.toSet() + full[it].orEmpty() },
             testRuntime = PUBLISHED_MODULES.associateWith { setOf(JUNIT_LAUNCHER) },
             testTasks = PUBLISHED_MODULES.associateWith { REQUIRED_TEST_TASKS.associateWith { testTask } },
+            constraints = PUBLISHED_MODULES.associateWith { setOf(stdlibConstraint()) },
         )
         assertEquals(emptyList<String>(), scaffoldProblems(complete))
 
@@ -184,6 +201,7 @@ class ModuleScaffoldTest {
             testCompile = complete.testCompile + ("smart-cache-jackson2" to setOf("org.junit.jupiter:junit-jupiter")),
             testRuntime = complete.testRuntime + ("smart-cache-opentelemetry" to emptySet()),
             testTasks = complete.testTasks + ("smart-cache-core" to coreTasks),
+            constraints = complete.constraints + ("smart-cache-valkey" to emptySet()),
         )
         val problems = scaffoldProblems(broken)
         assertTrue(problems.contains("smart-cache-core sin source set integrationTest"), problems.toString())
@@ -197,5 +215,6 @@ class ModuleScaffoldTest {
             problems.contains("smart-cache-opentelemetry sin org.junit.platform:junit-platform-launcher en testRuntimeOnly"),
             problems.toString(),
         )
+        assertTrue(problems.contains("smart-cache-valkey sin constraint ${stdlibConstraint()} en implementation"), problems.toString())
     }
 }
