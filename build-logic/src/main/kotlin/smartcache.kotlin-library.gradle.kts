@@ -84,6 +84,24 @@ listOf("integrationTest", "acceptanceTest").forEach { name ->
     }
 }
 
+// RED tests (PLAN §9.3). test, integrationTest and acceptanceTest leave out the RED tag, so a red test never
+// reaches build. Each source set also gets a *Red task that runs only the RED tag and never fails the build:
+// verifyRedIsRed (root project) reads their reports.
+tasks.withType<Test>().matching { !it.name.endsWith("Red") }.configureEach {
+    useJUnitPlatform { excludeTags("RED") }
+}
+listOf("test", "integrationTest", "acceptanceTest").forEach { name ->
+    val set = sourceSets.getByName(name)
+    tasks.register<Test>("${name}Red") {
+        group = "verification"
+        description = "Ejecuta las pruebas RED de $name (PLAN §9.3)."
+        testClassesDirs = set.output.classesDirs
+        classpath = set.runtimeClasspath
+        useJUnitPlatform { includeTags("RED") }
+        ignoreFailures = true
+    }
+}
+
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(jvmRelease)
 }
