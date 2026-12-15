@@ -374,10 +374,10 @@ val users = manager.cache("users", KeyCodecs.string(), jsonCodec<UserDto>())   /
 ```
 - Todo parámetro tiene valor por defecto (§6.6) y se valida al construir con mensaje claro (§5.6).
 - **Perfiles** (DM-31): `CacheConfig.Builder.profile(CacheProfile)`. Sin llamar a `profile`, rige `SIMPLE_JSON`: valores de §6.6, sin compresión y sin guardar nulos (DM-33). Tabla de valores en §5.6. Reglas: (a) un valor fijado explícitamente gana siempre al perfil, sea cual sea el orden de las llamadas; (b) ningún perfil activa compresión (DM-43): `BALANCED` y `LARGE_PAYLOADS` no fijan compresor. La compresión se elige por caché entre los compresores registrados en el manager (mapa wireId → compresor, `ManagerConfig.Builder.compressor(c)`, reglas de wireId de §5.4); si una caché pide un compresor no registrado ⇒ `IllegalStateException` al llamar a `cache(...)`; (c) `LARGE_PAYLOADS` exige `maximumWeight` + `weigher` (sin peso no hay límite de memoria con objetos grandes); si falta ⇒ `IllegalArgumentException`; (d) la fila «Formato» solo la usa la fábrica `cache<K, V>(name, profile, format)` de `smart-cache-kotlinx` para elegir el códec; con `cache(name, keyCodec, valueCodec)` el formato es el del códec (D-33).
-- **Camino feliz recomendado** (con JSON, compresión y el módulo `smart-cache-kotlinx`; no cuenta para ningún presupuesto):
+- **Camino feliz recomendado** (con JSON, el módulo `smart-cache-kotlinx` y LZ4 pedido por la caché; no cuenta para ningún presupuesto):
 ```kotlin
 val manager = smartCacheManager(connection, "orders-svc") { compressor(Lz4.compressor()) }
-val users = manager.cache<String, UserDto>("users", CacheProfile.BALANCED)   // smart-cache-kotlinx; UserDto es @Serializable
+val users = manager.cache<String, UserDto>("users", CacheProfile.BALANCED) { compressor(Lz4.compressor()) }   // smart-cache-kotlinx; UserDto es @Serializable. BALANCED no activa compresión: la pide esta caché (DM-43)
 ```
 
 ### 5.6 SPI, configuración, eventos y ciclo de vida (normativo)
