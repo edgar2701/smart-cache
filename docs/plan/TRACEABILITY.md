@@ -20,7 +20,7 @@ Este archivo es **derivado**: se genera a partir de las columnas *Dueña* y *REQ
 | REQ-003 JSON ↔ DTO con genéricos. | AT-J02, AT-J02b, AT-K02, AT-K02b, AT-K11 | — |
 | REQ-004 Contrato del *loader*. | AT-J03, AT-J04, AT-J07, AT-K03, AT-K04, AT-K05, AT-K06, AT-K07, AT-K15 | INV-I6 |
 | REQ-005 Fuentes de la verdad diversas y transparentes. | AT-K08, AT-K09, AT-M01, AT-OS04 | — |
-| REQ-006 Configuración sencilla. | AT-C01, AT-J08, AT-K13, AT-K21 | — |
+| REQ-006 Configuración sencilla. | AT-C01, AT-CFG01, AT-CFG02, AT-CFG04, AT-J08, AT-K13, AT-K21 | — |
 | REQ-007 Coherencia de L1 entre instancias. | AD-06, AT-K09, AT-K10, AT-K14, AT-K19, CT-BUS-IM, CT-BUS-VK, IT-01, IT-02 | INV-I1, INV-I1b, INV-I2 |
 | REQ-008 Degradación segura. | AT-D05, AT-D06, AT-D07, AT-D08, AT-D09, AT-D10, AT-D11, AT-D15, AT-D16, IT-03, IT-04, IT-06 | INV-I3, INV-I4, INV-I4b, INV-I5 |
 | REQ-009 Semántica de fallo de L2. | AD-02, AD-03, AD-04, AT-C04, AT-D01, AT-D02, AT-D03, AT-D04, AT-D12, AT-D13, AT-D14, AT-D20, AT-D21, AT-K18, CT-L2-IM, CT-L2-VK, IT-05 | INV-I8 |
@@ -49,7 +49,7 @@ Este archivo es **derivado**: se genera a partir de las columnas *Dueña* y *REQ
 | REQ-032 Tipos soportados por formato. | AT-TY01, AT-TY02, AT-TY03, AT-TY04, AT-TY05, AT-TY06, AT-TY07, AT-TY08, AT-TY09 | — |
 | REQ-033 Mensajes de error directos. | AT-MSG01 | — |
 | REQ-034 Lectura de L2 no confiable, canal con ACL y operaciones seguras en cluster. | AD-17, AD-18, AT-E03, AT-E04, AT-E05, AT-S09, AT-V01, UT-FUZZ-JSONDEPTH | — |
-| REQ-035 Conexión a Valkey segura por defecto. | AD-19, AD-19d, CT-ACL-VKR, CT-TLS-VKR | — |
+| REQ-035 Conexión a Valkey segura por defecto. | AD-19, AD-19d, AT-CFG03, CT-ACL-VKR, CT-TLS-VKR | — |
 | REQ-036 Cortacircuitos de L2. | AT-B01, AT-B02, IT-11, UT-BREAKER | — |
 | REQ-037 Aislamiento por namespace. | AT-C01, IT-10 | — |
 | REQ-038 Robustez del canal frente a mensajes manipulados. | AD-05b, AT-D11, AT-D17, AT-D18, AT-D19, AT-D19b, AT-D22, UT-FUZZ-WIRE | INV-I10 |
@@ -105,7 +105,7 @@ INV-I1 se apoya además en UT-TRACKER (T-4.2) e INV-I6 en UT-SINGLEFLIGHT (T-2.3
 | T-4.5 | AT-D09 |
 | T-4.6a | AT-D05, AT-D15, AT-D16, AT-D17, AT-D18, AT-D19, AT-D19b, AT-D22, INV-I3, INV-I10, UT-COORDINATOR |
 | T-4.6b | AT-D06, AT-D07, AT-D08, INV-I4 |
-| T-5.1 | AT-C02, AT-C03, INV-I7 |
+| T-5.1 | AT-C02, AT-C03, AT-CFG01, AT-CFG02, AT-CFG03, INV-I7 |
 | T-5.2a | AT-K15, AT-K17, AT-K18, AT-D01, AT-D12, INV-I8 |
 | T-5.2b | AT-K01, AT-K03, AT-K04, AT-K05, AT-K06, AT-K07, AT-K08, AT-K12, AT-K13, AT-K14, AT-K19, AT-K20, INV-I1, INV-I1b, INV-I4b, INV-I6 |
 | T-5.3 | AT-D02, AT-D03, AT-D04, AT-D13, AT-D14, AT-D20, AT-D21, AT-K09, AT-K10, AT-K16, AT-S03, AT-C04, AT-TY04, INV-I2 |
@@ -135,7 +135,7 @@ INV-I1 se apoya además en UT-TRACKER (T-4.2) e INV-I6 en UT-SINGLEFLIGHT (T-2.3
 | T-10.1 | AT-OS04, AT-TY07 |
 | T-10.2 | AT-S09 |
 | T-10.3 | AT-DOC01 |
-| T-10.4 | AT-K21 |
+| T-10.4 | AT-CFG04, AT-K21 |
 | T-11.2 | AT-OS11 |
 
 Tareas sin pruebas propias (su criterio de aceptación está en PLAN §11 y en la DoD de §0.10): S-0, S-1, S-2, S-3, S-4, S-5, S-6, T-0.1, T-0.4, T-11.1, T-11.3, T-11.4, T-3.1, T-5.6, T-6.5, T-R.1, T-R.2a, T-R.2b, T-R.2c1, T-R.2c2, T-R.2d. T-R.2a, T-R.2b, T-R.2c1, T-R.2c2 y T-R.2d **escriben** en rojo pruebas que poseen otras tareas (cada una las pone en verde).
