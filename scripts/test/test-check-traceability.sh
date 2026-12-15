@@ -148,5 +148,33 @@ mutate "$root" PLAN.md append-cell "| T-10.4 " "AT-ZZ99" || exit 1
 expect_fail UT-RED-TAG_neg_id_fantasma "$root" "AT-ZZ99"
 
 echo
+# --- Rule 4: a core test that no T-R.2 task writes in red (AT-K01 removed from T-R.2c1).
+root=$(make_fixture rule4_prueba_core_sin_r2)
+mutate "$root" PLAN.md replace "| T-R.2c1 " "AT-K01, " "" || exit 1
+expect_fail UT-RED-TAG_neg_r2_falta_prueba "$root" "regla 4: AT-K01"
+
+# --- Rule 4: a core test written twice under T-R.2 (AT-K03 added to T-R.2a).
+root=$(make_fixture rule4_prueba_core_doble)
+mutate "$root" PLAN.md append-cell "| T-R.2a " "AT-K03" || exit 1
+expect_fail UT-RED-TAG_neg_r2_prueba_doble "$root" "regla 4: AT-K03"
+
+# --- Rule 5: an invariant of PLAN §6.2 without its test row (INV-I7 renamed in ACCEPTANCE-TESTS).
+root=$(make_fixture rule5_invariante_sin_prueba)
+mutate "$root" docs/plan/ACCEPTANCE-TESTS.md replace "| INV-I7 " "INV-I7" "XNV-I7" || exit 1
+expect_fail UT-RED-TAG_neg_invariante_sin_prueba "$root" "INV-I7"
+
+# --- Rule 6: the same test ID tagged twice in one module and source set.
+root=$(make_fixture rule6_tag_duplicado)
+mkdir -p "$root/build-logic/src/test/kotlin/x"
+printf '@Tag("AT-M06")\nclass A\n' > "$root/build-logic/src/test/kotlin/x/A.kt"
+printf '@Tag("AT-M06")\nclass B\n' > "$root/build-logic/src/test/kotlin/x/B.kt"
+expect_fail UT-RED-TAG_neg_tag_duplicado "$root" "AT-M06"
+
+# --- Rule 6: a code tag with no row in ACCEPTANCE-TESTS.
+root=$(make_fixture rule6_tag_sin_fila)
+mkdir -p "$root/build-logic/src/test/kotlin/x"
+printf '@Tag("AT-ZZ77")\nclass C\n' > "$root/build-logic/src/test/kotlin/x/C.kt"
+expect_fail UT-RED-TAG_neg_tag_sin_fila "$root" "AT-ZZ77"
+
 echo "total=$total failed=$failed"
 [ "$failed" -eq 0 ]
