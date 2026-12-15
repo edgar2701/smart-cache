@@ -24,7 +24,7 @@ Este archivo es **derivado**: se genera a partir de las columnas *Dueña* y *REQ
 | REQ-007 Coherencia de L1 entre instancias. | AD-06, AT-K09, AT-K10, AT-K14, AT-K19, CT-BUS-IM, CT-BUS-VK, IT-01, IT-02 | INV-I1, INV-I1b, INV-I2 |
 | REQ-008 Degradación segura. | AT-D05, AT-D06, AT-D07, AT-D08, AT-D09, AT-D10, AT-D11, AT-D15, AT-D16, IT-03, IT-04, IT-06 | INV-I3, INV-I4, INV-I4b, INV-I5 |
 | REQ-009 Semántica de fallo de L2. | AD-02, AD-03, AD-04, AT-C04, AT-D01, AT-D02, AT-D03, AT-D04, AT-D12, AT-D13, AT-D14, AT-D20, AT-D21, AT-K18, CT-L2-IM, CT-L2-VK, IT-05 | INV-I8 |
-| REQ-010 Modularidad y presupuesto de dependencias. | AD-01, AT-M01, AT-M02, AT-M03, AT-M05, AT-M06, AT-M07, AT-M08, AT-M08b, AT-M10, AT-M11, AT-M12, AT-M13 | — |
+| REQ-010 Modularidad y presupuesto de dependencias. | AD-01, AT-M01, AT-M02, AT-M03, AT-M05, AT-M06, AT-M07, AT-M08, AT-M08b, AT-M10, AT-M11, AT-M12, AT-M13, AT-M16 | — |
 | REQ-011 Agnóstica de framework. | AT-M04 | — |
 | REQ-012 Observabilidad en el núcleo. | AT-O01, AT-O02 | — |
 | REQ-013 Catálogo único y módulo OpenTelemetry. | AD-10, AT-O03, AT-O05a, AT-O07, AT-O08a | — |
@@ -86,7 +86,7 @@ INV-I1 se apoya además en UT-TRACKER (T-4.2) e INV-I6 en UT-SINGLEFLIGHT (T-2.3
 | T-0.5 | AT-OS13 |
 | T-0.6 | AT-M06, AT-M09, AT-M13, AT-M14, AT-M15, AT-OS16, AT-OS17 |
 | T-0.7 | UT-RED-TAG |
-| T-0.8a | AT-M01, AT-M02, AT-M03, AT-M04, AT-M05, AT-M07, AT-M11 |
+| T-0.8a | AT-M01, AT-M02, AT-M03, AT-M04, AT-M05, AT-M07, AT-M11, AT-M16 |
 | T-0.8b | AT-M08, AT-M10, AT-M12, AT-OS02, AT-S01 |
 | T-0.9 | AT-OS08, AT-OS09, AT-OS10 |
 | T-2.1 | AT-C01, AT-MSG01 |
