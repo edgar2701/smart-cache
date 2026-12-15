@@ -141,4 +141,4 @@ INV-I1 se apoya además en UT-TRACKER (T-4.2) e INV-I6 en UT-SINGLEFLIGHT (T-2.3
 Tareas sin pruebas propias (su criterio de aceptación está en PLAN §11 y en la DoD de §0.10): S-0, S-1, S-2, S-3, S-4, S-5, S-6, T-0.1, T-0.4, T-11.1, T-11.3, T-11.4, T-3.1, T-5.6, T-6.5, T-R.1, T-R.2a, T-R.2b, T-R.2c1, T-R.2c2, T-R.2d. T-R.2a, T-R.2b, T-R.2c1, T-R.2c2 y T-R.2d **escriben** en rojo pruebas que poseen otras tareas (cada una las pone en verde).
 
 ## 4. Estado de la comprobación
-Generada el 2026-12-10 con un script provisional que aplica las reglas 1 a 5 y 7 sobre PLAN.md y ACCEPTANCE-TESTS.md: 0 errores (222 pruebas, 77 tareas). `scripts/check-traceability.sh` (T-0.7) sustituye a ese script y añade la regla 6.
+Generada el 2026-12-10 con un script provisional (0 errores; 222 pruebas, 77 tareas). `scripts/check-traceability.sh` (T-0.7) lo sustituye. El 2026-12-15 aplica las reglas 1 a 7 sobre PLAN.md, ACCEPTANCE-TESTS.md, TRACEABILITY.md y el código: 0 errores (221 pruebas, 77 tareas, 40 REQ). La regla 8 (stubs) empieza con T-R.1. El conteo de pruebas no está conciliado con el del script provisional (222 frente a 221).
