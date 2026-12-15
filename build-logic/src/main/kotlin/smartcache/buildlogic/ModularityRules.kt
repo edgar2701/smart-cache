@@ -111,6 +111,39 @@ object ModularityRules {
         }.sorted()
 
     /**
+     * Tipos de terceros que la API pública de un módulo puede exponer (PLAN M-4, DM-16). Lista cerrada: cualquier
+     * otro tipo externo falla AT-M03. jackson3 → JsonMapper queda [VERIFICAR] en el plan.
+     */
+    val M4_ALLOWED_EXTERNAL_TYPES_BY_MODULE: Map<String, Set<String>> = mapOf(
+        "valkey" to setOf("glide.api.BaseClient"),
+        "jackson2" to setOf("com.fasterxml.jackson.databind.ObjectMapper"),
+        "jackson3" to setOf("tools.jackson.databind.json.JsonMapper"),
+        "kotlinx" to setOf(
+            "kotlinx.serialization.KSerializer",
+            "kotlinx.serialization.json.Json",
+            "kotlinx.serialization.protobuf.ProtoBuf",
+        ),
+        "opentelemetry" to setOf("io.opentelemetry.api.OpenTelemetry"),
+    )
+
+    /**
+     * Tipos externos en la API pública de un módulo (AT-M03). Un tipo es propio si lo declara el propio módulo o cae
+     * bajo el paquete base; kotlin.* y java.* están permitidos. Entrada: clase pública → tipos de su firma.
+     */
+    fun externalTypeViolations(module: String, classTypes: Map<String, Set<String>>, ownPackage: String): List<String> {
+        val allowed = M4_ALLOWED_EXTERNAL_TYPES_BY_MODULE[module].orEmpty()
+        val own = classTypes.keys
+        return classTypes.entries.sortedBy { it.key }.flatMap { (cls, types) ->
+            types.sorted()
+                .filterNot { type ->
+                    type in own || type.startsWith("kotlin.") || type.startsWith("java.") ||
+                        type.startsWith("$ownPackage.") || type in allowed
+                }
+                .map { "$module: $cls expone $it" }
+        }
+    }
+
+    /**
      * Patrones prohibidos que aparecen en los bytes de un .class, con el nombre del archivo que los contiene.
      * Los nombres de clase de la constant pool son ASCII, así que la lectura ISO-8859-1 basta.
      */

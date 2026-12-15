@@ -150,8 +150,9 @@ class AtM03PublicApiTest {
                 rootProject.allprojects { p ->
                     if (!p.name.startsWith('smart-cache-')) { return }
                     def sets = p.extensions.findByName('sourceSets')
-                    if (sets == null) { return }
-                    sets.getByName('main').runtimeClasspath.files.each { f ->
+                    def main = sets?.findByName('main')
+                    if (main == null) { return }
+                    main.runtimeClasspath.files.each { f ->
                         println 'CP|' + p.name + '|' + f.absolutePath
                     }
                 }
