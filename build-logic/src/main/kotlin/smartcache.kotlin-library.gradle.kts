@@ -29,8 +29,8 @@ kotlin {
         freeCompilerArgs.addAll("-Xjdk-release=$jvmRelease", "-jvm-default=enable")
     }
 
-    // ABI validation with the built-in Kotlin support (DM-3). The API dump is generated in T-R.1; until then
-    // checkKotlinAbi is not wired into check (KGP does not add it); the dump comes in T-R.1.
+    // ABI validation with the built-in Kotlin support (DM-3). KGP adds checkKotlinAbi to check; the root build
+    // takes it out until the API dump exists (T-R.1).
     @OptIn(ExperimentalAbiValidation::class)
     abiValidation {
         enabled.set(true)
