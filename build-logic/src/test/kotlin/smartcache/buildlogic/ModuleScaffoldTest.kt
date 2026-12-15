@@ -137,8 +137,8 @@ internal fun parseProbe(output: String): ScaffoldFacts {
 
 // Init script: sin «$» para que Kotlin no interpole la cadena.
 private const val PROBE_SCRIPT = """
-allprojects {
-    afterEvaluate { p ->
+gradle.projectsEvaluated {
+    rootProject.allprojects { p ->
         if (!p.name.startsWith('smart-cache-')) return
         def sets = p.extensions.findByName('sourceSets')
         def coords = { String name ->
