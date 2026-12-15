@@ -70,7 +70,7 @@ internal fun parseQualityProbe(output: String): QualityFacts {
 
 // Init script: sin «$» para que Kotlin no interpole la cadena.
 private const val QUALITY_PROBE_SCRIPT = """
-gradle.projectsEvaluated {
+gradle.taskGraph.whenReady {
     rootProject.allprojects { p ->
         if (p.name != 'smart-cache' && !p.name.startsWith('smart-cache-')) return
         def deps = { t -> t == null ? '' : t.taskDependencies.getDependencies(t).collect { it.name }.join(',') }
