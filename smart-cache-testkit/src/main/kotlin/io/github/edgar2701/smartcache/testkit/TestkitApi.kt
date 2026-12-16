@@ -17,28 +17,33 @@ public object SystemWallClock : WallClock {
 }
 
 /**
- * L2 en memoria para pruebas (T-3.2). El Anexo A pide `InMemoryL2Store(clock: WallClock)`, y los snippets de PLAN §5.3 y
- * §5.5 usan `InMemoryL2Store()`: el valor por defecto cumple ambas firmas (plan-defect PLAN-DEFECT-002).
+ * L2 en memoria para pruebas (T-3.2). Dos constructores (PLAN-DEFECT-002): el sin argumentos es el de los snippets de
+ * PLAN §5.3 y §5.5 y usa el reloj del sistema; el de `WallClock` es el del Anexo A y necesita opt-in, porque el reloj
+ * inyectable es API interna.
  */
-@OptIn(InternalSmartCacheApi::class)
-public class InMemoryL2Store(
-    public val clock: WallClock = SystemWallClock,
-) : L2Store {
-    override suspend fun get(key: String): ByteArray? = TODO("T-3.2")
+public class InMemoryL2Store
+    @InternalSmartCacheApi
+    public constructor(
+        private val clock: WallClock,
+    ) : L2Store {
+        @OptIn(InternalSmartCacheApi::class)
+        public constructor() : this(SystemWallClock)
 
-    override suspend fun set(
-        key: String,
-        value: ByteArray,
-        ttlMillis: Long,
-        mode: SetMode,
-    ): Boolean = TODO("T-3.2")
+        override suspend fun get(key: String): ByteArray? = TODO("T-3.2")
 
-    override suspend fun delete(key: String): Unit = TODO("T-3.2")
+        override suspend fun set(
+            key: String,
+            value: ByteArray,
+            ttlMillis: Long,
+            mode: SetMode,
+        ): Boolean = TODO("T-3.2")
 
-    override suspend fun deleteByPrefix(prefix: String): Unit = TODO("T-3.2")
+        override suspend fun delete(key: String): Unit = TODO("T-3.2")
 
-    override fun close(): Unit = TODO("T-3.2")
-}
+        override suspend fun deleteByPrefix(prefix: String): Unit = TODO("T-3.2")
+
+        override fun close(): Unit = TODO("T-3.2")
+    }
 
 /** Concentrador de buses en memoria para pruebas (T-3.2): varios buses que se publican entre sí. */
 public class InMemoryBusHub {

@@ -129,12 +129,10 @@ public final class io/github/edgar2701/smartcache/testkit/InMemoryBusHub {
 public final class io/github/edgar2701/smartcache/testkit/InMemoryL2Store : io/github/edgar2701/smartcache/spi/L2Store {
 	public fun <init> ()V
 	public fun <init> (Lio/github/edgar2701/smartcache/internal/WallClock;)V
-	public synthetic fun <init> (Lio/github/edgar2701/smartcache/internal/WallClock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public fun delete (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun deleteByPrefix (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun get (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun getClock ()Lio/github/edgar2701/smartcache/internal/WallClock;
 	public fun set (Ljava/lang/String;[BJLio/github/edgar2701/smartcache/spi/SetMode;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 

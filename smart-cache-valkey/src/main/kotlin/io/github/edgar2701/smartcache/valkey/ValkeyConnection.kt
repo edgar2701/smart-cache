@@ -37,7 +37,10 @@ public class ValkeyConnection : AutoCloseable {
 
         public fun requestTimeout(timeout: Duration): Builder = TODO("T-6.4")
 
-        /** Interno (DM-44): desactiva TLS y hace opcionales las credenciales. */
+        /**
+         * Interno: la vía pública es `valkey.insecureForLocalDevelopment=true` en el archivo (DM-44; PLAN §5.6 lo marca
+         * como interno aunque su firma figure como `public`).
+         */
         internal fun insecureForLocalDevelopment(): Builder = TODO("T-6.4")
 
         public fun build(): ValkeyConnection = TODO("T-6.4")
