@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache.internal
+
+import io.github.edgar2701.smartcache.api.CacheEvent
+import io.github.edgar2701.smartcache.api.Compressor
+import io.github.edgar2701.smartcache.api.SmartCacheManager
+import java.util.UUID
+import kotlin.time.Duration
+
+// Símbolos internos del Anexo A (PLAN §11.2). Esqueleto de T-R.1.
+// Visibilidad: `@InternalSmartCacheApi` marca lo que otros módulos o las pruebas de aceptación necesitan (opt-in);
+// lo demás es `internal`.
+
+/** Marca el API interna que usan otros módulos o las pruebas; requiere opt-in. */
+@RequiresOptIn(level = RequiresOptIn.Level.ERROR)
+@Retention(AnnotationRetention.BINARY)
+public annotation class InternalSmartCacheApi
+
+/** Reloj de pared inyectable (T-2.1). Lo implementa el testkit (`SystemWallClock`). */
+@InternalSmartCacheApi
+public interface WallClock {
+    public fun nowEpochMillis(): Long
+}
+
+/** Reloj monótono inyectable (T-2.1). */
+@InternalSmartCacheApi
+public interface MonotonicClock {
+    public fun nowNanos(): Long
+}
+
+/** Fuente de aleatoriedad inyectable (T-2.1): uniforme en `[-ratio, +ratio]`. */
+@InternalSmartCacheApi
+public fun interface RandomSource {
+    public fun nextSymmetric(ratio: Double): Double
+}
+
+/** Receptor de eventos de caché (T-2.1). */
+internal fun interface CacheEventSink {
+    fun emit(event: CacheEvent)
+}
+
+/** Registro interno (T-2.1). La política de privacidad de los mensajes la completa T-9.1. */
+internal interface SmartCacheLogger {
+    fun info(message: String)
+    fun warn(message: String)
+    fun debug(message: String)
+
+    companion object {
+        /** Implementación por defecto: no escribe nada. */
+        val NOOP: SmartCacheLogger = object : SmartCacheLogger {
+            override fun info(message: String) = Unit
+            override fun warn(message: String) = Unit
+            override fun debug(message: String) = Unit
+        }
+    }
+}
+
+/**
+ * Excepción saneada de un tercero (PLAN §5.2, D-36): el mensaje es el nombre cualificado de la clase original, conserva
+ * su *stack trace* y nunca encadena la excepción original como causa.
+ */
+internal class ThirdPartyFailure(original: Throwable) : RuntimeException(original.javaClass.name) {
+    init {
+        stackTrace = original.stackTrace
+    }
+}
+
+/** Entrada de L1 (T-2.2). `ABSENT` representa una ausencia (PLAN §6.7.1). */
+internal data class L1Entry(val value: Any, val weight: Int)
+
+/** Marcador de ausencia en L1 (PLAN §6.7.1, Anexo A). */
+internal object ABSENT
+
+/** Caché local de L1 (T-2.2). Caffeine detrás de esta interfaz. */
+internal interface LocalCache {
+    fun getIfPresent(key: String): L1Entry?
+    fun put(key: String, entry: L1Entry, ttl: Duration)
+    fun invalidate(key: String)
+    fun invalidateAll()
+    fun cleanUp()
+}
+
+/** Compresor oficial (T-2.7): la implementa `Lz4.compressor()`; es la única forma de usar wireId 1 (PLAN §5.4). */
+@InternalSmartCacheApi
+public interface OfficialCompressor : Compressor
+
+/** Sondas y ajustes de pruebas del manager (T-2.1). Accesible como `manager.internalOverrides` con opt-in. */
+@InternalSmartCacheApi
+public class InternalOverrides internal constructor() {
+    public fun clearLocalCaches(): Unit = TODO("T-2.1")
+    public fun setPublishQueueCapacity(n: Int): Unit = TODO("T-2.1")
+    public fun setSchemaSyncQueueCapacity(n: Int): Unit = TODO("T-2.1")
+    public fun l1Contains(cacheName: String, key: String): Boolean = TODO("T-2.1")
+    public fun l1Size(cacheName: String): Long = TODO("T-2.1")
+    public fun inFlightLoadCount(): Int = TODO("T-2.1")
+    public fun publishOverflowCount(): Long = TODO("T-2.1")
+}
+
+@InternalSmartCacheApi
+public val SmartCacheManager.internalOverrides: InternalOverrides
+    get() = TODO("T-2.1")
+
+/** Coalescencia de cargas por clave (T-2.3). */
+internal class SingleFlight<V> {
+    suspend fun join(encodedKey: String, block: suspend () -> V): V = TODO("T-2.3")
+}
+
+/** Ticket de invalidación (T-4.2). */
+internal data class Ticket(
+    val cacheName: String,
+    val stripeIndex: Int,
+    val stripeValue: Long,
+    val cacheValue: Long,
+    val managerValue: Long,
+)
+
+/** Seguimiento de invalidaciones (T-4.2). */
+internal class InvalidationTracker {
+    fun issueTicket(cacheName: String, encodedKey: String): Ticket = TODO("T-4.2")
+    fun isTicketValid(ticket: Ticket): Boolean = TODO("T-4.2")
+    fun markKeyInvalidated(cacheName: String, encodedKey: String): Unit = TODO("T-4.2")
+    fun markCacheInvalidated(cacheName: String): Unit = TODO("T-4.2")
+    fun markAllInvalidated(): Unit = TODO("T-4.2")
+    fun registerCache(cacheName: String): Unit = TODO("T-4.2")
+}
+
+/** Escritura de un sobre (PLAN §7.2). */
+internal sealed interface EnvelopeWrite {
+    data class Written(val bytes: ByteArray, val compressed: Boolean) : EnvelopeWrite
+    data class CompressionFailed(val bytes: ByteArray) : EnvelopeWrite
+}
+
+/** Resultado de leer un sobre (PLAN §7.2). */
+internal sealed interface EnvelopeReadResult {
+    data class Valid(val payload: ByteArray, val remaining: ByteArray, val flags: Int, val compressorWireId: Int) :
+        EnvelopeReadResult
+    data class Negative(val remaining: ByteArray) : EnvelopeReadResult
+    data object Absent : EnvelopeReadResult
+    data object Expired : EnvelopeReadResult
+    data class Corrupt(val reason: String) : EnvelopeReadResult
+    data class Unsupported(val reason: String) : EnvelopeReadResult
+}
+
+/** Resultado de decodificar el valor de un sobre (PLAN §7.2). */
+internal sealed interface DecodeOutcome {
+    data class Value(val value: Any) : DecodeOutcome
+    data class Corrupt(val reason: String) : DecodeOutcome
+    data class Unsupported(val reason: String) : DecodeOutcome
+}
+
+/** Operaciones de sobre (PLAN §7.2, T-4.3). */
+internal object Envelope {
+    fun write(
+        expiresAt: Long,
+        codecBytes: ByteArray,
+        formatId: Int,
+        compressor: Compressor?,
+        minCompressionSizeBytes: Int,
+        absent: Boolean,
+    ): EnvelopeWrite = TODO("T-4.3")
+
+    fun read(
+        bytes: ByteArray?,
+        codecFormatId: Int,
+        maxValueBytes: Int,
+        compressors: Map<Int, Compressor>,
+    ): EnvelopeReadResult = TODO("T-4.3")
+}
+
+internal fun decodeOutcome(readResult: EnvelopeReadResult): DecodeOutcome = TODO("T-5.2a")
+
+/** Mensaje de bus (PLAN §7.3, T-4.1). */
+internal data class WireMessage(
+    val type: String,
+    val originId: UUID,
+    val sequence: Long,
+    val sentAtEpochMillis: Long,
+    val cacheName: String,
+    val schemaVersion: String,
+    val keys: List<String>,
+)
+
+/** Resultado de decodificar un mensaje de bus (PLAN §7.3). */
+internal sealed interface WireDecodeResult {
+    data class Ok(val message: WireMessage) : WireDecodeResult
+    data class Ignored(val reason: String) : WireDecodeResult
+}
+
+/** Códec del mensaje de bus (PLAN §7.3, T-4.1). `decode` nunca lanza. */
+internal object WireCodec {
+    fun encode(message: WireMessage): ByteArray = TODO("T-4.1")
+    fun decode(bytes: ByteArray): WireDecodeResult = TODO("T-4.1")
+}
+
+/** Resultado de esperar la confirmación de publicación (PLAN §6.3, T-4.4). */
+internal sealed interface PublishResult {
+    data object Confirmed : PublishResult
+    data object NotConfirmed : PublishResult
+}
+
+/** Ticket de publicación (T-4.4). */
+internal class PublishTicket {
+    fun awaitUpTo(timeout: Duration): PublishResult = TODO("T-4.4")
+}
+
+/** Publicador de invalidaciones (T-4.4): cola, emisor único y agrupación. */
+internal class InvalidationPublisher {
+    fun enqueue(cacheName: String, effectiveSchemaVersion: String, encodedKey: String): PublishTicket = TODO("T-4.4")
+    fun enqueueAll(cacheName: String, effectiveSchemaVersion: String): PublishTicket = TODO("T-4.4")
+    fun lastAssignedSequence(): Long = TODO("T-4.4")
+}
+
+/** Emisor de latidos (T-4.5). */
+internal class HeartbeatEmitter {
+    fun start(): Unit = TODO("T-4.5")
+    fun close(): Unit = TODO("T-4.5")
+}
+
+/** Coordinador de invalidaciones (T-4.6a actor y huecos; T-4.6b salud). */
+internal class InvalidationCoordinator {
+    fun start(): Unit = TODO("T-4.6a")
+    fun onBusMessage(bytes: ByteArray): Unit = TODO("T-4.6a")
+    fun close(): Unit = TODO("T-4.6a")
+}
+
+/** Pasarela de L2 con su *timeout* (T-5.2a). */
+internal class L2Gateway {
+    suspend fun <T> call(operation: io.github.edgar2701.smartcache.api.L2Operation, timeout: Duration, block: suspend () -> T): T =
+        TODO("T-5.2a")
+}
+
+/** Cortacircuitos de L2 (T-5.9). */
+internal class L2CircuitBreaker {
+    fun tryAcquire(): Boolean = TODO("T-5.9")
+    fun onSuccess(): Unit = TODO("T-5.9")
+    fun onFailure(): Unit = TODO("T-5.9")
+    fun onAbandoned(): Unit = TODO("T-5.9")
+    val isOpen: Boolean get() = TODO("T-5.9")
+}
