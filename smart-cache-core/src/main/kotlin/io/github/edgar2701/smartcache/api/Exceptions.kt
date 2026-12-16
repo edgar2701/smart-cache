@@ -4,11 +4,18 @@ package io.github.edgar2701.smartcache.api
 // Excepciones públicas (PLAN §5.2). Mensajes fijos: nunca contienen claves, valores ni mensajes de terceros (DM-28).
 // Esqueleto de T-R.1.
 
-/** Base de las excepciones de la librería. */
+/** Base de las excepciones de la librería. Valida el mensaje al construirse (AT-MSG01, T-2.1). */
 public open class SmartCacheException(
     message: String,
     cause: Throwable? = null,
-) : RuntimeException(message, cause)
+) : RuntimeException(message, cause) {
+    init {
+        checkExceptionMessage(message)
+    }
+}
+
+/** Regla de mensajes de excepción: inglés, una línea, ASCII, ≤ 120 caracteres (AT-MSG01). Stub de T-2.1. */
+internal fun checkExceptionMessage(message: String): Unit = TODO("T-2.1")
 
 public class L2UnavailableException(
     message: String,

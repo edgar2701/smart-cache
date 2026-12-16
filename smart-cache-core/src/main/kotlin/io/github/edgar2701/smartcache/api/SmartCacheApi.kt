@@ -102,7 +102,10 @@ public interface KeyCodec<K> {
 }
 
 /** Token de tipo propio (PLAN §5.2, M-4). La implementación real se escribe en T-2.4. */
-public abstract class TypeRef<T>
+public abstract class TypeRef<T> {
+    /** Tipo genérico capturado de la subclase anónima (PLAN §5.2, T-2.4). */
+    public val type: java.lang.reflect.Type get() = TODO("T-2.4")
+}
 
 public fun interface CacheListener {
     public fun onEvent(event: CacheEvent)

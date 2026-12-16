@@ -107,6 +107,9 @@ public class CacheConfig<K : Any, V : Any> private constructor() {
         public fun minCompressionSizeBytes(bytes: Int): Unit = TODO("T-2.6")
 
         public fun negativeCacheTtl(ttl: Duration?): Unit = TODO("T-5.7b")
+
+        /** Configuración resuelta (PLAN-DEFECT-005, lectura). Aplica los valores del perfil y las validaciones. */
+        public fun build(): CacheConfig<K, V> = TODO("T-2.6")
     }
 
     public companion object {
@@ -114,4 +117,27 @@ public class CacheConfig<K : Any, V : Any> private constructor() {
         @JvmStatic
         public fun <K : Any, V : Any> builder(): Builder<K, V> = TODO("T-2.5")
     }
+
+    /** Lectura de la configuración resuelta (PLAN-DEFECT-005). */
+    public val l1Ttl: Duration get() = TODO("T-2.6")
+
+    public val l2Ttl: Duration get() = TODO("T-2.6")
+
+    public val profile: CacheProfile get() = TODO("T-2.6")
+
+    public val compressor: Compressor? get() = TODO("T-2.6")
+
+    public val minCompressionSizeBytes: Int get() = TODO("T-2.6")
+
+    public val negativeCacheTtl: Duration? get() = TODO("T-2.6")
+
+    public val maxValueBytes: Int get() = TODO("T-2.6")
+
+    public val loadTimeout: Duration get() = TODO("T-2.6")
+
+    /** `null` cuando el perfil exige `maximumWeight` (LARGE_PAYLOADS). */
+    public val maximumEntries: Long? get() = TODO("T-2.6")
+
+    /** Validaciones de §5.5 (b) y (c); `registeredCompressors` son los wireId registrados (PLAN §11, T-2.6). */
+    public fun validate(registeredCompressors: Set<Int>): Unit = TODO("T-2.6")
 }
