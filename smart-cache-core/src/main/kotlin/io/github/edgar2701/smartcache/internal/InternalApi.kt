@@ -114,6 +114,10 @@ internal interface LocalCache {
     fun invalidateAll()
 
     fun cleanUp()
+
+    /** Punto de observación de `cleanUp()` (PLAN-DEFECT-016): número de entradas, incluidas las vencidas no purgadas. */
+    @InternalSmartCacheApi
+    fun estimatedSize(): Long
 }
 
 /** Compresor oficial (T-2.7): la implementa `Lz4.compressor()`; es la única forma de usar wireId 1 (PLAN §5.4). */

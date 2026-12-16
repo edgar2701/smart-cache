@@ -25,4 +25,6 @@ internal class CaffeineLocalCache(
     override fun invalidateAll(): Unit = TODO("T-2.2")
 
     override fun cleanUp(): Unit = TODO("T-2.2")
+
+    override fun estimatedSize(): Long = TODO("T-2.2")
 }

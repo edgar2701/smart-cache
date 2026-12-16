@@ -53,13 +53,18 @@ class UtLocalCacheRedTest {
         readClock.nanos = 11.seconds.inWholeNanoseconds
         assertNull(readCache.getIfPresent("a"))
 
-        // cleanUp() elimina las entradas vencidas. Limitación: la interfaz LocalCache no expone tamaño, así que aquí solo
-        // se comprueba que la entrada vencida no se lee; el efecto de cleanUp() no es observable (PLAN-DEFECT-008).
+        // cleanUp() purga las entradas vencidas: estimatedSize() (PLAN-DEFECT-016) baja, y la viva sigue leyéndose.
         val cleanClock = ManualClock()
         val cleanCache = CaffeineLocalCache(cleanClock, L1Limit.Entries(100L))
         cleanCache.put("a", L1Entry("v", 1), 1.seconds)
+        cleanCache.put("b", L1Entry("w", 1), 10.seconds)
         cleanClock.nanos = 2.seconds.inWholeNanoseconds
+        val sizeBefore = cleanCache.estimatedSize()
         cleanCache.cleanUp()
+        val sizeAfter = cleanCache.estimatedSize()
+        assertTrue(sizeAfter < sizeBefore, "cleanUp() debe bajar estimatedSize: antes $sizeBefore, después $sizeAfter")
+        assertEquals(1L, sizeAfter)
         assertNull(cleanCache.getIfPresent("a"))
+        assertEquals("w", cleanCache.getIfPresent("b")?.value)
     }
 }

@@ -2,6 +2,7 @@
 package io.github.edgar2701.smartcache.api
 
 import io.github.edgar2701.smartcache.RedStubs
+import io.github.edgar2701.smartcache.internal.SmartCacheDefaults
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -12,8 +13,9 @@ import java.time.Duration as JavaDuration
 // AT-C01 (ACCEPTANCE-TESTS.md; PLAN T-5.9, PLAN-DEFECT-011). Prueba en rojo: la primera llamada, smartCacheManager, falla
 // con TODO("T-5.1"). Cada caso comprueba la IllegalArgumentException; las llamadas que tocan TODO quedan fuera de las
 // aserciones, en la primera línea.
-// Casos sin escribir (PLAN-DEFECT-011): `gapEpisodeWindow` no tiene campo en la API (§5.6 no lo define), y
-// `maximumWeight` sin `weigher` no compila en Kotlin (el parámetro es no nulo). Pendientes de decisión.
+// `gapWindow ≤ gapEpisodeWindow` se escribe con el valor derivado de PLAN §8 (PLAN-DEFECT-015). No hay método adicional:
+// la regla 6 de trazabilidad exige un único @Tag por ID.
+// Sin escribir: `maximumWeight` sin `weigher`, que no compila en Kotlin (PLAN-DEFECT-015, comprobado con el compilador).
 @Suppress("ktlint:standard:function-naming")
 class AtC01ConfigValidationRedTest {
     @Tag("AT-C01")
@@ -99,6 +101,16 @@ class AtC01ConfigValidationRedTest {
             smartCacheManager(RedStubs.l2, RedStubs.bus, "demo") {
                 heartbeat(JavaDuration.ofSeconds(1), JavaDuration.ofSeconds(4))
                 startTimeout(JavaDuration.ofSeconds(4))
+            }
+        }
+
+        // gapWindow ≤ gapEpisodeWindow. gapEpisodeWindow es derivado (PLAN §8: heartbeatInterval × (1 + HEARTBEAT_JITTER_RATIO),
+        // no configurable). §5.6 exige gapWindow > ese valor; aquí gapWindow lo iguala, así que debe rechazarse.
+        val gapEpisodeWindowMillis = Math.round(10_000 * (1 + SmartCacheDefaults.HEARTBEAT_JITTER_RATIO))
+        assertThrows(IllegalArgumentException::class.java) {
+            smartCacheManager(RedStubs.l2, RedStubs.bus, "demo") {
+                heartbeat(JavaDuration.ofSeconds(10), JavaDuration.ofSeconds(60))
+                gaps(3, JavaDuration.ofMillis(gapEpisodeWindowMillis))
             }
         }
 
