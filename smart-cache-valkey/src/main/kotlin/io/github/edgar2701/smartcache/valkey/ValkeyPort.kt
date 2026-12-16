@@ -9,29 +9,57 @@ import java.time.Duration
 /** Puerto de comandos de Valkey (PLAN §5.6). `updatePassword` solo en el cliente de comandos. */
 internal interface ValkeyCommands : AutoCloseable {
     suspend fun get(key: String): ByteArray?
-    suspend fun set(key: String, value: ByteArray, ttlMillis: Long, onlyIfAbsent: Boolean): Boolean
+
+    suspend fun set(
+        key: String,
+        value: ByteArray,
+        ttlMillis: Long,
+        onlyIfAbsent: Boolean,
+    ): Boolean
+
     suspend fun unlink(keys: List<String>)
+
     suspend fun updatePassword(newPassword: CharArray)
+
     /** Una página de SCAN. `cursor = null` empieza; `ScanPage.nextCursor = null` indica fin. */
-    suspend fun scanPage(cursor: ScanCursor?, pattern: String, count: Int): ScanPage
-    suspend fun publish(channel: String, payload: ByteArray)
+    suspend fun scanPage(
+        cursor: ScanCursor?,
+        pattern: String,
+        count: Int,
+    ): ScanPage
+
+    suspend fun publish(
+        channel: String,
+        payload: ByteArray,
+    )
+
     suspend fun subscribe(channel: String)
+
     /** No bloqueante; `null` si no hay mensaje. */
     fun tryNextMessage(): ByteArray?
+
     fun pendingMessageCount(): Int
 }
 
 /** Cursor de SCAN opaco: `GlideString` (standalone) o `ClusterScanCursor` (cluster). */
-internal class ScanCursor(val token: Any)
+internal class ScanCursor(
+    val token: Any,
+)
 
 /** Una página de SCAN (PLAN §5.6). */
-internal data class ScanPage(val keys: List<String>, val nextCursor: ScanCursor?)
+internal data class ScanPage(
+    val keys: List<String>,
+    val nextCursor: ScanCursor?,
+)
 
 /** Modo de Valkey (PLAN §5.6). Público porque forma parte de `ValkeyConnection.Builder`. */
 public enum class ValkeyMode { STANDALONE, CLUSTER }
 
 /** Dirección de un nodo (PLAN §5.6). */
-public data class HostAndPort(val host: String, val port: Int)
+public data class HostAndPort(
+    val host: String,
+    val port: Int,
+)
 
 /** Ajustes de los clientes (PLAN Anexo A, T-6.1). `toString()` nunca muestra la contraseña. */
 internal data class ValkeyClientSettings(
@@ -50,5 +78,6 @@ internal data class ValkeyClientSettings(
 /** Fábrica de clientes (PLAN Anexo A, T-6.1). */
 internal interface ValkeyClientFactory {
     fun createCommandClient(settings: ValkeyClientSettings): ValkeyCommands
+
     fun createSubscriberClient(settings: ValkeyClientSettings): ValkeyCommands
 }

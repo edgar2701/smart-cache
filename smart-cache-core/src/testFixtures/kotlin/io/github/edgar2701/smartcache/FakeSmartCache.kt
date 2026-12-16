@@ -11,11 +11,24 @@ import kotlin.time.Duration
 // firmas son las de SmartCache y los cuerpos son TODO; el registro no está definido en el plan con más detalle.
 public class FakeSmartCache<K : Any, V : Any> : SmartCache<K, V> {
     override suspend fun get(key: K): V? = TODO("T-R.1")
-    override suspend fun get(key: K, loader: suspend (K) -> V?): V? = TODO("T-R.1")
-    override suspend fun put(key: K, value: V, ttl: Duration?): Unit = TODO("T-R.1")
+
+    override suspend fun get(
+        key: K,
+        loader: suspend (K) -> V?,
+    ): V? = TODO("T-R.1")
+
+    override suspend fun put(
+        key: K,
+        value: V,
+        ttl: Duration?,
+    ): Unit = TODO("T-R.1")
+
     override suspend fun invalidate(key: K): Unit = TODO("T-R.1")
+
     @DelicateSmartCacheApi
     override suspend fun invalidateAll(): Unit = TODO("T-R.1")
+
     override fun stats(): CacheStats = TODO("T-R.1")
+
     override fun asBlocking(): BlockingSmartCache<K, V> = TODO("T-R.1")
 }

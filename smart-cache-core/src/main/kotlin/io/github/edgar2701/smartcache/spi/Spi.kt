@@ -9,7 +9,12 @@ public interface L2Store : AutoCloseable {
     public suspend fun get(key: String): ByteArray?
 
     /** Returns true if the value was written, false if [SetMode.IF_ABSENT] found an existing key. */
-    public suspend fun set(key: String, value: ByteArray, ttlMillis: Long, mode: SetMode): Boolean
+    public suspend fun set(
+        key: String,
+        value: ByteArray,
+        ttlMillis: Long,
+        mode: SetMode,
+    ): Boolean
 
     /** Idempotente. */
     public suspend fun delete(key: String)

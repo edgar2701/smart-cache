@@ -9,5 +9,8 @@ public class FakeSourceOfTruth<K, V> {
 
     public suspend fun find(key: K): V? = TODO("T-R.1")
 
-    public fun respond(key: K, action: SourceAction<V>): Unit = TODO("T-R.1")
+    public fun respond(
+        key: K,
+        action: SourceAction<V>,
+    ): Unit = TODO("T-R.1")
 }

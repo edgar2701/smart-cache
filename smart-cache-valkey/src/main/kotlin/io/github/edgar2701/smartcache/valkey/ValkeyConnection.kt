@@ -19,16 +19,27 @@ public class ValkeyConnection : AutoCloseable {
 
         /** Clientes del consumidor: TLS, ACL y rotación son responsabilidad suya. No se cierran. T-6.4. */
         @JvmStatic
-        public fun fromClients(commandClient: BaseClient, subscriberClient: BaseClient): ValkeyConnection = TODO("T-6.4")
+        public fun fromClients(
+            commandClient: BaseClient,
+            subscriberClient: BaseClient,
+        ): ValkeyConnection = TODO("T-6.4")
     }
 
     public class Builder {
         public fun mode(mode: ValkeyMode): Builder = TODO("T-6.4")
+
         public fun addresses(vararg nodes: HostAndPort): Builder = TODO("T-6.4")
-        public fun credentials(username: String, password: CharArray): Builder = TODO("T-6.4")
+
+        public fun credentials(
+            username: String,
+            password: CharArray,
+        ): Builder = TODO("T-6.4")
+
         public fun requestTimeout(timeout: Duration): Builder = TODO("T-6.4")
+
         /** Interno (DM-44): desactiva TLS y hace opcionales las credenciales. */
         internal fun insecureForLocalDevelopment(): Builder = TODO("T-6.4")
+
         public fun build(): ValkeyConnection = TODO("T-6.4")
     }
 

@@ -9,14 +9,18 @@ import kotlin.time.Duration
 /** Gestor de cachés en modo PUBSUB o TTL_ONLY (PLAN §5.2). Se crea con `smartCacheManager(...)`. */
 public interface SmartCacheManager : AutoCloseable {
     public suspend fun start()
+
     public fun <K : Any, V : Any> cache(
         name: String,
         keyCodec: KeyCodec<K>,
         valueCodec: Codec<V>,
         configure: CacheConfig.Builder<K, V>.() -> Unit = {},
     ): SmartCache<K, V>
+
     public val health: ManagerHealth
+
     public fun stats(): ManagerStats
+
     public fun asAsync(): AsyncSmartCacheManager
 }
 
@@ -26,11 +30,18 @@ public interface SmartCache<K : Any, V : Any> {
     public suspend fun get(key: K): V?
 
     /** Lectura con *read-through*. Un `null` del *loader* no se cachea salvo con `negativeCacheTtl` (PLAN §5.1). */
-    public suspend fun get(key: K, loader: suspend (K) -> V?): V?
+    public suspend fun get(
+        key: K,
+        loader: suspend (K) -> V?,
+    ): V?
 
     /** Escribe en L2 y en L1. `ttl ≤ 0` o `ttl > l2Ttl` ⇒ `IllegalArgumentException` (AT-C04). */
     @JvmSynthetic
-    public suspend fun put(key: K, value: V, ttl: Duration? = null)
+    public suspend fun put(
+        key: K,
+        value: V,
+        ttl: Duration? = null,
+    )
 
     public suspend fun invalidate(key: K)
 
@@ -47,8 +58,18 @@ public interface SmartCache<K : Any, V : Any> {
 /** Equivalente bloqueante de [SmartCache] (PLAN §5.2, T-5.3). */
 public interface BlockingSmartCache<K : Any, V : Any> {
     public fun get(key: K): V?
-    public fun get(key: K, loader: (K) -> V?): V?
-    public fun put(key: K, value: V, ttl: Duration? = null)
+
+    public fun get(
+        key: K,
+        loader: (K) -> V?,
+    ): V?
+
+    public fun put(
+        key: K,
+        value: V,
+        ttl: Duration? = null,
+    )
+
     public fun invalidate(key: K)
 
     @DelicateSmartCacheApi
@@ -60,6 +81,7 @@ public interface BlockingSmartCache<K : Any, V : Any> {
 /** Códec de valores (PLAN §5.2 y §5.4). `formatId` define el formato de los bytes (D-33). */
 public interface Codec<V> {
     public fun encode(value: V): ByteArray
+
     public fun decode(bytes: ByteArray): V
 
     /** OPAQUE (0, por defecto), JSON (1), PROTOBUF (2) o 3..255 propios. Fuera de 0..255 ⇒ `IllegalArgumentException`. */
@@ -96,7 +118,10 @@ public enum class CacheProfile { SIMPLE_JSON, BALANCED, HIGH_THROUGHPUT, LARGE_P
 /** Estado de salud del manager (PLAN §5.6). */
 public sealed interface ManagerHealth {
     public data object Healthy : ManagerHealth
-    public data class Degraded(public val reason: DegradedReason) : ManagerHealth
+
+    public data class Degraded(
+        public val reason: DegradedReason,
+    ) : ManagerHealth
 }
 
 public enum class DegradedReason { GAP_STORM, SILENCE, STARTUP_UNCONFIRMED, COORDINATOR_OVERFLOW }

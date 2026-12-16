@@ -5,14 +5,29 @@ package io.github.edgar2701.smartcache.api
 // Esqueleto de T-R.1.
 
 /** Base de las excepciones de la librería. */
-public open class SmartCacheException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+public open class SmartCacheException(
+    message: String,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause)
 
-public class L2UnavailableException(message: String, cause: Throwable? = null) : SmartCacheException(message, cause)
+public class L2UnavailableException(
+    message: String,
+    cause: Throwable? = null,
+) : SmartCacheException(message, cause)
 
-public class CodecException(message: String, public val reason: CodecErrorReason) : SmartCacheException(message)
+public class CodecException(
+    message: String,
+    public val reason: CodecErrorReason,
+) : SmartCacheException(message)
 
-public class LoaderTimeoutException(message: String) : SmartCacheException(message)
+public class LoaderTimeoutException(
+    message: String,
+) : SmartCacheException(message)
 
-public class ValueTooLargeException(message: String) : SmartCacheException(message)
+public class ValueTooLargeException(
+    message: String,
+) : SmartCacheException(message)
 
-public class CacheClosedException(message: String) : SmartCacheException(message)
+public class CacheClosedException(
+    message: String,
+) : SmartCacheException(message)

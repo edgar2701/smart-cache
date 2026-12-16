@@ -7,9 +7,10 @@ import kotlin.random.Random
 
 // Anexo A (PLAN §11.2, T-R.1). Fuente de aleatoriedad determinista para pruebas.
 @OptIn(InternalSmartCacheApi::class)
-public class SeededRandomSource(seed: Long) : RandomSource {
+public class SeededRandomSource(
+    seed: Long,
+) : RandomSource {
     private val random = Random(seed)
 
-    public override fun nextSymmetric(ratio: Double): Double =
-        random.nextDouble() * 2.0 * ratio - ratio
+    public override fun nextSymmetric(ratio: Double): Double = random.nextDouble() * 2.0 * ratio - ratio
 }

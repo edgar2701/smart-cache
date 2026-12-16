@@ -9,8 +9,7 @@ import java.nio.charset.StandardCharsets
 public class TestJsonStringCodec : Codec<String> {
     public override val formatId: Int = WireFormats.JSON
 
-    public override fun encode(value: String): ByteArray =
-        "\"${escape(value)}\"".toByteArray(StandardCharsets.UTF_8)
+    public override fun encode(value: String): ByteArray = "\"${escape(value)}\"".toByteArray(StandardCharsets.UTF_8)
 
     public override fun decode(bytes: ByteArray): String {
         val json = String(bytes, StandardCharsets.UTF_8)
@@ -18,9 +17,7 @@ public class TestJsonStringCodec : Codec<String> {
         return unescape(json.substring(1, json.length - 1))
     }
 
-    private fun escape(value: String): String =
-        value.replace("\\", "\\\\").replace("\"", "\\\"")
+    private fun escape(value: String): String = value.replace("\\", "\\\\").replace("\"", "\\\"")
 
-    private fun unescape(value: String): String =
-        value.replace("\\\"", "\"").replace("\\\\", "\\")
+    private fun unescape(value: String): String = value.replace("\\\"", "\"").replace("\\\\", "\\")
 }
