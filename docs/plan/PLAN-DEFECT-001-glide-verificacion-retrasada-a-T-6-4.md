@@ -25,3 +25,9 @@ T-6.4 (ValkeyConnection.builder(), configuración segura por defecto, DM-20; ADR
 2. No añadir `<trusted-key>` con identidad no contrastada para Glide.
 3. Quitar de `PomRules.EXPECTED_SCOPES_BY_MODULE` y `ModularityRules.M4_ALLOWED_EXTERNAL_TYPES_BY_MODULE` las entradas que asumen que valkey-glide ya está presente (módulo esqueleto).
 4. Revisar en T-6.4: fuente oficial de la clave PGP de Glide, contraste, y entonces añadir la verificación (firma o SHA-256 en `unsigned-dependencies.md`).
+
+## Estado
+
+Pendiente de decisión del mantenedor. La premisa de este documento (verificación de Glide en T-6.4) contradice R-65 en
+RISKS.md (riesgo aceptado hasta T-11.1). Mientras no se decida, las reglas de AT-M03 y AT-M12 para valkey se mantienen
+(M-3 y M-4 las exigen), y no se cambia ninguna prueba para que pase.
