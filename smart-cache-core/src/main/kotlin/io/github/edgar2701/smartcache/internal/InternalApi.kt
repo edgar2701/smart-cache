@@ -124,6 +124,12 @@ internal interface LocalCache {
 @InternalSmartCacheApi
 public interface OfficialCompressor : Compressor
 
+/** Registro de compresores de un manager (T-2.7, PLAN §5.4, PLAN-DEFECT-014). Valida wireId y unicidad sobre objetos; el archivo (T-5.1) solo produce la lista. */
+internal object CompressorRegistry {
+    /** Lanza `IllegalArgumentException` si un wireId está fuera de 3..255 (salvo `OfficialCompressor` con 1) o se repite. */
+    fun register(compressors: List<Compressor>): Map<Int, Compressor> = TODO("T-2.7")
+}
+
 /** Sondas y ajustes de pruebas del manager (T-2.1). Accesible como `manager.internalOverrides` con opt-in. */
 @InternalSmartCacheApi
 public class InternalOverrides internal constructor() {
