@@ -17,6 +17,10 @@ tasks.register("verifyCoreJarSize") {
     dependsOn(tasks.named("jar"))
     doLast {
         val jar = coreJarToCheck.get()
+        // Sin archivo, length() valdría 0 y la tarea pasaría en verde: eso no es una medida.
+        if (!jar.isFile) {
+            throw GradleException("verifyCoreJarSize: no existe el archivo a medir: ${jar.path}")
+        }
         val problem = ModularityRules.jarSizeViolation(jar.name, jar.length(), ModularityRules.CORE_JAR_MAX_BYTES_MECHANISM_TEST)
         if (problem != null) {
             throw GradleException("verifyCoreJarSize: $problem")

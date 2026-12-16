@@ -26,27 +26,41 @@ object PomRules {
         "compression" to mapOf("at.yawk.lz4:lz4-java" to "runtime"),
     )
 
-    /** Librerías de terceros que los módulos de integración declaran provided, con su versión mínima (DM-13). */
+    /**
+     * Librerías de terceros que los módulos de integración declaran provided, con su versión mínima (DM-13). Son las
+     * constantes MIN_VERSION_JACKSON2, MIN_VERSION_JACKSON3 y MIN_VERSION_OTEL_API de PLAN §5.6; la prueba de AT-M10
+     * fija estos valores contra el plan.
+     */
     val PROVIDED_MINIMUM_BY_MODULE: Map<String, Map<String, String>> = mapOf(
         "jackson2" to mapOf("com.fasterxml.jackson.core:jackson-databind" to "2.21"),
         "jackson3" to mapOf("tools.jackson.core:jackson-databind" to "3.1"),
         "opentelemetry" to mapOf("io.opentelemetry:opentelemetry-api" to "1.40"),
     )
 
-    /** Dependencias de un POM. Solo cuentan los elementos dependency de primer nivel de dependencies. */
+    /**
+     * Dependencias directas del POM: project/dependencies/dependency. No cuentan las de dependencyManagement ni las de
+     * profiles, que no son dependencias del artefacto publicado.
+     */
     fun dependencies(pomXml: String): List<PomDependency> {
         val document = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(ByteArrayInputStream(pomXml.toByteArray(Charsets.UTF_8)))
-        val nodes = document.getElementsByTagName("dependency")
-        return (0 until nodes.length).map { index ->
-            val element = nodes.item(index) as Element
-            PomDependency(
-                coordinate = "${text(element, "groupId")}:${text(element, "artifactId")}",
-                scope = text(element, "scope").ifEmpty { "compile" },
-                version = text(element, "version").ifEmpty { null },
-            )
-        }
+        return document.documentElement
+            .childElements("dependencies")
+            .flatMap { it.childElements("dependency") }
+            .map { element ->
+                PomDependency(
+                    coordinate = "${text(element, "groupId")}:${text(element, "artifactId")}",
+                    scope = text(element, "scope").ifEmpty { "compile" },
+                    version = text(element, "version").ifEmpty { null },
+                )
+            }
     }
+
+    /** Hijos directos de un elemento con ese nombre (sin bajar a los descendientes). */
+    private fun Element.childElements(name: String): List<Element> =
+        (0 until childNodes.length)
+            .mapNotNull { childNodes.item(it) as? Element }
+            .filter { it.tagName == name }
 
     private fun text(element: Element, tag: String): String =
         element.getElementsByTagName(tag).item(0)?.textContent?.trim().orEmpty()

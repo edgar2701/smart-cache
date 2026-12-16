@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package smartcache.buildlogic
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -49,6 +50,57 @@ class AtM10PomProvidedTest {
             mapOf("io.opentelemetry:opentelemetry-api" to "provided"),
         )
         assertTrue(problems.any { it.contains("falta io.opentelemetry:opentelemetry-api") }, problems.toString())
+    }
+
+    // NEG: la constante de versiones mínimas es la del plan (DM-13); si alguien la cambia, la prueba falla.
+    @Test
+    fun thirdPartyDependencies_minimumConstantsMatchPlan_neg() {
+        assertEquals(
+            mapOf(
+                "jackson2" to mapOf("com.fasterxml.jackson.core:jackson-databind" to "2.21"),
+                "jackson3" to mapOf("tools.jackson.core:jackson-databind" to "3.1"),
+                "opentelemetry" to mapOf("io.opentelemetry:opentelemetry-api" to "1.40"),
+            ),
+            PomRules.PROVIDED_MINIMUM_BY_MODULE,
+        )
+    }
+
+    // NEG: cada librería de la constante, declarada por debajo de su mínima, se reporta. Así la constante se ejerce de
+    // verdad: sin ella no habría nada que comparar.
+    @Test
+    fun thirdPartyDependencies_everyConstantIsEnforced_neg() {
+        for ((module, minimums) in PomRules.PROVIDED_MINIMUM_BY_MODULE) {
+            for ((coordinate, minimum) in minimums) {
+                val (group, artifact) = coordinate.split(":")
+                val deps = PomRules.dependencies(pomWith(group, artifact, scope = "provided", version = "0.1"))
+                val problems = PomRules.minimumVersionViolations("smart-cache-$module.pom", deps, minimums)
+                assertTrue(problems.any { it.contains(coordinate) && it.contains("0.1") && it.contains(minimum) }, "$module: $problems")
+            }
+        }
+    }
+
+    // NEG: solo cuentan las dependencias directas. Una de dependencyManagement o de un profile no es la del artefacto.
+    @Test
+    fun pomDependencies_onlyDirectDependencies_neg() {
+        val pom = """
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+              <modelVersion>4.0.0</modelVersion>
+              <dependencyManagement><dependencies>
+                <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId>
+                  <version>2.21.9</version><scope>compile</scope></dependency>
+              </dependencies></dependencyManagement>
+              <dependencies>
+                <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId>
+                  <version>2.21.9</version><scope>provided</scope></dependency>
+              </dependencies>
+              <profiles><profile><dependencies>
+                <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-annotations</artifactId>
+                  <version>2.21.2</version><scope>compile</scope></dependency>
+              </dependencies></profile></profiles>
+            </project>
+        """.trimIndent()
+        val deps = PomRules.dependencies(pom)
+        assertEquals(listOf(PomRules.PomDependency("com.fasterxml.jackson.core:jackson-databind", "provided", "2.21.9")), deps)
     }
 
     private fun pomWith(group: String, artifact: String, scope: String, version: String): String =

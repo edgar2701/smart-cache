@@ -10,14 +10,19 @@ import java.io.File
 // AT-OS02 everySourceFileHasSpdxHeader (docs/plan/ACCEPTANCE-TESTS.md, §7; T-0.8b). Cada .kt, .java y .kts del
 // repo declara SPDX-License-Identifier: Apache-2.0 en sus primeras líneas.
 
-private val SKIPPED_DIRS = setOf(".git", ".gradle", ".codegraph", "build")
-
-/** Archivos de código fuente del repo (.kt, .java, .kts), por ruta relativa, con su texto. */
+/**
+ * Archivos de código fuente versionados (.kt, .java, .kts), por ruta relativa, con su texto. Se usa git ls-files:
+ * un archivo sin versionar en el árbol de trabajo no forma parte del repo y no debe hacer fallar la prueba.
+ */
 internal fun sourceFilesOfRepo(): Map<String, String> {
     val root = repoRoot()
-    return root.walkTopDown()
-        .onEnter { it == root || it.name !in SKIPPED_DIRS }
-        .filter { it.isFile && (it.name.endsWith(".kt") || it.name.endsWith(".java") || it.name.endsWith(".kts")) }
+    val process = ProcessBuilder("git", "ls-files").directory(root).redirectErrorStream(true).start()
+    val paths = process.inputStream.bufferedReader().readLines()
+    check(process.waitFor() == 0) { "git ls-files falló en ${root.path}: $paths" }
+    return paths
+        .filter { it.endsWith(".kt") || it.endsWith(".java") || it.endsWith(".kts") }
+        .map { File(root, it) }
+        .filter { it.isFile }
         .associate { file -> file.relativeTo(root).path to file.readText() }
 }
 

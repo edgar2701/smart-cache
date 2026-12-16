@@ -53,5 +53,19 @@ class AtM08CoreJarSizeTest {
             .withTestKitDir(testKitHome())
             .buildAndFail()
         assertTrue(result.output.contains("verifyCoreJarSize"), result.output.take(800))
+        // El mensaje de la regla dice el tamaño y el límite: así no se confunde con otro fallo de la tarea.
+        assertTrue(result.output.contains("pesa ${oversized.length()} bytes"), result.output.take(800))
+    }
+
+    // NEG: si el archivo a medir no existe, la tarea falla; no mide 0 bytes y pasa.
+    @Test
+    fun coreJarSize_mechanism_missingFile_neg() {
+        val missing = File(workDir, "no-existe.jar")
+        val result = GradleRunner.create()
+            .withProjectDir(repoRoot())
+            .withArguments(":smart-cache-core:verifyCoreJarSize", "-PcoreJarToCheck=${missing.absolutePath}")
+            .withTestKitDir(testKitHome())
+            .buildAndFail()
+        assertTrue(result.output.contains("no existe el archivo a medir"), result.output.take(800))
     }
 }
