@@ -1286,6 +1286,9 @@ Cada símbolo que usan las pruebas tiene aquí su firma mínima normativa y qui�
 | `FakeValkeyCommands` | valkey · test | clase | implementa `ValkeyCommands` con mapa y cola en memoria (no emula el protocolo); `scanPage` pagina de `count` en `count` | T-6.1 |
 | `ValkeyConnection`, `ValkeyConnection.Builder`, `ValkeyMode`, `HostAndPort` | valkey · api | clase, builder, enum, data class | §5.6 | T-6.4 |
 | `L2StoreContract`, `BusContract` | core · testFixtures | clases abstractas | casos CT-L2-01…07 y CT-BUS-01…05 (ACCEPTANCE §10) | T-3.2 |
+| `smartCacheManager(l2Store, bus, keyPrefix, configure)` (PUBSUB), `smartCacheManager(connection, keyPrefix, configure)` (valkey), `ManagerConfigBuilder`, `PubSubManagerConfig.Builder`, `TtlOnlyManagerConfig.Builder` | core · api; valkey · api | funciones y builders | §5.2, §5.6 (tablas de `ManagerConfig`) | T-5.1 (fábricas y setters comunes); T-4.4 (`publishTimeout`); T-4.5 (`heartbeat`); T-4.6a (`gaps`); T-4.6b (`startTimeout`, `failOnBusUnavailable`); T-5.2a (`l2RequestTimeout`, `invalidateAllTimeout`); T-5.9 (`circuit`); T-6.4 (`connection`) |
+| `ttlOnlyCacheManager(l2Store, keyPrefix, configure)` | core · internal | función | §5.2, §6.7.4 | T-5.8 |
+| `CacheConfig`, `CacheConfig.Builder<K, V>`, `CacheConfig.builder()` (campos de §5.6) | core · api | clase y builder | §5.2, §5.5, §5.6 | T-2.6 (perfil, `l1Ttl`, `l2Ttl`, `loadTimeout`, `maxValueBytes`, `minCompressionSizeBytes`); T-2.2 (`maximumEntries`, `maximumWeight`); T-2.7 (`compressor`); T-5.2a (`readFailurePolicy`); T-5.3 (`writeFailurePolicy`); T-5.4 (`schemaVersion`); T-5.7b (`negativeCacheTtl`); T-2.5 (`builder()` de la fachada Java) |
 
 ### 11.3 Anexo B — variables y funciones del pseudocódigo (§6.3)
 Cada identificador usado en §6.3 tiene tipo y valor inicial aquí. Si falta alguno, es un defecto del plan.

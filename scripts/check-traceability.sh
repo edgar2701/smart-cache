@@ -287,12 +287,45 @@ for (scope, tag), n in sorted(tagged.items()):
     if n > 1:
         err(6, "%s tiene %d @Tag en %s/%s; debe ser uno" % (tag, n, scope[0], scope[1]))
 
+# --- Regla 8 (T-R.1): stubs. Cada TODO("<T-x.y>") del código nombra una tarea de PLAN §11 que aparece en la columna
+# «Implementa» del Anexo A (PLAN §11.2). La parte de Depende frente a las pruebas se comprueba cuando existan las
+# pruebas de T-R.2 (sus dueñas); hasta entonces esta regla comprueba solo la existencia y el Anexo.
+ANNEX_TASK = re.compile(r"T-(?:R|\d+)\.\d+[a-z]?\d?")
+annex_start = next(i for i, l in enumerate(plan) if l.startswith("### 11.2 Anexo A"))
+annex_end = next(i for i, l in enumerate(plan) if i > annex_start and l.startswith("### "))
+annex_impl = set()
+for line in plan[annex_start:annex_end]:
+    if line.startswith("|") and not line.startswith("| Símbolo"):
+        c = cells(line)
+        if len(c) >= 7:
+            annex_impl.update(ANNEX_TASK.findall(c[-2]))
+TODO_CALL = re.compile(r'TODO\("([^"]+)"\)')
+for dirpath, dirnames, filenames in os.walk(root):
+    dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+    for name in filenames:
+        if not name.endswith(".kt"):
+            continue
+        path = os.path.join(dirpath, name)
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+        if "/src/" not in "/" + rel:
+            continue
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for lineno, text in enumerate(f, 1):
+                for m in TODO_CALL.finditer(text):
+                    tid = m.group(1)
+                    if not TASK_ID.match(tid):
+                        err(8, "%s:%d TODO(%s) no nombra una tarea" % (rel, lineno, tid))
+                    elif tid not in tasks:
+                        err(8, "%s:%d TODO(%s) nombra una tarea que no está en PLAN §11" % (rel, lineno, tid))
+                    elif tid not in annex_impl:
+                        err(8, "%s:%d TODO(%s) no aparece en la columna «Implementa» del Anexo A" % (rel, lineno, tid))
+
 if errors:
     for e in errors:
         print("ERROR " + e)
     print("%d errores" % len(errors))
     sys.exit(1)
 
-print("0 errores: reglas 1 a 7 sobre PLAN.md, ACCEPTANCE-TESTS.md, TRACEABILITY.md y el código "
+print("0 errores: reglas 1 a 8 sobre PLAN.md, ACCEPTANCE-TESTS.md, TRACEABILITY.md y el código "
       "(%d tareas, %d pruebas, %d REQ)" % (len(tasks), len(acc_tests), len(reqs)))
 PY
