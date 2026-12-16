@@ -41,7 +41,7 @@ salvo la cláusula de carrera perdida, pendiente en PLAN-DEFECT-013.
 UT-LOCALCACHE: el efecto de `cleanUp()` no es observable con la interfaz `LocalCache` tal como está en el Anexo, porque no
 expone tamaño. La prueba solo comprueba que una entrada vencida no se lee. Para probar `cleanUp()` de verdad hace falta
 decidir un punto de observación (por ejemplo, un `estimatedSize()` `@InternalSmartCacheApi`) y añadirlo al Anexo.
-Pendiente de decisión del mantenedor.
+Resuelto en PLAN-DEFECT-016: `LocalCache.estimatedSize()` es el punto de observación de `cleanUp()`, y UT-LOCALCACHE lo comprueba.
 
 **Revisión (PR #28, hallazgo 10).** `CaffeineLocalCache` recibe `limit: L1Limit` (sellado: `Entries` o `Weight`), en lugar de
 dos parámetros nulables. Ver PLAN-DEFECT-005 para `CacheConfig.l1Limit`.

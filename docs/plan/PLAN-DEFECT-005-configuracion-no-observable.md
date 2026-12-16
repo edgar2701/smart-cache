@@ -47,8 +47,9 @@ fila T-2.6) y `build()` más las propiedades de lectura `l1Ttl`, `l2Ttl`, `profi
 `minCompressionSizeBytes`, `negativeCacheTtl`, `maxValueBytes`, `loadTimeout` y `maximumEntries`, todas con dueña T-2.6.
 Esqueleto en `smart-cache-core/.../api/Config.kt`.
 
-Pendiente: AT-C01, AT-N05, AT-PR02, AT-PR05, AT-PR06 y UT-PROFILE siguen bloqueadas por PLAN-DEFECT-011 (AT-PR05 y
-UT-PROFILE además por T-2.2 en `LARGE_PAYLOADS`). AT-PR01, AT-PR03 y AT-PR04 están escritas en rojo.
+Estado: aplicada. Todas las pruebas de esta decisión están escritas en rojo: AT-PR01, AT-PR03, AT-PR04, AT-PR05, AT-PR06,
+AT-N05 y UT-PROFILE (T-2.6, con T-2.2 en `Depende` para `LARGE_PAYLOADS`); AT-PR02 (dueño T-5.1) y AT-C01 (dueño T-5.9)
+según PLAN-DEFECT-011. Pendiente solo el caso de `maximumWeight` sin `weigher`, que no compila en Kotlin (PLAN-DEFECT-015).
 
 **Revisión (PR #28, hallazgos 9 y 10).** La lectura `maximumEntries: Long?` no permitía comprobar el peso ni la exclusión
 mutua. Ahora `CacheConfig.l1Limit` devuelve `L1Limit` (sellado: `Entries` o `Weight`, exactamente uno, `@InternalSmartCacheApi`),

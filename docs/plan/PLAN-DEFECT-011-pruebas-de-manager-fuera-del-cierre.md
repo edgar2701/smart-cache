@@ -55,11 +55,11 @@ Aplicado:
 - **Opción 4, con cambio:** AT-C01 pasa a dueño T-5.9, la última tarea de manager que valida configuración. No se parte la
   fila: partirla exige IDs nuevos en ACCEPTANCE-TESTS.md, que es contrato. `verifyRedIsRed` acepta su RED.
 
-Pendiente, sin escribir:
-- **Dos pruebas de compresores (T-2.7):** el registro de compresores solo existe interno (`EnvelopeCodec.read(compressors:
-  Map)`) y por el archivo `SMARTCACHE_CONFIG`. Sin una ruta pública de registro, la unicidad de `wireId` por manager no se
-  puede escribir en rojo. Decisión: definir esa ruta (hueco de `SmartCacheSettings`, §5.2, §5.5, DM-44) y mover ambas
-  pruebas a T-5.1.
-- **AT-C01, dos casos:** `gapEpisodeWindow` no tiene campo en la API ni en §5.6 (caso «gapWindow ≤ gapEpisodeWindow»).
-  `maximumWeight` sin `weigher` no compila en Kotlin (el parámetro no admite nulo); solo se podría probar desde Java.
-  Decisión del mantenedor.
+Estado tras la implementación de T-R.2a (2026-12-16):
+- **Dos pruebas de compresores (T-2.7): sin escribir.** La ruta de registro solo existe por el archivo `SMARTCACHE_CONFIG`,
+  y el contrato tiene contradicciones (dueño de `SmartCacheSettings`, formato de compresores propios, duplicados, firma).
+  Ver PLAN-DEFECT-014. Sin contrato decidido, no se escriben.
+- **AT-C01, caso `gapWindow ≤ gapEpisodeWindow`: escrito.** `gapEpisodeWindow` no es configurable (derivado,
+  PLAN línea 754); el caso usa el valor derivado y la regla de §5.6 para `gapWindow` (PLAN-DEFECT-015). Sin cambio en ACCEPTANCE.
+- **AT-C01, caso `maximumWeight` sin `weigher`: sin escribir en Kotlin.** No compila (comprobado con el compilador). Decisión
+  del mantenedor en PLAN-DEFECT-015.

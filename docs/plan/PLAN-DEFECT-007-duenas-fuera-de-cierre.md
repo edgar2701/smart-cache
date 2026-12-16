@@ -43,7 +43,8 @@ tendrían el mismo problema en su RED.
 Opción 1 aplicada: T-2.5 añadido al `Depende` de T-2.6 y de T-2.7 (PLAN §11). Opción 2 aplicada para AT-MSG01: fila del
 Anexo `checkExceptionMessage(message)` con dueña T-2.1, llamada desde `SmartCacheException`. AT-MSG01 está escrita en rojo.
 
-AT-Z01 y UT-COMPRESSOR-SPI siguen bloqueadas por PLAN-DEFECT-011 (unicidad de wireId por manager, T-5.1).
+AT-Z01 y UT-COMPRESSOR-SPI siguen sin escribir: el contrato de registro de compresores en `SMARTCACHE_CONFIG` tiene
+contradicciones (PLAN-DEFECT-014). Las opciones 1 y 2 y el hallazgo 11 están aplicados.
 
 **Revisión (PR #28, hallazgo 11).** La llamada a `checkExceptionMessage` queda en `init` de `SmartCacheException`. Si se
 quitara hasta T-2.1, AT-MSG01 fallaría por una aserción (`IllegalArgumentException` no lanzada), no por `TODO("T-2.1")`, y
