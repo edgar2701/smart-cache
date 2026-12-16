@@ -12,3 +12,4 @@
 | [ADR-014](014-uso-nominativo-valkey.md) | Uso nominativo de «Valkey» en artefactos | Aceptado |
 | [ADR-027](027-verificacion-dependencias-gradle.md) | Verificación de dependencias de Gradle (SHA-256 y PGP) | Aceptado |
 | [ADR-031](031-excepcion-g0-repo-privado.md) | Excepción temporal a G0 mientras el repositorio es privado | Aceptado |
+| [ADR-032](032-aceptacion-valkey-glide-2-6-0.md) | Aceptación de io.valkey:valkey-glide 2.6.0 en la verificación de dependencias | Aceptado |
