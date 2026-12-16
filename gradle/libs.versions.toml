@@ -18,6 +18,8 @@ kotlinx-serialization = "1.11.0"
 
 # Consulta 2026-12-11: at.yawk.lz4:lz4-java 1.15.0 (V-23, última estable).
 lz4-java = "1.15.0"
+# Consulta 2026-12-16: io.valkey:valkey-glide 2.6.0 (V-1, V-28; última publicada 2.7.0, el plan fija 2.6.0). Firma verificada, identidad no contrastada (R-65).
+valkey-glide = "2.6.0"
 
 # Consulta 2026-12-11: Jackson 2 LTS 2.21.9, último parche de la línea 2.21
 # (DM-13, mínimo 2.21). Línea 2.23.0 fuera de LTS.
@@ -57,6 +59,7 @@ kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-t
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 kotlinx-serialization-protobuf = { module = "org.jetbrains.kotlinx:kotlinx-serialization-protobuf", version.ref = "kotlinx-serialization" }
 lz4-java = { module = "at.yawk.lz4:lz4-java", version.ref = "lz4-java" }
+valkey-glide = { module = "io.valkey:valkey-glide", version.ref = "valkey-glide" }
 jackson2-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson2" }
 jackson2-module-kotlin = { module = "com.fasterxml.jackson.module:jackson-module-kotlin", version.ref = "jackson2" }
 jackson3-databind = { module = "tools.jackson.core:jackson-databind", version.ref = "jackson3" }

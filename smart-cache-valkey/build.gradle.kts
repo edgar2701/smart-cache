@@ -7,4 +7,5 @@ plugins {
 
 dependencies {
     api(project(":smart-cache-core"))
+    api(libs.valkey.glide)
 }
