@@ -26,3 +26,12 @@ T-R.2a (AT-K11, UT-CODECS). Bloquea también T-2.4.
 
 Añadir al Anexo A las filas de `ByteArrayCodec`, `StringCodec(charset: Charset)`, `KeyCodecs` y la implementación de
 `TypeRef`, con firma y dueña T-2.4, y con su `TODO("T-2.4")` en el esqueleto.
+
+## Resolución (T-R.2a, 2026-12-16)
+
+Opción aplicada: filas del Anexo con dueña T-2.4 para `ByteArrayCodec`, `StringCodec(charset)`, `KeyCodecs` y
+`TypeRef<T>.type`. Esqueleto en `smart-cache-core/.../api/Codecs.kt` y `SmartCacheApi.kt`. AT-K11 y UT-CODECS están
+escritas en rojo.
+
+Supuesto a confirmar por el mantenedor: la fila UT-CODECS no fija la codificación de clave. La prueba usa
+`Long.toString()` para `KeyCodecs.long` y `UUID.toString()` para `KeyCodecs.uuid`.

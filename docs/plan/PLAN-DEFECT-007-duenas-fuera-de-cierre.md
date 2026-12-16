@@ -37,3 +37,10 @@ tendrían el mismo problema en su RED.
    [[PLAN-DEFECT-005-configuracion-no-observable]].
 2. Definir en el Anexo A un stub de T-2.1 que haga fallar AT-MSG01 (por ejemplo, la validación de longitud en un punto
    interno con `TODO("T-2.1")`).
+
+## Resolución (T-R.2a, 2026-12-16)
+
+Opción 1 aplicada: T-2.5 añadido al `Depende` de T-2.6 y de T-2.7 (PLAN §11). Opción 2 aplicada para AT-MSG01: fila del
+Anexo `checkExceptionMessage(message)` con dueña T-2.1, llamada desde `SmartCacheException`. AT-MSG01 está escrita en rojo.
+
+AT-Z01 y UT-COMPRESSOR-SPI siguen bloqueadas por PLAN-DEFECT-011 (unicidad de wireId por manager, T-5.1).

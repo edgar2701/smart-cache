@@ -39,3 +39,13 @@ T-R.2a (AT-C01, AT-N05, AT-PR01…AT-PR06, UT-PROFILE). También T-2.1 y T-2.6 a
    lo que exige que T-5.1 esté en el cierre de Depende de T-2.6. Hoy no lo está (ver PLAN-DEFECT-007).
 
 Relacionado: [[PLAN-DEFECT-003-anexo-a-sin-fabricas-ni-builders]], [[PLAN-DEFECT-007-duenas-fuera-de-cierre]].
+
+## Resolución (T-R.2a, 2026-12-16)
+
+Opción 1 aplicada. El Anexo A declara `CacheConfig.validate(registeredCompressors: Set<Int>)` (la firma ya estaba en §11,
+fila T-2.6) y `build()` más las propiedades de lectura `l1Ttl`, `l2Ttl`, `profile`, `compressor`,
+`minCompressionSizeBytes`, `negativeCacheTtl`, `maxValueBytes`, `loadTimeout` y `maximumEntries`, todas con dueña T-2.6.
+Esqueleto en `smart-cache-core/.../api/Config.kt`.
+
+Pendiente: AT-C01, AT-N05, AT-PR02 y AT-PR06 siguen bloqueadas por PLAN-DEFECT-011, y AT-PR05 también. AT-PR01, AT-PR03 y
+AT-PR04 están escritas en rojo.

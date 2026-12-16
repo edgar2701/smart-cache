@@ -19,3 +19,10 @@ mantenedor confirma o fija otros parámetros antes de T-3.3. No cambia ningún o
 ## Task blocked
 
 T-3.3 (`FaultRule` y sus fallos inyectados).
+
+## Addendum (T-R.2a, 2026-12-16): UT-FAULTY sin resultados esperados
+
+UT-FAULTY (T-3.3) no se escribe en rojo. Su fila en ACCEPTANCE-TESTS.md enumera las reglas, pero no dice qué debe ocurrir con
+cada una: qué mensaje lleva `Fail`, qué mensaje descarta `DropNth(n)`, si `Reorder(n)` cambia el orden de un mensaje o de
+un lote, qué se espera de `Delay(millis)`. Los parámetros de esta sección siguen pendientes de decisión. Hace falta fijar
+el resultado esperado de cada regla antes de escribir la prueba.

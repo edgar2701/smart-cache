@@ -35,3 +35,10 @@ T-2.5 (AT-J06, AT-J07) y cualquier prueba que use los fakes. Afecta al cierre fo
 2. Reasignar cada `TODO` a su tarea real (T-2.5 para `FakeSmartCache`, la que corresponda para `FakeSourceOfTruth`), y
    registrar en el Anexo A el comportamiento mínimo que el fake debe tener (ver también
    [[PLAN-DEFECT-008-local-cache-y-singleflight-sin-contrato]]).
+
+## Resolución (T-R.2a, 2026-12-16)
+
+Opción 2 aplicada. `FakeSmartCache` pasa a `TODO("T-2.5")` (dueña de AT-J06 y AT-J07). `FakeSourceOfTruth` pasa a
+`TODO("T-5.2b")`; su comportamiento, incluido `Delay`, sigue sin definir en el plan. `assertThrowsSuspend` se implementa en
+T-R.2a, porque su comportamiento está definido y lo necesitan las pruebas de esta tarea. Con esto no queda ningún
+`TODO("T-R.1")` en el código.

@@ -31,3 +31,10 @@ T-R.2a (CT-L2-IM, CT-BUS-IM). También T-3.2.
    build-logic; requiere su propio AT o una prueba de nivel B con fixture negativo, §9.3).
 2. Los casos se escriben en `smart-cache-testkit/src/test`, como clases que extienden `L2StoreContract`/`BusContract`.
    Esto deja `testFixtures` sin tests y no toca build-logic.
+
+## Resolución (T-R.2a, 2026-12-16)
+
+Opción 2 aplicada. Los casos CT-L2-IM y CT-BUS-IM viven en `smart-cache-testkit/src/test` (clases `CtL2ImRedTest` y
+`CtBusImRedTest`, que extienden `L2StoreContract` y `BusContract`). `testFixtures` de core no cambia y no necesita JUnit.
+`smart-cache-testkit/build.gradle.kts` añade `testImplementation(testFixtures(core))` y
+`testImplementation(kotlinx-coroutines-core)`: solo afecta al classpath de test, no al núcleo (M-2).

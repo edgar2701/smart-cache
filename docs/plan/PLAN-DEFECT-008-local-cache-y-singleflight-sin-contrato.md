@@ -28,3 +28,10 @@ T-R.2a (UT-LOCALCACHE, UT-SINGLEFLIGHT). También T-2.2 y T-2.3.
 
 Añadir al Anexo A: el tipo de ticker inyectable, la fábrica de `LocalCache` (con su tarea dueña, T-2.2) y los parámetros
 de construcción de `SingleFlight<V>` (*scope* y dispatcher), con owner T-2.3.
+
+## Resolución (T-R.2a, 2026-12-16)
+
+LocalCache: fila del Anexo `CaffeineLocalCache(clock: MonotonicClock, maximumEntries: Long?, maximumWeight: Long?)` con
+dueña T-2.2. El ticker es `MonotonicClock`, que ya estaba en el Anexo. UT-LOCALCACHE está escrita en rojo.
+
+SingleFlight: no resuelto. Requiere una decisión sobre M-2 (ver PLAN-DEFECT-013). UT-SINGLEFLIGHT queda bloqueada.
