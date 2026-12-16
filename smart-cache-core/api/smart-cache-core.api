@@ -1,0 +1,779 @@
+public final class io/github/edgar2701/smartcache/CoreScaffold {
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/CoreScaffold;
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/BlockingSmartCache {
+	public abstract fun get (Ljava/lang/Object;)Ljava/lang/Object;
+	public abstract fun get (Ljava/lang/Object;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public abstract fun invalidate (Ljava/lang/Object;)V
+	public abstract fun invalidateAll ()V
+	public abstract fun put-moChb0s (Ljava/lang/Object;Ljava/lang/Object;Lkotlin/time/Duration;)V
+	public static synthetic fun put-moChb0s$default (Lio/github/edgar2701/smartcache/api/BlockingSmartCache;Ljava/lang/Object;Ljava/lang/Object;Lkotlin/time/Duration;ILjava/lang/Object;)V
+	public abstract fun stats ()Lio/github/edgar2701/smartcache/api/CacheStats;
+}
+
+public final class io/github/edgar2701/smartcache/api/BlockingSmartCache$DefaultImpls {
+	public static synthetic fun put-moChb0s$default (Lio/github/edgar2701/smartcache/api/BlockingSmartCache;Ljava/lang/Object;Ljava/lang/Object;Lkotlin/time/Duration;ILjava/lang/Object;)V
+}
+
+public final class io/github/edgar2701/smartcache/api/CacheClosedException : io/github/edgar2701/smartcache/api/SmartCacheException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public final class io/github/edgar2701/smartcache/api/CacheConfig {
+	public static final field Companion Lio/github/edgar2701/smartcache/api/CacheConfig$Companion;
+	public static final fun builder ()Lio/github/edgar2701/smartcache/api/CacheConfig$Builder;
+}
+
+public final class io/github/edgar2701/smartcache/api/CacheConfig$Builder {
+	public final fun compressor (Lio/github/edgar2701/smartcache/api/Compressor;)V
+	public final fun l1Ttl-LRDsOJo (J)V
+	public final fun l2Ttl-LRDsOJo (J)V
+	public final fun l2TtlJitterRatio (D)V
+	public final fun loadTimeout-LRDsOJo (J)V
+	public final fun maxValueBytes (I)V
+	public final fun maximumEntries (J)V
+	public final fun maximumWeight (JLio/github/edgar2701/smartcache/api/Weigher;)V
+	public final fun minCompressionSizeBytes (I)V
+	public final fun negativeCacheTtl-BwNAW2A (Lkotlin/time/Duration;)V
+	public final fun profile (Lio/github/edgar2701/smartcache/api/CacheProfile;)V
+	public final fun readFailurePolicy (Lio/github/edgar2701/smartcache/api/ReadFailurePolicy;)V
+	public final fun schemaVersion (Ljava/lang/String;)V
+	public final fun writeFailurePolicy (Lio/github/edgar2701/smartcache/api/WriteFailurePolicy;)V
+}
+
+public final class io/github/edgar2701/smartcache/api/CacheConfig$Companion {
+	public final fun builder ()Lio/github/edgar2701/smartcache/api/CacheConfig$Builder;
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/CacheEvent {
+	public abstract fun getCacheName ()Ljava/lang/String;
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/CacheListener {
+	public abstract fun onEvent (Lio/github/edgar2701/smartcache/api/CacheEvent;)V
+}
+
+public final class io/github/edgar2701/smartcache/api/CacheProfile : java/lang/Enum {
+	public static final field BALANCED Lio/github/edgar2701/smartcache/api/CacheProfile;
+	public static final field HIGH_THROUGHPUT Lio/github/edgar2701/smartcache/api/CacheProfile;
+	public static final field LARGE_PAYLOADS Lio/github/edgar2701/smartcache/api/CacheProfile;
+	public static final field SIMPLE_JSON Lio/github/edgar2701/smartcache/api/CacheProfile;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/CacheProfile;
+	public static fun values ()[Lio/github/edgar2701/smartcache/api/CacheProfile;
+}
+
+public final class io/github/edgar2701/smartcache/api/CacheStats {
+	public fun <init> (JJJJJJJJJJJLjava/util/Map;JJLjava/util/Map;JJJJJJJJJJJ)V
+	public final fun component1 ()J
+	public final fun component10 ()J
+	public final fun component11 ()J
+	public final fun component12 ()Ljava/util/Map;
+	public final fun component13 ()J
+	public final fun component14 ()J
+	public final fun component15 ()Ljava/util/Map;
+	public final fun component16 ()J
+	public final fun component17 ()J
+	public final fun component18 ()J
+	public final fun component19 ()J
+	public final fun component2 ()J
+	public final fun component20 ()J
+	public final fun component21 ()J
+	public final fun component22 ()J
+	public final fun component23 ()J
+	public final fun component24 ()J
+	public final fun component25 ()J
+	public final fun component26 ()J
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun component5 ()J
+	public final fun component6 ()J
+	public final fun component7 ()J
+	public final fun component8 ()J
+	public final fun component9 ()J
+	public final fun copy (JJJJJJJJJJJLjava/util/Map;JJLjava/util/Map;JJJJJJJJJJJ)Lio/github/edgar2701/smartcache/api/CacheStats;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/CacheStats;JJJJJJJJJJJLjava/util/Map;JJLjava/util/Map;JJJJJJJJJJJILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/CacheStats;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCodecErrors ()J
+	public final fun getCodecErrorsByReason ()Ljava/util/Map;
+	public final fun getCompressNanosTotal ()J
+	public final fun getCompressedWrites ()J
+	public final fun getCompressionSavedBytesTotal ()J
+	public final fun getDecodeNanosTotal ()J
+	public final fun getDecompressNanosTotal ()J
+	public final fun getEncodeNanosTotal ()J
+	public final fun getInvalidationsNotConfirmed ()J
+	public final fun getInvalidationsReceived ()J
+	public final fun getInvalidationsSent ()J
+	public final fun getL1Hits ()J
+	public final fun getL2Errors ()J
+	public final fun getL2Hits ()J
+	public final fun getLoadDurationNanosTotal ()J
+	public final fun getLoadFailures ()J
+	public final fun getLoadNulls ()J
+	public final fun getLoadSuccesses ()J
+	public final fun getLoadTimeouts ()J
+	public final fun getMisses ()J
+	public final fun getNegativeCachedWrites ()J
+	public final fun getNegativeHits ()J
+	public final fun getPopulatesSkipped ()J
+	public final fun getPopulatesSkippedByReason ()Ljava/util/Map;
+	public final fun getUncompressedWrites ()J
+	public final fun getValuesRejected ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/ChannelSilenceDetected : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (J)V
+	public final fun component1 ()J
+	public final fun copy (J)Lio/github/edgar2701/smartcache/api/ChannelSilenceDetected;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/ChannelSilenceDetected;JILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/ChannelSilenceDetected;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getSilenceMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/Codec {
+	public abstract fun decode ([B)Ljava/lang/Object;
+	public abstract fun encode (Ljava/lang/Object;)[B
+	public fun getFormatId ()I
+}
+
+public final class io/github/edgar2701/smartcache/api/Codec$DefaultImpls {
+	public static fun getFormatId (Lio/github/edgar2701/smartcache/api/Codec;)I
+}
+
+public final class io/github/edgar2701/smartcache/api/CodecError : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Ljava/lang/String;Lio/github/edgar2701/smartcache/api/CodecErrorReason;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public final fun copy (Ljava/lang/String;Lio/github/edgar2701/smartcache/api/CodecErrorReason;)Lio/github/edgar2701/smartcache/api/CodecError;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/CodecError;Ljava/lang/String;Lio/github/edgar2701/smartcache/api/CodecErrorReason;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/CodecError;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getReason ()Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/CodecErrorReason : java/lang/Enum {
+	public static final field COMPRESSION_FAILED Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public static final field COMPRESSION_UNAVAILABLE Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public static final field DECODE Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public static final field ENCODE Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public static final field FLAGS Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public static final field FORMAT_MISMATCH Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public static final field MAGIC Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public static final field SIZE Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public static final field TOO_DEEP Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public static final field TRUNCATED Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public static final field UNSUPPORTED_SHAPE Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public static final field VERSION Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+	public static fun values ()[Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+}
+
+public final class io/github/edgar2701/smartcache/api/CodecException : io/github/edgar2701/smartcache/api/SmartCacheException {
+	public fun <init> (Ljava/lang/String;Lio/github/edgar2701/smartcache/api/CodecErrorReason;)V
+	public final fun getReason ()Lio/github/edgar2701/smartcache/api/CodecErrorReason;
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/Compressor {
+	public abstract fun compress ([B)[B
+	public abstract fun decompress ([BI)[B
+	public abstract fun getWireId ()I
+}
+
+public final class io/github/edgar2701/smartcache/api/Degraded : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Lio/github/edgar2701/smartcache/api/DegradedReason;)V
+	public final fun component1 ()Lio/github/edgar2701/smartcache/api/DegradedReason;
+	public final fun copy (Lio/github/edgar2701/smartcache/api/DegradedReason;)Lio/github/edgar2701/smartcache/api/Degraded;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/Degraded;Lio/github/edgar2701/smartcache/api/DegradedReason;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/Degraded;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getReason ()Lio/github/edgar2701/smartcache/api/DegradedReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/DegradedReason : java/lang/Enum {
+	public static final field COORDINATOR_OVERFLOW Lio/github/edgar2701/smartcache/api/DegradedReason;
+	public static final field GAP_STORM Lio/github/edgar2701/smartcache/api/DegradedReason;
+	public static final field SILENCE Lio/github/edgar2701/smartcache/api/DegradedReason;
+	public static final field STARTUP_UNCONFIRMED Lio/github/edgar2701/smartcache/api/DegradedReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/DegradedReason;
+	public static fun values ()[Lio/github/edgar2701/smartcache/api/DegradedReason;
+}
+
+public abstract interface annotation class io/github/edgar2701/smartcache/api/DelicateSmartCacheApi : java/lang/annotation/Annotation {
+}
+
+public final class io/github/edgar2701/smartcache/api/InvalidationNotConfirmed : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/InvalidationNotConfirmed;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/InvalidationNotConfirmed;Ljava/lang/String;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/InvalidationNotConfirmed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/InvalidationReceived : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Ljava/lang/String;ILjava/util/UUID;Lio/github/edgar2701/smartcache/api/InvalidationType;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun component3 ()Ljava/util/UUID;
+	public final fun component4 ()Lio/github/edgar2701/smartcache/api/InvalidationType;
+	public final fun copy (Ljava/lang/String;ILjava/util/UUID;Lio/github/edgar2701/smartcache/api/InvalidationType;)Lio/github/edgar2701/smartcache/api/InvalidationReceived;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/InvalidationReceived;Ljava/lang/String;ILjava/util/UUID;Lio/github/edgar2701/smartcache/api/InvalidationType;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/InvalidationReceived;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getKeyCount ()I
+	public final fun getOriginId ()Ljava/util/UUID;
+	public final fun getType ()Lio/github/edgar2701/smartcache/api/InvalidationType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/InvalidationSent : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Ljava/lang/String;I)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun copy (Ljava/lang/String;I)Lio/github/edgar2701/smartcache/api/InvalidationSent;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/InvalidationSent;Ljava/lang/String;IILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/InvalidationSent;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getKeyCount ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/InvalidationType : java/lang/Enum {
+	public static final field INVALIDATE Lio/github/edgar2701/smartcache/api/InvalidationType;
+	public static final field INVALIDATE_ALL Lio/github/edgar2701/smartcache/api/InvalidationType;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/InvalidationType;
+	public static fun values ()[Lio/github/edgar2701/smartcache/api/InvalidationType;
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/KeyCodec {
+	public abstract fun encode (Ljava/lang/Object;)Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/L2CircuitClosed : io/github/edgar2701/smartcache/api/CacheEvent {
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/api/L2CircuitClosed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/L2CircuitOpened : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (J)V
+	public final fun component1 ()J
+	public final fun copy (J)Lio/github/edgar2701/smartcache/api/L2CircuitOpened;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/L2CircuitOpened;JILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/L2CircuitOpened;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getOpenForMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/L2Error : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Ljava/lang/String;Lio/github/edgar2701/smartcache/api/L2Operation;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lio/github/edgar2701/smartcache/api/L2Operation;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Lio/github/edgar2701/smartcache/api/L2Operation;Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/L2Error;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/L2Error;Ljava/lang/String;Lio/github/edgar2701/smartcache/api/L2Operation;Ljava/lang/String;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/L2Error;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getErrorType ()Ljava/lang/String;
+	public final fun getOperation ()Lio/github/edgar2701/smartcache/api/L2Operation;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/L2Operation : java/lang/Enum {
+	public static final field DELETE Lio/github/edgar2701/smartcache/api/L2Operation;
+	public static final field DELETE_BY_PREFIX Lio/github/edgar2701/smartcache/api/L2Operation;
+	public static final field GET Lio/github/edgar2701/smartcache/api/L2Operation;
+	public static final field SET Lio/github/edgar2701/smartcache/api/L2Operation;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/L2Operation;
+	public static fun values ()[Lio/github/edgar2701/smartcache/api/L2Operation;
+}
+
+public final class io/github/edgar2701/smartcache/api/L2UnavailableException : io/github/edgar2701/smartcache/api/SmartCacheException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/github/edgar2701/smartcache/api/LoadFailed : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Ljava/lang/String;JLjava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;JLjava/lang/String;)Lio/github/edgar2701/smartcache/api/LoadFailed;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/LoadFailed;Ljava/lang/String;JLjava/lang/String;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/LoadFailed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getDurationNanos ()J
+	public final fun getErrorType ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/LoadReturnedNull : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Ljava/lang/String;J)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun copy (Ljava/lang/String;J)Lio/github/edgar2701/smartcache/api/LoadReturnedNull;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/LoadReturnedNull;Ljava/lang/String;JILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/LoadReturnedNull;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getDurationNanos ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/LoadSucceeded : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Ljava/lang/String;J)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun copy (Ljava/lang/String;J)Lio/github/edgar2701/smartcache/api/LoadSucceeded;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/LoadSucceeded;Ljava/lang/String;JILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/LoadSucceeded;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getDurationNanos ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/LoaderTimedOut : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/LoaderTimedOut;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/LoaderTimedOut;Ljava/lang/String;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/LoaderTimedOut;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/LoaderTimeoutException : io/github/edgar2701/smartcache/api/SmartCacheException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract class io/github/edgar2701/smartcache/api/ManagerConfigBuilder {
+	public final fun addListener (Lio/github/edgar2701/smartcache/api/CacheListener;)V
+	public final fun circuit-5qebJ5I (IJJ)V
+	public final fun instanceLabel (Ljava/lang/String;)V
+	public final fun invalidateAllTimeout-LRDsOJo (J)V
+	public final fun l2RequestTimeout-LRDsOJo (J)V
+	public final fun onClose (Ljava/lang/AutoCloseable;)V
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/ManagerHealth {
+}
+
+public final class io/github/edgar2701/smartcache/api/ManagerHealth$Degraded : io/github/edgar2701/smartcache/api/ManagerHealth {
+	public fun <init> (Lio/github/edgar2701/smartcache/api/DegradedReason;)V
+	public final fun component1 ()Lio/github/edgar2701/smartcache/api/DegradedReason;
+	public final fun copy (Lio/github/edgar2701/smartcache/api/DegradedReason;)Lio/github/edgar2701/smartcache/api/ManagerHealth$Degraded;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/ManagerHealth$Degraded;Lio/github/edgar2701/smartcache/api/DegradedReason;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/ManagerHealth$Degraded;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Lio/github/edgar2701/smartcache/api/DegradedReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/ManagerHealth$Healthy : io/github/edgar2701/smartcache/api/ManagerHealth {
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/api/ManagerHealth$Healthy;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/ManagerStats {
+	public fun <init> (JJJJJJLjava/util/Map;JJZIIIJ)V
+	public final fun component1 ()J
+	public final fun component10 ()Z
+	public final fun component11 ()I
+	public final fun component12 ()I
+	public final fun component13 ()I
+	public final fun component14 ()J
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun component5 ()J
+	public final fun component6 ()J
+	public final fun component7 ()Ljava/util/Map;
+	public final fun component8 ()J
+	public final fun component9 ()J
+	public final fun copy (JJJJJJLjava/util/Map;JJZIIIJ)Lio/github/edgar2701/smartcache/api/ManagerStats;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/ManagerStats;JJJJJJLjava/util/Map;JJZIIIJILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/ManagerStats;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCoordinatorQueueDepth ()I
+	public final fun getDegradedMillis ()J
+	public final fun getDegradedTransitions ()J
+	public final fun getGapEpisodes ()J
+	public final fun getInvalidationPublishOverflows ()J
+	public final fun getL2CircuitOpen ()Z
+	public final fun getL2CircuitOpenTransitions ()J
+	public final fun getL2ShortCircuited ()J
+	public final fun getMessagesIgnored ()J
+	public final fun getMessagesIgnoredByReason ()Ljava/util/Map;
+	public final fun getPublishQueueDepth ()I
+	public final fun getSchemaSyncQueueDepth ()I
+	public final fun getSequenceGaps ()J
+	public final fun getSilenceDetections ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/MessageIgnored : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;Ljava/util/UUID;)V
+	public final fun component1 ()Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;
+	public final fun component2 ()Ljava/util/UUID;
+	public final fun copy (Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;Ljava/util/UUID;)Lio/github/edgar2701/smartcache/api/MessageIgnored;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/MessageIgnored;Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;Ljava/util/UUID;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/MessageIgnored;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getOriginId ()Ljava/util/UUID;
+	public final fun getReason ()Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/MessageIgnoredReason : java/lang/Enum {
+	public static final field DUPLICATE Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;
+	public static final field FORGED_OWN_ORIGIN Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;
+	public static final field FUTURE_VERSION Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;
+	public static final field MALFORMED Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;
+	public static final field SEQUENCE_JUMP Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;
+	public static final field STALE Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;
+	public static final field UNKNOWN_CACHE Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;
+	public static final field UNKNOWN_ORIGIN_LIMIT Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;
+	public static fun values ()[Lio/github/edgar2701/smartcache/api/MessageIgnoredReason;
+}
+
+public final class io/github/edgar2701/smartcache/api/PopulateSkipReason : java/lang/Enum {
+	public static final field DEGRADED Lio/github/edgar2701/smartcache/api/PopulateSkipReason;
+	public static final field INVALID_WEIGHT Lio/github/edgar2701/smartcache/api/PopulateSkipReason;
+	public static final field NOT_APPLIED Lio/github/edgar2701/smartcache/api/PopulateSkipReason;
+	public static final field TICKET_INVALID Lio/github/edgar2701/smartcache/api/PopulateSkipReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/PopulateSkipReason;
+	public static fun values ()[Lio/github/edgar2701/smartcache/api/PopulateSkipReason;
+}
+
+public final class io/github/edgar2701/smartcache/api/PopulateSkipped : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Ljava/lang/String;Lio/github/edgar2701/smartcache/api/PopulateSkipReason;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lio/github/edgar2701/smartcache/api/PopulateSkipReason;
+	public final fun copy (Ljava/lang/String;Lio/github/edgar2701/smartcache/api/PopulateSkipReason;)Lio/github/edgar2701/smartcache/api/PopulateSkipped;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/PopulateSkipped;Ljava/lang/String;Lio/github/edgar2701/smartcache/api/PopulateSkipReason;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/PopulateSkipped;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getReason ()Lio/github/edgar2701/smartcache/api/PopulateSkipReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/PubSubManagerConfig {
+}
+
+public final class io/github/edgar2701/smartcache/api/PubSubManagerConfig$Builder : io/github/edgar2701/smartcache/api/ManagerConfigBuilder {
+	public final fun failOnBusUnavailable (Z)V
+	public final fun gaps-HG0u8IE (IJ)V
+	public final fun heartbeat-QTBD994 (JJ)V
+	public final fun publishTimeout-LRDsOJo (J)V
+	public final fun startTimeout-LRDsOJo (J)V
+}
+
+public final class io/github/edgar2701/smartcache/api/ReadFailurePolicy : java/lang/Enum {
+	public static final field FAIL_CLOSED Lio/github/edgar2701/smartcache/api/ReadFailurePolicy;
+	public static final field FAIL_OPEN Lio/github/edgar2701/smartcache/api/ReadFailurePolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/ReadFailurePolicy;
+	public static fun values ()[Lio/github/edgar2701/smartcache/api/ReadFailurePolicy;
+}
+
+public final class io/github/edgar2701/smartcache/api/Recovered : io/github/edgar2701/smartcache/api/CacheEvent {
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/api/Recovered;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/SequenceGapDetected : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Ljava/util/UUID;)V
+	public final fun component1 ()Ljava/util/UUID;
+	public final fun copy (Ljava/util/UUID;)Lio/github/edgar2701/smartcache/api/SequenceGapDetected;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/SequenceGapDetected;Ljava/util/UUID;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/SequenceGapDetected;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getOriginId ()Ljava/util/UUID;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/SmartCache {
+	public abstract fun asBlocking ()Lio/github/edgar2701/smartcache/api/BlockingSmartCache;
+	public abstract fun get (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun get (Ljava/lang/Object;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun invalidate (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun invalidateAll (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract synthetic fun put-5_5nbZA (Ljava/lang/Object;Ljava/lang/Object;Lkotlin/time/Duration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun put-5_5nbZA$default (Lio/github/edgar2701/smartcache/api/SmartCache;Ljava/lang/Object;Ljava/lang/Object;Lkotlin/time/Duration;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun stats ()Lio/github/edgar2701/smartcache/api/CacheStats;
+}
+
+public final class io/github/edgar2701/smartcache/api/SmartCache$DefaultImpls {
+	public static synthetic fun put-5_5nbZA$default (Lio/github/edgar2701/smartcache/api/SmartCache;Ljava/lang/Object;Ljava/lang/Object;Lkotlin/time/Duration;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class io/github/edgar2701/smartcache/api/SmartCacheApiKt {
+	public static final fun smartCacheManager (Lio/github/edgar2701/smartcache/spi/L2Store;Lio/github/edgar2701/smartcache/spi/InvalidationBus;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Lio/github/edgar2701/smartcache/api/SmartCacheManager;
+	public static synthetic fun smartCacheManager$default (Lio/github/edgar2701/smartcache/spi/L2Store;Lio/github/edgar2701/smartcache/spi/InvalidationBus;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/SmartCacheManager;
+}
+
+public class io/github/edgar2701/smartcache/api/SmartCacheException : java/lang/RuntimeException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/SmartCacheManager : java/lang/AutoCloseable {
+	public abstract fun asAsync ()Lio/github/edgar2701/smartcache/api/java/AsyncSmartCacheManager;
+	public abstract fun cache (Ljava/lang/String;Lio/github/edgar2701/smartcache/api/KeyCodec;Lio/github/edgar2701/smartcache/api/Codec;Lkotlin/jvm/functions/Function1;)Lio/github/edgar2701/smartcache/api/SmartCache;
+	public static synthetic fun cache$default (Lio/github/edgar2701/smartcache/api/SmartCacheManager;Ljava/lang/String;Lio/github/edgar2701/smartcache/api/KeyCodec;Lio/github/edgar2701/smartcache/api/Codec;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/SmartCache;
+	public abstract fun getHealth ()Lio/github/edgar2701/smartcache/api/ManagerHealth;
+	public abstract fun start (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun stats ()Lio/github/edgar2701/smartcache/api/ManagerStats;
+}
+
+public final class io/github/edgar2701/smartcache/api/SmartCacheManager$DefaultImpls {
+	public static synthetic fun cache$default (Lio/github/edgar2701/smartcache/api/SmartCacheManager;Ljava/lang/String;Lio/github/edgar2701/smartcache/api/KeyCodec;Lio/github/edgar2701/smartcache/api/Codec;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/SmartCache;
+}
+
+public final class io/github/edgar2701/smartcache/api/TtlOnlyManagerConfig {
+}
+
+public final class io/github/edgar2701/smartcache/api/TtlOnlyManagerConfig$Builder : io/github/edgar2701/smartcache/api/ManagerConfigBuilder {
+}
+
+public abstract class io/github/edgar2701/smartcache/api/TypeRef {
+	protected fun <init> ()V
+}
+
+public final class io/github/edgar2701/smartcache/api/ValueRejected : io/github/edgar2701/smartcache/api/CacheEvent {
+	public fun <init> (Ljava/lang/String;JJ)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun copy (Ljava/lang/String;JJ)Lio/github/edgar2701/smartcache/api/ValueRejected;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/api/ValueRejected;Ljava/lang/String;JJILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/ValueRejected;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getCacheName ()Ljava/lang/String;
+	public final fun getLimitBytes ()J
+	public final fun getSizeBytes ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/ValueTooLargeException : io/github/edgar2701/smartcache/api/SmartCacheException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/Weigher {
+	public abstract fun weigh (Ljava/lang/Object;Ljava/lang/Object;)I
+}
+
+public final class io/github/edgar2701/smartcache/api/WireFormats {
+	public static final field CUSTOM_MIN I
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/api/WireFormats;
+	public static final field JSON I
+	public static final field OPAQUE I
+	public static final field PROTOBUF I
+}
+
+public final class io/github/edgar2701/smartcache/api/WriteFailurePolicy : java/lang/Enum {
+	public static final field FAIL_CLOSED Lio/github/edgar2701/smartcache/api/WriteFailurePolicy;
+	public static final field FAIL_OPEN Lio/github/edgar2701/smartcache/api/WriteFailurePolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/WriteFailurePolicy;
+	public static fun values ()[Lio/github/edgar2701/smartcache/api/WriteFailurePolicy;
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/java/AsyncSmartCache {
+	public abstract fun get (Ljava/lang/Object;)Ljava/util/concurrent/CompletionStage;
+	public abstract fun get (Ljava/lang/Object;Ljava/util/function/Function;)Ljava/util/concurrent/CompletionStage;
+	public abstract fun invalidate (Ljava/lang/Object;)Ljava/util/concurrent/CompletionStage;
+	public abstract fun invalidateAll ()Ljava/util/concurrent/CompletionStage;
+	public abstract fun put (Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/concurrent/CompletionStage;
+	public abstract fun put (Ljava/lang/Object;Ljava/lang/Object;Ljava/time/Duration;)Ljava/util/concurrent/CompletionStage;
+	public abstract fun stats ()Lio/github/edgar2701/smartcache/api/CacheStats;
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/java/AsyncSmartCacheManager : java/lang/AutoCloseable {
+	public abstract fun cache (Ljava/lang/String;Lio/github/edgar2701/smartcache/api/KeyCodec;Lio/github/edgar2701/smartcache/api/Codec;)Lio/github/edgar2701/smartcache/api/java/AsyncSmartCache;
+	public abstract fun cache (Ljava/lang/String;Lio/github/edgar2701/smartcache/api/KeyCodec;Lio/github/edgar2701/smartcache/api/Codec;Lio/github/edgar2701/smartcache/api/CacheConfig;)Lio/github/edgar2701/smartcache/api/java/AsyncSmartCache;
+	public abstract fun close ()V
+	public abstract fun health ()Lio/github/edgar2701/smartcache/api/ManagerHealth;
+	public abstract fun start ()Ljava/util/concurrent/CompletionStage;
+	public abstract fun stats ()Lio/github/edgar2701/smartcache/api/ManagerStats;
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/java/AsyncSmartCacheManagerBuilder {
+	public abstract fun build ()Lio/github/edgar2701/smartcache/api/java/AsyncSmartCacheManager;
+	public abstract fun configure (Ljava/util/function/Consumer;)Lio/github/edgar2701/smartcache/api/java/AsyncSmartCacheManagerBuilder;
+}
+
+public abstract interface class io/github/edgar2701/smartcache/api/java/AsyncTtlOnlyManagerBuilder {
+	public abstract fun build ()Lio/github/edgar2701/smartcache/api/java/AsyncSmartCacheManager;
+	public abstract fun configure (Ljava/util/function/Consumer;)Lio/github/edgar2701/smartcache/api/java/AsyncTtlOnlyManagerBuilder;
+}
+
+public final class io/github/edgar2701/smartcache/api/java/SmartCacheManagers {
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/api/java/SmartCacheManagers;
+	public static final fun builder (Lio/github/edgar2701/smartcache/spi/L2Store;Lio/github/edgar2701/smartcache/spi/InvalidationBus;Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/java/AsyncSmartCacheManagerBuilder;
+	public static final fun ttlOnlyBuilder (Lio/github/edgar2701/smartcache/spi/L2Store;Ljava/lang/String;)Lio/github/edgar2701/smartcache/api/java/AsyncTtlOnlyManagerBuilder;
+}
+
+public final class io/github/edgar2701/smartcache/internal/InternalApiKt {
+	public static final fun getInternalOverrides (Lio/github/edgar2701/smartcache/api/SmartCacheManager;)Lio/github/edgar2701/smartcache/internal/InternalOverrides;
+}
+
+public final class io/github/edgar2701/smartcache/internal/InternalOverrides {
+	public final fun clearLocalCaches ()V
+	public final fun inFlightLoadCount ()I
+	public final fun l1Contains (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun l1Size (Ljava/lang/String;)J
+	public final fun publishOverflowCount ()J
+	public final fun setPublishQueueCapacity (I)V
+	public final fun setSchemaSyncQueueCapacity (I)V
+}
+
+public abstract interface annotation class io/github/edgar2701/smartcache/internal/InternalSmartCacheApi : java/lang/annotation/Annotation {
+}
+
+public abstract interface class io/github/edgar2701/smartcache/internal/MonotonicClock {
+	public abstract fun nowNanos ()J
+}
+
+public abstract interface class io/github/edgar2701/smartcache/internal/OfficialCompressor : io/github/edgar2701/smartcache/api/Compressor {
+}
+
+public abstract interface class io/github/edgar2701/smartcache/internal/RandomSource {
+	public abstract fun nextSymmetric (D)D
+}
+
+public final class io/github/edgar2701/smartcache/internal/SmartCacheDefaults {
+	public static final field ABSENT_ENTRY_WEIGHT I
+	public static final field ALL_CACHES Ljava/lang/String;
+	public static final field CLASS_FILE_MAJOR_JAVA_11 I
+	public static final field CLASS_FILE_MAJOR_JAVA_17 I
+	public static final field COMPRESSION_MIN_GAIN_RATIO D
+	public static final field COMPRESSOR_WIRE_ID_LZ4 I
+	public static final field COMPRESSOR_WIRE_ID_NONE I
+	public static final field COMPRESSOR_WIRE_ID_ZSTD_RESERVED I
+	public static final field COORDINATOR_QUEUE_CAPACITY I
+	public static final field CORE_JAR_MAX_BYTES_MECHANISM_TEST J
+	public static final field CUSTOM_WIRE_ID_MIN I
+	public static final field DEFAULT_GAP_EPISODES_BEFORE_DEGRADING I
+	public static final field DEFAULT_L1_MAXIMUM_ENTRIES J
+	public static final field DEFAULT_L2_FAILURES_TO_OPEN I
+	public static final field DEFAULT_L2_TTL_JITTER_RATIO D
+	public static final field DEFAULT_MAX_VALUE_BYTES I
+	public static final field DEFAULT_MIN_COMPRESSION_SIZE_BYTES I
+	public static final field DEFAULT_SCHEMA_VERSION Ljava/lang/String;
+	public static final field FLAKY_CHECK_RUNS I
+	public static final field GLIDE_BOUNDARY_MAX_LINES I
+	public static final field HAPPY_PATH_MAX_LINES_JAVA I
+	public static final field HAPPY_PATH_MAX_LINES_KOTLIN I
+	public static final field HAPPY_PATH_MAX_LINES_PRODUCTION I
+	public static final field HEARTBEAT_JITTER_RATIO D
+	public static final field HEARTBEAT_TIMEOUT_MIN_INTERVALS I
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/internal/SmartCacheDefaults;
+	public static final field INVALID_WEIGHT_SENTINEL I
+	public static final field KOVER_MIN_LINE_PERCENT I
+	public static final field L2_CIRCUIT_BACKOFF_MULTIPLIER I
+	public static final field MAX_CONCURRENT_DECOMPRESSIONS I
+	public static final field MAX_KEYS_PER_INVALIDATION_MESSAGE I
+	public static final field MAX_KEY_BYTES I
+	public static final field MAX_KNOWN_ORIGINS I
+	public static final field MAX_SEQUENCE_JUMP J
+	public static final field MAX_WIRE_MESSAGE_BYTES I
+	public static final field MIN_VERSION_JACKSON2 Ljava/lang/String;
+	public static final field MIN_VERSION_JACKSON3 Ljava/lang/String;
+	public static final field MIN_VERSION_OTEL_API Ljava/lang/String;
+	public static final field ORIGIN_RETENTION_FACTOR I
+	public static final field POLL_BACKLOG_WARN_THRESHOLD I
+	public static final field POLL_IDLE_DELAY_INITIAL_MILLIS J
+	public static final field POLL_IDLE_DELAY_MAX_MILLIS J
+	public static final field PUBLISH_QUEUE_CAPACITY I
+	public static final field RECOVERY_CONSECUTIVE_HEARTBEATS I
+	public static final field RED_TEST_TIMEOUT_SECONDS J
+	public static final field SCAN_BATCH_SIZE I
+	public static final field SCHEMA_SYNC_QUEUE_CAPACITY I
+	public static final field SCHEMA_SYNC_QUEUE_FULL_ERROR_TYPE Ljava/lang/String;
+	public static final field TEST_RANDOM_SEED J
+	public static final field TRACKER_HASH_MULTIPLIER I
+	public static final field TRACKER_STRIPE_COUNT I
+	public static final field VALKEY_VERSION_FOR_CI Ljava/lang/String;
+	public static final field WATCHDOG_DIVISOR I
+	public final fun getDEFAULT_GAP_WINDOW-UwyO8pc ()J
+	public final fun getDEFAULT_HEARTBEAT_INTERVAL-UwyO8pc ()J
+	public final fun getDEFAULT_HEARTBEAT_TIMEOUT-UwyO8pc ()J
+	public final fun getDEFAULT_INVALIDATE_ALL_TIMEOUT-UwyO8pc ()J
+	public final fun getDEFAULT_L1_TTL-UwyO8pc ()J
+	public final fun getDEFAULT_L2_CIRCUIT_OPEN_INITIAL-UwyO8pc ()J
+	public final fun getDEFAULT_L2_CIRCUIT_OPEN_MAX-UwyO8pc ()J
+	public final fun getDEFAULT_L2_REQUEST_TIMEOUT-UwyO8pc ()J
+	public final fun getDEFAULT_L2_TTL-UwyO8pc ()J
+	public final fun getDEFAULT_LOAD_TIMEOUT-UwyO8pc ()J
+	public final fun getDEFAULT_PUBLISH_TIMEOUT-UwyO8pc ()J
+	public final fun getPOLL_ERROR_BACKOFF_INITIAL-UwyO8pc ()J
+	public final fun getPOLL_ERROR_BACKOFF_MAX-UwyO8pc ()J
+}
+
+public abstract interface class io/github/edgar2701/smartcache/internal/WallClock {
+	public abstract fun nowEpochMillis ()J
+}
+
+public abstract interface class io/github/edgar2701/smartcache/spi/BusListener {
+	public abstract fun onMessage ([B)V
+}
+
+public abstract interface class io/github/edgar2701/smartcache/spi/InvalidationBus : java/lang/AutoCloseable {
+	public abstract fun publish ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun start (Lio/github/edgar2701/smartcache/spi/BusListener;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class io/github/edgar2701/smartcache/spi/L2Store : java/lang/AutoCloseable {
+	public abstract fun delete (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun deleteByPrefix (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun get (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun set (Ljava/lang/String;[BJLio/github/edgar2701/smartcache/spi/SetMode;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/github/edgar2701/smartcache/spi/SetMode : java/lang/Enum {
+	public static final field ALWAYS Lio/github/edgar2701/smartcache/spi/SetMode;
+	public static final field IF_ABSENT Lio/github/edgar2701/smartcache/spi/SetMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/github/edgar2701/smartcache/spi/SetMode;
+	public static fun values ()[Lio/github/edgar2701/smartcache/spi/SetMode;
+}
+
