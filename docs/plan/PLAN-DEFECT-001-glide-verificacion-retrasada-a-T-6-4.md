@@ -28,6 +28,8 @@ T-6.4 (ValkeyConnection.builder(), configuración segura por defecto, DM-20; ADR
 
 ## Estado
 
-Pendiente de decisión del mantenedor. La premisa de este documento (verificación de Glide en T-6.4) contradice R-65 en
-RISKS.md (riesgo aceptado hasta T-11.1). Mientras no se decida, las reglas de AT-M03 y AT-M12 para valkey se mantienen
-(M-3 y M-4 las exigen), y no se cambia ninguna prueba para que pase.
+Resuelto el 2026-12-16 por decisión del mantenedor (opción 1): Glide 2.6.0 se acepta con la misma política que kotlinx y
+lz4-java. La firma del JAR y del POM verifica con la clave `87F51A88C7361DE5`; la identidad no está contrastada (R-65,
+riesgo aceptado hasta T-11.1). Las entradas de `gradle/verification-metadata.xml` y el llavero se añaden en el commit
+que registra esta decisión. La clave de Apache Commons (`2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB`) se añade porque es
+una dependencia transitiva de Glide y su identidad sí está contrastada en `downloads.apache.org/commons/KEYS`.
