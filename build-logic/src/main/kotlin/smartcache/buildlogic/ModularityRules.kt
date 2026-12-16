@@ -128,6 +128,7 @@ object ModularityRules {
      * otro tipo externo falla AT-M03. jackson3 → JsonMapper queda [VERIFICAR] en el plan.
      */
     val M4_ALLOWED_EXTERNAL_TYPES_BY_MODULE: Map<String, Set<String>> = mapOf(
+        "valkey" to setOf("glide.api.BaseClient"),
         "jackson2" to setOf("com.fasterxml.jackson.databind.ObjectMapper"),
         "jackson3" to setOf("tools.jackson.databind.json.JsonMapper"),
         "kotlinx" to setOf(

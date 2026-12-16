@@ -15,10 +15,11 @@ object PomRules {
 
     /**
      * Alcance esperado de la API pública de cada módulo (PLAN M-3, M-12). api → compile; implementation → runtime;
-     * el alcance provided se usa para compileOnly. Valkey/glide queda fuera hasta T-6.4 (plan-defect
-     * PLAN-DEFECT-001: no se acepta la dependencia sin fuente oficial de su clave PGP).
+     * el alcance provided se usa para compileOnly. Glide es api en valkey (M-3); su verificación PGP queda pendiente
+     * (plan-defect PLAN-DEFECT-001), pero la regla de alcance se mantiene: se prueba con un POM de prueba.
      */
     val EXPECTED_SCOPES_BY_MODULE: Map<String, Map<String, String>> = mapOf(
+        "valkey" to mapOf("io.valkey:valkey-glide" to "compile"),
         "kotlinx" to mapOf(
             "org.jetbrains.kotlinx:kotlinx-serialization-json" to "compile",
             "org.jetbrains.kotlinx:kotlinx-serialization-protobuf" to "compile",
