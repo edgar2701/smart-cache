@@ -4,7 +4,7 @@ package io.github.edgar2701.smartcache.api
 import io.github.edgar2701.smartcache.api.java.AsyncSmartCacheManager
 import kotlin.time.Duration
 
-// Esqueleto de T-R.1 (PLAN §5.2, Anexo A). Las firmas son normativas; los cuerpos no triviales son TODO("<tarea>").
+// Esqueleto de T-R.1 (PLAN §5.2, Anexo A). Las firmas son normativas; los cuerpos no triviales son stubs con su tarea.
 
 /** Gestor de cachés en modo PUBSUB o TTL_ONLY (PLAN §5.2). Se crea con `smartCacheManager(...)`. */
 public interface SmartCacheManager : AutoCloseable {
