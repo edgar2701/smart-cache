@@ -6,12 +6,11 @@ import kotlin.time.Duration
 // L1 sobre Caffeine (PLAN T-2.2, §6.3, D-38; PLAN-DEFECT-008). Esqueleto de T-R.2a: la firma es la del PLAN-DEFECT-008;
 // los cuerpos son TODO("T-2.2"). El reloj inyectable es MonotonicClock (Anexo A).
 
-/** Caché local de L1 con límite por entradas o por peso ([maximumEntries] o [maximumWeight]). */
+/** Caché local de L1 con un único límite ([limit]: por entradas o por peso). */
 @OptIn(InternalSmartCacheApi::class)
 internal class CaffeineLocalCache(
     private val clock: MonotonicClock,
-    private val maximumEntries: Long? = null,
-    private val maximumWeight: Long? = null,
+    private val limit: L1Limit,
 ) : LocalCache {
     override fun getIfPresent(key: String): L1Entry? = TODO("T-2.2")
 

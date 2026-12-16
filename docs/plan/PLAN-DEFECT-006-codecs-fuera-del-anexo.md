@@ -35,3 +35,8 @@ escritas en rojo.
 
 Supuesto a confirmar por el mantenedor: la fila UT-CODECS no fija la codificación de clave. La prueba usa
 `Long.toString()` para `KeyCodecs.long` y `UUID.toString()` para `KeyCodecs.uuid`.
+
+**Revisión (PR #28, hallazgos 6, 7 y 8).** `StringCodec` tiene `charset = Charsets.UTF_8` por defecto (`@JvmOverloads`), como
+en §5.4. `KeyCodecs` expone `string()`, `long()` y `uuid()` como funciones con `@JvmStatic`, como en §5.4 y en los ejemplos
+de Java. UT-CODECS usa `TypeRef<Map<String, @JvmSuppressWildcards List<Int>>>`; verificado con `javap`: la firma de la
+clase de prueba no tiene wildcards.

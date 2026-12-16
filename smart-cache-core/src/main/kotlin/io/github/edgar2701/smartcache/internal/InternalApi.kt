@@ -29,6 +29,23 @@ public interface MonotonicClock {
     public fun nowNanos(): Long
 }
 
+/**
+ * Límite de la L1 (PLAN §5.6): exactamente uno, con valor > 0. `Entries` es `maximumEntries`; `Weight` es `maximumWeight`
+ * (el peso de cada entrada es `L1Entry.weight`). Lo lee `CacheConfig.l1Limit` (PLAN-DEFECT-005, PR #28).
+ */
+@InternalSmartCacheApi
+public sealed interface L1Limit {
+    public val maximum: Long
+
+    public data class Entries(
+        override val maximum: Long,
+    ) : L1Limit
+
+    public data class Weight(
+        override val maximum: Long,
+    ) : L1Limit
+}
+
 /** Fuente de aleatoriedad inyectable (T-2.1): uniforme en `[-ratio, +ratio]`. */
 @InternalSmartCacheApi
 public fun interface RandomSource {

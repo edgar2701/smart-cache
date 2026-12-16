@@ -10,6 +10,7 @@ public open class SmartCacheException(
     cause: Throwable? = null,
 ) : RuntimeException(message, cause) {
     init {
+        // Llamada en init a propósito: AT-MSG01 debe fallar por TODO("T-2.1") y no por una aserción (PLAN §9.3, PLAN-DEFECT-007).
         checkExceptionMessage(message)
     }
 }

@@ -49,3 +49,8 @@ Esqueleto en `smart-cache-core/.../api/Config.kt`.
 
 Pendiente: AT-C01, AT-N05, AT-PR02, AT-PR05, AT-PR06 y UT-PROFILE siguen bloqueadas por PLAN-DEFECT-011 (AT-PR05 y
 UT-PROFILE además por T-2.2 en `LARGE_PAYLOADS`). AT-PR01, AT-PR03 y AT-PR04 están escritas en rojo.
+
+**Revisión (PR #28, hallazgos 9 y 10).** La lectura `maximumEntries: Long?` no permitía comprobar el peso ni la exclusión
+mutua. Ahora `CacheConfig.l1Limit` devuelve `L1Limit` (sellado: `Entries` o `Weight`, exactamente uno, `@InternalSmartCacheApi`),
+y `CacheConfig.weigher` expone el `Weigher` resuelto. `CaffeineLocalCache` recibe `L1Limit`, así que no puede construirse
+sin límite ni con dos. La validación de valor > 0 sigue en T-2.6 (`build()`).

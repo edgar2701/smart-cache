@@ -26,7 +26,7 @@ class UtLocalCacheRedTest {
     fun UT_LOCALCACHE_ttlWeightExpireAfterReadAndCleanUp() {
         // TTL por entrada: create, update y read.
         val clock = ManualClock()
-        val cache = CaffeineLocalCache(clock, maximumEntries = 100L)
+        val cache = CaffeineLocalCache(clock, L1Limit.Entries(100L))
         cache.put("a", L1Entry("v1", 1), 10.seconds)
         assertEquals("v1", cache.getIfPresent("a")?.value)
         clock.nanos = 5.seconds.inWholeNanoseconds
@@ -37,7 +37,7 @@ class UtLocalCacheRedTest {
         assertNull(cache.getIfPresent("a"))
 
         // Peso leído de L1Entry.weight: 6 + 6 superan maximumWeight 10.
-        val weighed = CaffeineLocalCache(ManualClock(), maximumWeight = 10L)
+        val weighed = CaffeineLocalCache(ManualClock(), L1Limit.Weight(10L))
         weighed.put("a", L1Entry("x", 6), 10.seconds)
         weighed.put("b", L1Entry("y", 6), 10.seconds)
         weighed.cleanUp()
@@ -46,7 +46,7 @@ class UtLocalCacheRedTest {
 
         // expireAfterRead = currentDuration: leer no amplía el TTL.
         val readClock = ManualClock()
-        val readCache = CaffeineLocalCache(readClock, maximumEntries = 100L)
+        val readCache = CaffeineLocalCache(readClock, L1Limit.Entries(100L))
         readCache.put("a", L1Entry("v", 1), 10.seconds)
         readClock.nanos = 5.seconds.inWholeNanoseconds
         assertEquals("v", readCache.getIfPresent("a")?.value)
@@ -56,7 +56,7 @@ class UtLocalCacheRedTest {
         // cleanUp() elimina las entradas vencidas. Limitación: la interfaz LocalCache no expone tamaño, así que aquí solo
         // se comprueba que la entrada vencida no se lee; el efecto de cleanUp() no es observable (PLAN-DEFECT-008).
         val cleanClock = ManualClock()
-        val cleanCache = CaffeineLocalCache(cleanClock, maximumEntries = 100L)
+        val cleanCache = CaffeineLocalCache(cleanClock, L1Limit.Entries(100L))
         cleanCache.put("a", L1Entry("v", 1), 1.seconds)
         cleanClock.nanos = 2.seconds.inWholeNanoseconds
         cleanCache.cleanUp()

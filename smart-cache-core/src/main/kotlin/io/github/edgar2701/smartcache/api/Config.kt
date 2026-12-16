@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.api
 
+import io.github.edgar2701.smartcache.internal.InternalSmartCacheApi
+import io.github.edgar2701.smartcache.internal.L1Limit
 import kotlin.time.Duration
 
 // Builders de configuración (PLAN §5.6). Los setters están, y `CacheConfig.Builder.build()`, las propiedades de lectura y
@@ -136,8 +138,12 @@ public class CacheConfig<K : Any, V : Any> private constructor() {
 
     public val loadTimeout: Duration get() = TODO("T-2.6")
 
-    /** `null` cuando el perfil exige `maximumWeight` (LARGE_PAYLOADS). */
-    public val maximumEntries: Long? get() = TODO("T-2.6")
+    /** Límite de L1 resuelto (PLAN §5.6, exclusivo: `Entries` o `Weight`). LARGE_PAYLOADS resuelve a `Weight`. */
+    @InternalSmartCacheApi
+    public val l1Limit: L1Limit get() = TODO("T-2.6")
+
+    /** `weigher` resuelto; `null` sin `maximumWeight`. Con `maximumWeight` es obligatorio (PLAN §5.6). */
+    public val weigher: Weigher<K, V>? get() = TODO("T-2.6")
 
     /** Validaciones de §5.5 (b) y (c); `registeredCompressors` son los wireId registrados (PLAN §11, T-2.6). */
     public fun validate(registeredCompressors: Set<Int>): Unit = TODO("T-2.6")

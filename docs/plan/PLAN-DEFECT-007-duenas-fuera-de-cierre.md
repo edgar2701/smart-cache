@@ -44,3 +44,8 @@ Opción 1 aplicada: T-2.5 añadido al `Depende` de T-2.6 y de T-2.7 (PLAN §11).
 Anexo `checkExceptionMessage(message)` con dueña T-2.1, llamada desde `SmartCacheException`. AT-MSG01 está escrita en rojo.
 
 AT-Z01 y UT-COMPRESSOR-SPI siguen bloqueadas por PLAN-DEFECT-011 (unicidad de wireId por manager, T-5.1).
+
+**Revisión (PR #28, hallazgo 11).** La llamada a `checkExceptionMessage` queda en `init` de `SmartCacheException`. Si se
+quitara hasta T-2.1, AT-MSG01 fallaría por una aserción (`IllegalArgumentException` no lanzada), no por `TODO("T-2.1")`, y
+eso no es un RED válido (PLAN §9.3). El coste: en fase RED, cualquier camino que construya una excepción de la librería
+falla con `NotImplementedError("T-2.1")`. Desaparece al implementar T-2.1.

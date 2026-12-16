@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.api
 
+import io.github.edgar2701.smartcache.internal.InternalSmartCacheApi
+import io.github.edgar2701.smartcache.internal.L1Limit
 import io.github.edgar2701.smartcache.internal.SmartCacheDefaults
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -16,6 +18,7 @@ import kotlin.time.Duration.Companion.seconds
 // perfil que el valor explícito debe superar. LARGE_PAYLOADS con su peso necesita maximumWeight (T-2.2, fuera del cierre
 // de T-2.6; PLAN-DEFECT-011).
 // El nombre de cada método lleva el ID para RedScan; ktlint no admite ese estilo de nombre, de ahí el @Suppress.
+@OptIn(InternalSmartCacheApi::class)
 @Suppress("ktlint:standard:function-naming")
 class ProfileConfigRedTest {
     @Tag("AT-PR01")
@@ -48,7 +51,7 @@ class ProfileConfigRedTest {
     fun AT_PR04_simpleJsonProfile_equalsSection6_6() {
         val config = CacheConfig.builder<String, String>().build()
         assertEquals(CacheProfile.SIMPLE_JSON, config.profile)
-        assertEquals(SmartCacheDefaults.DEFAULT_L1_MAXIMUM_ENTRIES, config.maximumEntries)
+        assertEquals(L1Limit.Entries(SmartCacheDefaults.DEFAULT_L1_MAXIMUM_ENTRIES), config.l1Limit)
         assertEquals(SmartCacheDefaults.DEFAULT_MAX_VALUE_BYTES, config.maxValueBytes)
         assertEquals(SmartCacheDefaults.DEFAULT_MIN_COMPRESSION_SIZE_BYTES, config.minCompressionSizeBytes)
         assertEquals(30.seconds, config.l1Ttl)

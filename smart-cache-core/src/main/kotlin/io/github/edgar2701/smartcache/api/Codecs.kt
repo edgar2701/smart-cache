@@ -15,28 +15,33 @@ public class ByteArrayCodec : Codec<ByteArray> {
     override fun decode(bytes: ByteArray): ByteArray = TODO("T-2.4")
 }
 
-/** Cadenas en el [charset] indicado (`formatId` OPAQUE). */
-public class StringCodec(
-    public val charset: Charset,
-) : Codec<String> {
-    override fun encode(value: String): ByteArray = TODO("T-2.4")
+/** Cadenas en el [charset] indicado (`formatId` OPAQUE). Por defecto UTF-8 (PLAN §5.4). */
+public class StringCodec
+    @JvmOverloads
+    constructor(
+        public val charset: Charset = Charsets.UTF_8,
+    ) : Codec<String> {
+        override fun encode(value: String): ByteArray = TODO("T-2.4")
 
-    override fun decode(bytes: ByteArray): String = TODO("T-2.4")
-}
+        override fun decode(bytes: ByteArray): String = TODO("T-2.4")
+    }
 
-/** Códecs de clave de uso común (PLAN-DEFECT-006). */
+/** Códecs de clave de uso común (PLAN §5.4, PLAN-DEFECT-006). Se llaman como funciones: `KeyCodecs.string()`. */
 public object KeyCodecs {
-    public val string: KeyCodec<String> =
+    @JvmStatic
+    public fun string(): KeyCodec<String> =
         object : KeyCodec<String> {
             override fun encode(key: String): String = TODO("T-2.4")
         }
 
-    public val long: KeyCodec<Long> =
+    @JvmStatic
+    public fun long(): KeyCodec<Long> =
         object : KeyCodec<Long> {
             override fun encode(key: Long): String = TODO("T-2.4")
         }
 
-    public val uuid: KeyCodec<UUID> =
+    @JvmStatic
+    public fun uuid(): KeyCodec<UUID> =
         object : KeyCodec<UUID> {
             override fun encode(key: UUID): String = TODO("T-2.4")
         }
