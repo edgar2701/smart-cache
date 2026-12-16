@@ -73,7 +73,7 @@ class ConsumerKotlin23Test {
     fun coreJar_compilesFromKotlin23Consumer() {
         val jar = buildCoreJar()
         val (consumer, result) = compileConsumer(
-            workDir, "consumer", jar, "val consumedCoreScaffold: Any = CoreScaffold\n", expectFailure = false,
+            workDir, "consumer", jar, "import io.github.edgar2701.smartcache.CoreScaffold\nval consumedCoreScaffold: Any = CoreScaffold\n", expectFailure = false,
         )
 
         assertEquals(TaskOutcome.SUCCESS, result.task(":compileKotlin")?.outcome, result.output)
