@@ -83,7 +83,7 @@ class AtM10PomProvidedTest {
     @Test
     fun pomDependencies_onlyDirectDependencies_neg() {
         val pom = """
-            <project xmlns="http://maven.apache.org/POM/4.0.0">
+            <project>
               <modelVersion>4.0.0</modelVersion>
               <dependencyManagement><dependencies>
                 <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId>
@@ -105,7 +105,7 @@ class AtM10PomProvidedTest {
 
     private fun pomWith(group: String, artifact: String, scope: String, version: String): String =
         """
-        <project xmlns="http://maven.apache.org/POM/4.0.0">
+        <project>
           <modelVersion>4.0.0</modelVersion>
           <dependencies>
             <dependency>

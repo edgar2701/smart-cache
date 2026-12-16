@@ -51,7 +51,7 @@ class AtM12PomScopeTest {
 
     private fun pomWith(group: String, artifact: String, scope: String, version: String): String =
         """
-        <project xmlns="http://maven.apache.org/POM/4.0.0">
+        <project>
           <modelVersion>4.0.0</modelVersion>
           <dependencies>
             <dependency>
