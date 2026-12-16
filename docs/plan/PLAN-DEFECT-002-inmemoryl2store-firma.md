@@ -19,8 +19,8 @@ El Anexo A fija `class InMemoryL2Store(clock: WallClock)`, pero los dos snippets
 
 T-R.1 (testkit) y T-3.2 (implementación). Los snippets de §5.3 y §5.5 son los que miden el presupuesto de T-K01 y T-J01.
 
-## Provisional resolution
+## Resolution
 
-Para el esqueleto de T-R.1 se usa `InMemoryL2Store(clock: WallClock = SystemWallClock)`, que cumple las dos formas. El
-mantenedor debe confirmar si la forma definitiva es esa o solo la sin argumentos (en cuyo caso el reloj pasa a ser
-interno). Hasta entonces no se cambia ninguna prueba.
+Resuelto en el esqueleto de T-R.1 con dos constructores: `InMemoryL2Store()` (sin argumentos, reloj del sistema; es el
+de los snippets de §5.3 y §5.5) e `InMemoryL2Store(clock: WallClock)` (firma del Anexo A, anotada con
+`@InternalSmartCacheApi`, opt-in). El reloj no se expone como propiedad pública. El mantenedor confirma esta forma.

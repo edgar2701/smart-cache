@@ -31,3 +31,9 @@ La pregunta: ¿se acepta Glide 2.6.0 con la misma política que kotlinx y lz4-ja
 - PLAN-DEFECT-001 queda resuelto por esta decisión. Su premisa (verificación en T-6.4) se reemplaza por este ADR.
 - Consecuencias en el plan: V-1 y R-65 mantienen su texto; §15 registra el estado.
 - Cambiar esta decisión (por ejemplo, retirar Glide o exigir su fuente oficial) exige un ADR nuevo (§0.6).
+
+## Entradas que se añaden a la metadata (revisión del 2026-12-16)
+
+Además de `io.valkey:valkey-glide:2.6.0` (clave `87F51A88C7361DE5`), la regeneración añade entradas para artefactos cuyos
+firmantes ya estaban en el llavero: `org.junit:junit-bom:5.13.4` (clave `FF6E2C…`) y `org.apache:apache:35` (clave `84789D24…`,
+ya presente en el llavero de HEAD). Ninguna de estas claves es nueva.
