@@ -34,4 +34,6 @@ de construcción de `SingleFlight<V>` (*scope* y dispatcher), con owner T-2.3.
 LocalCache: fila del Anexo `CaffeineLocalCache(clock: MonotonicClock, maximumEntries: Long?, maximumWeight: Long?)` con
 dueña T-2.2. El ticker es `MonotonicClock`, que ya estaba en el Anexo. UT-LOCALCACHE está escrita en rojo.
 
-SingleFlight: no resuelto. Requiere una decisión sobre M-2 (ver PLAN-DEFECT-013). UT-SINGLEFLIGHT queda bloqueada.
+SingleFlight: fila del Anexo `SingleFlight<V>(scope: CoroutineScope)` con dueña T-2.3; el `scope` aporta el `SupervisorJob`
+y el dispatcher. M-2 ya admite `kotlinx-coroutines-core-jvm` (ver PLAN-DEFECT-013). UT-SINGLEFLIGHT está escrita en rojo,
+salvo la cláusula de carrera perdida, pendiente en PLAN-DEFECT-013.
