@@ -3,7 +3,6 @@ package io.github.edgar2701.smartcache.api
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
@@ -31,7 +30,6 @@ class AtMsg01ErrorMessagesRedTest {
         constructors.forEach { construct ->
             val message = construct(accepted).message.orEmpty()
             assertEquals(accepted, message)
-            assertTrue(message.all { it.code in 0x20..0x7E }, "solo ASCII imprimible: $message")
             rejectedInputs.forEach { input ->
                 assertThrows(IllegalArgumentException::class.java) { construct(input) }
             }

@@ -62,12 +62,17 @@ class CtBusImRedTest : BusContract() {
             delay(300)
             assertEquals(1, deliveries.get())
 
-            // CT-BUS-04: tras close() no hay entregas.
+            // CT-BUS-04: tras close() no hay entregas al bus cerrado. Un bus vivo del mismo concentrador sí recibe el
+            // mensaje: así el caso no pasa en verde si el concentrador deja de entregar. Sin try/runCatching (PLAN §9.3).
             val closing = newBus()
             val afterClose = AtomicInteger(0)
             closing.start { afterClose.incrementAndGet() }
+            val live = newBus()
+            val liveReceived = CompletableDeferred<ByteArray>()
+            live.start { liveReceived.complete(it) }
             closing.close()
-            runCatching { closing.publish(byteArrayOf(1)) }
+            live.publish(byteArrayOf(1))
+            assertArrayEquals(byteArrayOf(1), withTimeout(receiveTimeoutMillis) { liveReceived.await() })
             delay(300)
             assertEquals(0, afterClose.get())
 

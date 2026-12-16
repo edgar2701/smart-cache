@@ -10,9 +10,11 @@ import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-// AT-PR01, AT-PR03, AT-PR04 (ACCEPTANCE-TESTS.md; PLAN T-2.6). Pruebas en rojo: fallan por los TODO("T-2.6") de los
-// setters y de la lectura. Los perfiles BALANCED, HIGH_THROUGHPUT y LARGE_PAYLOADS con maximumWeight no se prueban aquí:
-// LARGE_PAYLOADS con su peso necesita maximumWeight (T-2.2, fuera del cierre de T-2.6; PLAN-DEFECT-011).
+// AT-PR01, AT-PR03, AT-PR04 (ACCEPTANCE-TESTS.md; PLAN T-2.6). Pruebas en rojo. La causa inmediata es
+// `CacheConfig.builder()`, con TODO("T-2.5"): T-2.5 está en el cierre de Depende de T-2.6 (PLAN-DEFECT-007). Los setters
+// y la lectura de T-2.6 todavía no se ejercen. BALANCED no se prueba aquí. HIGH_THROUGHPUT aparece solo en AT-PR01, como
+// perfil que el valor explícito debe superar. LARGE_PAYLOADS con su peso necesita maximumWeight (T-2.2, fuera del cierre
+// de T-2.6; PLAN-DEFECT-011).
 // El nombre de cada método lleva el ID para RedScan; ktlint no admite ese estilo de nombre, de ahí el @Suppress.
 @Suppress("ktlint:standard:function-naming")
 class ProfileConfigRedTest {

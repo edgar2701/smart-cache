@@ -1,4 +1,4 @@
-# Plan-defect: SingleFlight necesita kotlinx-coroutines en el núcleo, decisión de M-2 pendiente
+# Plan-defect: SingleFlight necesita kotlinx-coroutines en el núcleo (premisa de M-2 corregida; queda la cláusula de carrera)
 
 ## Cited section
 
@@ -17,21 +17,20 @@ no se puede forzar desde la API del Anexo: no hay forma de provocar la carrera s
 
 ## Evidence
 
-- `smart-cache-core/build.gradle.kts`: sin bloque `dependencies`.
-- PLAN §1.1: «Su núcleo tiene 4 dependencias de runtime (M-2)».
-- `smart-cache-core/src/main/kotlin/io/github/edgar2701/smartcache/internal/InternalApi.kt`: `internal class SingleFlight<V>`
-  sin constructor con *scope*.
+- ~~`smart-cache-core/build.gradle.kts`: sin bloque `dependencies`.~~ **Superada** (commit `4c49831`): el núcleo declara
+  `kotlinx-coroutines-core-jvm`.
+- PLAN §1.1: «Su núcleo tiene 4 dependencias de runtime (M-2)». Correcta: la lista de M-2 ya incluye coroutines.
+- ~~`InternalApi.kt`: `internal class SingleFlight<V>` sin constructor con *scope*.~~ **Superada** (commit `c4c5ec1`): el
+  constructor recibe `scope: CoroutineScope`.
 
 ## Task blocked
 
-T-R.2a (UT-SINGLEFLIGHT). También T-2.3 al implementarse.
+T-R.2a: solo la cláusula de carrera perdida de UT-SINGLEFLIGHT. También T-2.3 al implementarse.
 
 ## Opciones (decisión del mantenedor)
 
-1. Decidir M-2: añadir `kotlinx-coroutines-core` como dependencia de runtime del núcleo (ADR nuevo, §0.6). Luego fijar en
-   el Anexo el constructor `SingleFlight<V>(scope: CoroutineScope)` y escribir la prueba, incluida la cláusula de carrera
-   perdida con un punto de observación explícito en el Anexo.
-2. Mantener M-2 y acotar `SingleFlight` a una primitiva sin *scope* externo. Hay que reescribir la fila de §6.3 y el Anexo.
+1. **Adoptada** (ver Resolución): `kotlinx-coroutines-core-jvm` en el núcleo, sin ADR nuevo, y `SingleFlight<V>(scope)`.
+2. ~~Mantener M-2 y acotar `SingleFlight` a una primitiva sin *scope* externo.~~ **Descartada**: contradice §6.3 y §9.4.
 
 ## Resolución (T-R.2a, 2026-12-16)
 

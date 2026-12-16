@@ -3,8 +3,9 @@ package io.github.edgar2701.smartcache.api
 
 import kotlin.time.Duration
 
-// Builders de configuración (PLAN §5.6). Los setters están; los valores por defecto y las validaciones viven en T-5.1
-// (manager) y T-2.1 / T-2.6 (caché). Esqueleto de T-R.1.
+// Builders de configuración (PLAN §5.6). Los setters están, y `CacheConfig.Builder.build()`, las propiedades de lectura y
+// `validate` son esqueleto con TODO de T-2.6 (PLAN-DEFECT-005). Los valores por defecto y las validaciones viven en T-5.1
+// (manager) y T-2.1 / T-2.6 (caché). Esqueleto de T-R.1, ampliado en T-R.2a.
 
 /** Compresor (PLAN §5.4). `wireId` 1 = LZ4 (módulo oficial), 2 reservado, 3..255 propios. Único por manager. */
 public interface Compressor {

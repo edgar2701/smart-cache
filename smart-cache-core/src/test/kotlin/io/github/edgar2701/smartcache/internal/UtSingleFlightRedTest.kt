@@ -36,7 +36,7 @@ class UtSingleFlightRedTest {
     @Tag("RED")
     @Test
     fun UT_SINGLEFLIGHT_coalescesCleansUpAndIsolatesFailures() =
-        runTest {
+        runTest(timeout = SmartCacheDefaults.RED_TEST_TIMEOUT_SECONDS.seconds) {
             val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
             val flight = SingleFlight<String>(scope)
 
