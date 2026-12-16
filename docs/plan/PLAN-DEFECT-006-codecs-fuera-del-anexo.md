@@ -1,0 +1,28 @@
+# Plan-defect: códecs de core ausentes del Anexo A
+
+## Cited section
+
+PLAN §11 (fila T-2.4) y PLAN §11.2 (Anexo A); ACCEPTANCE-TESTS.md, filas AT-K11 y UT-CODECS.
+
+## Defect
+
+La fila T-2.4 implementa `ByteArrayCodec`, `StringCodec(charset)`, `KeyCodecs` (`string`, `long`, `uuid`) y `TypeRef`.
+El Anexo A no declara ninguno de los tres códecs, y el esqueleto no los tiene en `smart-cache-core/src/main`.
+`TypeRef` existe solo como clase abstracta sin implementación. Según §0.11, el ejecutor no puede inventar nombres ni
+firmas, así que AT-K11 y UT-CODECS no se pueden escribir.
+
+## Evidence
+
+- `grep -rln "KeyCodecs\|ByteArrayCodec\|class StringCodec" smart-cache-core/src/main` no devuelve nada.
+- `StringCodec` aparece solo en `testFixtures/.../TestJsonStringCodec.kt`, que es otra clase.
+- `smart-cache-core/src/main/kotlin/io/github/edgar2701/smartcache/api/SmartCacheApi.kt`: `TypeRef` es
+  `public abstract class TypeRef<T>` sin cuerpo.
+
+## Task blocked
+
+T-R.2a (AT-K11, UT-CODECS). Bloquea también T-2.4.
+
+## Opciones (decisión del mantenedor)
+
+Añadir al Anexo A las filas de `ByteArrayCodec`, `StringCodec(charset: Charset)`, `KeyCodecs` y la implementación de
+`TypeRef`, con firma y dueña T-2.4, y con su `TODO("T-2.4")` en el esqueleto.

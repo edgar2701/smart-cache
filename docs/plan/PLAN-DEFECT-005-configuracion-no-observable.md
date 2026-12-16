@@ -1,0 +1,41 @@
+# Plan-defect: la configuración resuelta no es observable ni validable
+
+## Cited section
+
+PLAN §5.6 (tablas de `CacheConfig.Builder`, `ManagerConfig.Builder`), PLAN §11.2 (Anexo A, filas `CacheConfig` y
+`CacheConfig.Builder`), T-2.1 y T-2.6; ACCEPTANCE-TESTS.md, filas AT-C01, AT-N05, AT-PR01…AT-PR06, AT-PR02 y UT-PROFILE.
+
+## Defect
+
+Las pruebas de configuración necesitan leer o validar la configuración resuelta, y el esqueleto no ofrece ninguna forma
+de hacerlo:
+
+- `CacheConfig` tiene constructor privado y no expone propiedades de lectura.
+- `CacheConfig.Builder` y `ManagerConfigBuilder` no tienen `build()` ni `validate()`.
+- AT-PR02 usa `CacheConfig.validate(registeredCompressors = emptySet())`. Esa función no está en el Anexo A ni en el
+  esqueleto.
+- AT-C01 (dueña T-2.1) exige `IllegalArgumentException` con mensaje que nombra el parámetro. El esqueleto no tiene
+  ningún `TODO("T-2.1")` que la prueba pueda ejercer en rojo: la validación no tiene stub.
+
+Esto es distinto de PLAN-DEFECT-003, que pide añadir al Anexo las fábricas y los builders. Este defecto pide además
+cómo se lee y se valida lo que el builder produce.
+
+## Evidence
+
+- `smart-cache-core/src/main/kotlin/io/github/edgar2701/smartcache/api/Config.kt`: `CacheConfig` con constructor
+  `private`, sin `build`, `validate` ni propiedades.
+- `grep -rn "fun validate\|registeredCompressors" smart-cache-core/src` no devuelve nada.
+- ACCEPTANCE-TESTS.md, fila AT-PR02: `CacheConfig.validate(registeredCompressors = emptySet())`.
+
+## Task blocked
+
+T-R.2a (AT-C01, AT-N05, AT-PR01…AT-PR06, UT-PROFILE). También T-2.1 y T-2.6 al implementarse.
+
+## Opciones (decisión del mantenedor)
+
+1. Añadir al Anexo A un punto de lectura de la configuración resuelta (`build()` y propiedades de solo lectura) y la
+   función `validate` que cita AT-PR02, con su tarea dueña y su `TODO`.
+2. Alternativa: que las pruebas de configuración lean la configuración a través de un manager (`smartCacheManager`),
+   lo que exige que T-5.1 esté en el cierre de Depende de T-2.6. Hoy no lo está (ver PLAN-DEFECT-007).
+
+Relacionado: [[PLAN-DEFECT-003-anexo-a-sin-fabricas-ni-builders]], [[PLAN-DEFECT-007-duenas-fuera-de-cierre]].
