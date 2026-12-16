@@ -32,15 +32,15 @@ public abstract class ManagerConfigBuilder internal constructor() {
     /** Etiqueta de auditoría (solo en el INFO de arranque). `[A-Za-z0-9_.-]{1,64}`. */
     public fun instanceLabel(label: String?): Unit = TODO("T-5.1")
 
-    public fun l2RequestTimeout(timeout: Duration): Unit = TODO("T-5.2a")
+    public fun l2RequestTimeout(timeout: java.time.Duration): Unit = TODO("T-5.2a")
 
-    public fun invalidateAllTimeout(timeout: Duration): Unit = TODO("T-5.2a")
+    public fun invalidateAllTimeout(timeout: java.time.Duration): Unit = TODO("T-5.2a")
 
     /** Setter de grupo (ADR-030): reemplaza a la vez `l2FailuresToOpen`, `l2CircuitOpenInitial` y `l2CircuitOpenMax`. */
     public fun circuit(
         failuresToOpen: Int,
-        initial: Duration,
-        max: Duration,
+        initial: java.time.Duration,
+        max: java.time.Duration,
     ): Unit = TODO("T-5.9")
 
     public fun addListener(listener: CacheListener): Unit = TODO("T-5.1")
@@ -52,18 +52,18 @@ public abstract class ManagerConfigBuilder internal constructor() {
 public class PubSubManagerConfig private constructor() {
     public class Builder internal constructor() : ManagerConfigBuilder() {
         public fun heartbeat(
-            interval: Duration,
-            timeout: Duration,
+            interval: java.time.Duration,
+            timeout: java.time.Duration,
         ): Unit = TODO("T-4.5")
 
         public fun gaps(
             episodesBeforeDegrading: Int,
-            window: Duration,
+            window: java.time.Duration,
         ): Unit = TODO("T-4.6a")
 
-        public fun publishTimeout(timeout: Duration): Unit = TODO("T-4.4")
+        public fun publishTimeout(timeout: java.time.Duration): Unit = TODO("T-4.4")
 
-        public fun startTimeout(timeout: Duration): Unit = TODO("T-4.6b")
+        public fun startTimeout(timeout: java.time.Duration): Unit = TODO("T-4.6b")
 
         public fun failOnBusUnavailable(value: Boolean): Unit = TODO("T-4.6b")
     }

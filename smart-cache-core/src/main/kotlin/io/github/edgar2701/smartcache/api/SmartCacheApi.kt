@@ -102,7 +102,7 @@ public interface KeyCodec<K> {
 }
 
 /** Token de tipo propio (PLAN §5.2, M-4). La implementación real se escribe en T-2.4. */
-public abstract class TypeRef<T> protected constructor()
+public abstract class TypeRef<T>
 
 public fun interface CacheListener {
     public fun onEvent(event: CacheEvent)

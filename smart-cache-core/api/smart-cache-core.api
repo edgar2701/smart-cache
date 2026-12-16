@@ -375,10 +375,10 @@ public final class io/github/edgar2701/smartcache/api/LoaderTimeoutException : i
 
 public abstract class io/github/edgar2701/smartcache/api/ManagerConfigBuilder {
 	public final fun addListener (Lio/github/edgar2701/smartcache/api/CacheListener;)V
-	public final fun circuit-5qebJ5I (IJJ)V
+	public final fun circuit (ILjava/time/Duration;Ljava/time/Duration;)V
 	public final fun instanceLabel (Ljava/lang/String;)V
-	public final fun invalidateAllTimeout-LRDsOJo (J)V
-	public final fun l2RequestTimeout-LRDsOJo (J)V
+	public final fun invalidateAllTimeout (Ljava/time/Duration;)V
+	public final fun l2RequestTimeout (Ljava/time/Duration;)V
 	public final fun onClose (Ljava/lang/AutoCloseable;)V
 }
 
@@ -496,10 +496,10 @@ public final class io/github/edgar2701/smartcache/api/PubSubManagerConfig {
 
 public final class io/github/edgar2701/smartcache/api/PubSubManagerConfig$Builder : io/github/edgar2701/smartcache/api/ManagerConfigBuilder {
 	public final fun failOnBusUnavailable (Z)V
-	public final fun gaps-HG0u8IE (IJ)V
-	public final fun heartbeat-QTBD994 (JJ)V
-	public final fun publishTimeout-LRDsOJo (J)V
-	public final fun startTimeout-LRDsOJo (J)V
+	public final fun gaps (ILjava/time/Duration;)V
+	public final fun heartbeat (Ljava/time/Duration;Ljava/time/Duration;)V
+	public final fun publishTimeout (Ljava/time/Duration;)V
+	public final fun startTimeout (Ljava/time/Duration;)V
 }
 
 public final class io/github/edgar2701/smartcache/api/ReadFailurePolicy : java/lang/Enum {
@@ -575,7 +575,7 @@ public final class io/github/edgar2701/smartcache/api/TtlOnlyManagerConfig$Build
 }
 
 public abstract class io/github/edgar2701/smartcache/api/TypeRef {
-	protected fun <init> ()V
+	public fun <init> ()V
 }
 
 public final class io/github/edgar2701/smartcache/api/ValueRejected : io/github/edgar2701/smartcache/api/CacheEvent {
