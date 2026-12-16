@@ -4,3 +4,15 @@ plugins {
     id("smartcache.kotlin-library")
     id("smartcache.core-jar-size")
 }
+
+dependencies {
+    // Runtime del núcleo aprobada en M-2 y ADR-007 (lista cerrada). Lo usa SingleFlight (PLAN §6.3, T-2.3).
+    implementation(libs.kotlinx.coroutines.core.jvm) {
+        // El BOM es un artefacto solo de metadatos (sin JAR) que llega por el módulo de -jvm. M-2 y ADR-007 cuentan
+        // artefactos de runtime; la versión ya la fija el catálogo.
+        exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-bom")
+    }
+
+    // Solo test: tiempo virtual con runTest (DM-2, ADR-009). No entra en runtimeClasspath (AT-M01).
+    testImplementation(libs.kotlinx.coroutines.test)
+}

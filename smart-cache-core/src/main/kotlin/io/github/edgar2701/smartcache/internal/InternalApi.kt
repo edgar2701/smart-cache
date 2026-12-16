@@ -4,6 +4,7 @@ package io.github.edgar2701.smartcache.internal
 import io.github.edgar2701.smartcache.api.CacheEvent
 import io.github.edgar2701.smartcache.api.Compressor
 import io.github.edgar2701.smartcache.api.SmartCacheManager
+import kotlinx.coroutines.CoroutineScope
 import java.util.UUID
 import kotlin.time.Duration
 
@@ -127,8 +128,10 @@ public class InternalOverrides internal constructor() {
 public val SmartCacheManager.internalOverrides: InternalOverrides
     get() = TODO("T-2.1")
 
-/** Coalescencia de cargas por clave (T-2.3). */
-internal class SingleFlight<V> {
+/** Coalescencia de cargas por clave (T-2.3). El `scope` aporta el `SupervisorJob` y el dispatcher (PLAN §6.3, §9.4). */
+internal class SingleFlight<V>(
+    private val scope: CoroutineScope,
+) {
     suspend fun join(
         encodedKey: String,
         block: suspend () -> V,
