@@ -109,7 +109,7 @@ public class CacheConfig<K : Any, V : Any> private constructor() {
 
         public fun minCompressionSizeBytes(bytes: Int): Unit = TODO("T-2.6")
 
-        public fun negativeCacheTtl(ttl: Duration?): Unit = TODO("T-5.7b")
+        public fun negativeCacheTtl(ttl: Duration?): Unit = TODO("T-2.6")
 
         /** Configuración resuelta (PLAN-DEFECT-005, lectura). Aplica los valores del perfil y las validaciones. */
         public fun build(): CacheConfig<K, V> = TODO("T-2.6")

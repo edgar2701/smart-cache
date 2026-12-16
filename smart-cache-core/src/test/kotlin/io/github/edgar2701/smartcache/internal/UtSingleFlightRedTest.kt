@@ -27,8 +27,8 @@ import kotlin.time.Duration.Companion.seconds
 
 // UT-SINGLEFLIGHT (ACCEPTANCE-TESTS.md; PLAN T-2.3, PLAN-DEFECT-008, PLAN-DEFECT-013). Prueba en rojo: falla por el
 // primer TODO("T-2.3") de SingleFlight.join. El scope lo aporta el test: SupervisorJob con dispatcher de runTest.
-// Cláusula NO cubierta: «una carrera perdida cancela el Deferred no iniciado». Con un único hilo de prueba la carrera
-// no ocurre; forzarla exige un punto de observación que el Anexo aún no define (PLAN-DEFECT-013, pendiente).
+// Cláusula movida a IT-12 (multi-hilo, T-7.4; PLAN-DEFECT-013): «una carrera perdida cancela el Deferred no iniciado».
+// Con un único hilo de prueba la carrera no ocurre, así que no se verifica aquí.
 // El nombre del método lleva el ID para RedScan; ktlint no admite ese estilo de nombre, de ahí el @Suppress.
 @Suppress("ktlint:standard:function-naming")
 class UtSingleFlightRedTest {

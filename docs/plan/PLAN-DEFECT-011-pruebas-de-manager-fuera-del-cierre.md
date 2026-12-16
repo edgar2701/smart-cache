@@ -44,3 +44,22 @@ T-R.2a: AT-C01, AT-N05, AT-PR02, AT-PR05, AT-PR06, AT-Z01, UT-COMPRESSOR-SPI, UT
    duplicado), o partir cada fila en casos de caché (dueña T-2.x) y de manager (dueña T-5.x).
 3. Mover `negativeCacheTtl` a T-2.6 en el Anexo, o añadir T-5.7b al `Depende` de T-2.6 (ojo: T-5.7b depende de T-2.6).
 4. Partir AT-C01 entre T-2.1 (validaciones de caché) y T-5.1 (validaciones de manager).
+
+## Resolución (T-R.2a, 2026-12-16)
+
+Aplicado:
+- **Opción 1:** T-2.2 añadido al `Depende` de T-2.6. AT-PR05 y UT-PROFILE leen `LARGE_PAYLOADS` con `maximumWeight`.
+- **Opción 3:** el setter `negativeCacheTtl` pasa a dueño T-2.6 (`Config.kt` y Anexo A). Su comportamiento sigue siendo de
+  T-5.7b. AT-N05 y AT-PR06 quedan en T-2.6.
+- **Opción 2 (parcial):** AT-PR02 pasa a T-5.1, y T-5.1 añade T-2.6 y T-2.7 a `Depende`.
+- **Opción 4, con cambio:** AT-C01 pasa a dueño T-5.9, la última tarea de manager que valida configuración. No se parte la
+  fila: partirla exige IDs nuevos en ACCEPTANCE-TESTS.md, que es contrato. `verifyRedIsRed` acepta su RED.
+
+Pendiente, sin escribir:
+- **Dos pruebas de compresores (T-2.7):** el registro de compresores solo existe interno (`EnvelopeCodec.read(compressors:
+  Map)`) y por el archivo `SMARTCACHE_CONFIG`. Sin una ruta pública de registro, la unicidad de `wireId` por manager no se
+  puede escribir en rojo. Decisión: definir esa ruta (hueco de `SmartCacheSettings`, §5.2, §5.5, DM-44) y mover ambas
+  pruebas a T-5.1.
+- **AT-C01, dos casos:** `gapEpisodeWindow` no tiene campo en la API ni en §5.6 (caso «gapWindow ≤ gapEpisodeWindow»).
+  `maximumWeight` sin `weigher` no compila en Kotlin (el parámetro no admite nulo); solo se podría probar desde Java.
+  Decisión del mantenedor.

@@ -33,3 +33,16 @@ T-R.2a (AT-J05, AT-J06, AT-J07, UT-JAVA-FACADE). También T-2.5 al implementarse
 2. Añadir a T-2.5 un `Depende` de T-5.1. Revisar antes que no cree un ciclo.
 3. Añadir al Anexo A el adaptador `AsyncSmartCache` sobre un `SmartCache` (con su dueña T-2.5), para que AT-J06 y AT-J07
    puedan usar `FakeSmartCache` sin el manager.
+
+## Resolución (T-R.2a, 2026-12-16)
+
+Aplicado (opción 1): AT-J05, AT-J06, AT-J07 y UT-JAVA-FACADE pasan a dueño T-5.1. T-5.1 ya tenía T-2.5 en `Depende`, así que
+no hace falta añadirlo (opción 2 descartada). Están escritas en rojo en `JavaFacadeRedTest`. La primera llamada de cada una
+es `SmartCacheManagers.builder` (TODO T-2.5).
+
+Desviación: AT-J06 y AT-J07 no usan `FakeSmartCache`. La API pública no permite inyectar un `SmartCache`, y el adaptador de
+la opción 3 no está en el Anexo A. Usan `SmartCacheManagers` con dobles de `RedStubs`. Pendiente: decidir si se añade el
+adaptador al Anexo (opción 3). Si se añade, las pruebas pueden volver a `FakeSmartCache` sin cambiar sus IDs.
+
+AT-J05 compila un fuente Java contra la API pública con un classpath sin kotlin-stdlib, comprueba que el bytecode no
+referencia `kotlin/`, y comprueba que sin `keyPrefix` no compila (AT-T03).

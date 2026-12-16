@@ -59,3 +59,12 @@ pendiente hasta esa decisión.
 
 **Nota para el mantenedor:** el BOM excluido es una coordenada que ADR-007 no midió (lo midió en POM, no en metadatos
 de Gradle). Si se quiere constancia formal, es una enmienda de ADR-007, no un cambio de M-2.
+
+## Resolución de la cláusula de carrera (T-R.2a, 2026-12-16)
+
+**Decisión: la cláusula «una carrera perdida cancela el `Deferred` no iniciado (sin hijos vivos en el scope)» pasa a IT-12
+(dueño T-7.4).** Razón: el caso exige hilos reales, y PLAN §9.4 reserva IT-12 como la única prueba multi-hilo, con
+`Dispatchers.Default` y sin tiempo virtual. Ninguna de las opciones (a), (b) o (c) de arriba hacía falta.
+
+Cambios en ACCEPTANCE-TESTS.md: UT-SINGLEFLIGHT ya no tiene la cláusula, e IT-12 la tiene en su columna de resultado.
+UT-SINGLEFLIGHT está escrita en rojo sin ella. No se añade ningún punto de observación al Anexo A.
