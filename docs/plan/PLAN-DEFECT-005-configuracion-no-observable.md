@@ -47,5 +47,5 @@ fila T-2.6) y `build()` más las propiedades de lectura `l1Ttl`, `l2Ttl`, `profi
 `minCompressionSizeBytes`, `negativeCacheTtl`, `maxValueBytes`, `loadTimeout` y `maximumEntries`, todas con dueña T-2.6.
 Esqueleto en `smart-cache-core/.../api/Config.kt`.
 
-Pendiente: AT-C01, AT-N05, AT-PR02 y AT-PR06 siguen bloqueadas por PLAN-DEFECT-011, y AT-PR05 también. AT-PR01, AT-PR03 y
-AT-PR04 están escritas en rojo.
+Pendiente: AT-C01, AT-N05, AT-PR02, AT-PR05, AT-PR06 y UT-PROFILE siguen bloqueadas por PLAN-DEFECT-011 (AT-PR05 y
+UT-PROFILE además por T-2.2 en `LARGE_PAYLOADS`). AT-PR01, AT-PR03 y AT-PR04 están escritas en rojo.

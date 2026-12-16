@@ -18,7 +18,8 @@ mantenedor confirma o fija otros parámetros antes de T-3.3. No cambia ningún o
 
 ## Task blocked
 
-T-3.3 (`FaultRule` y sus fallos inyectados).
+T-3.3 (`FaultRule` y sus fallos inyectados). Y T-R.2a: UT-FAULTY no se escribe hasta que se fijen sus resultados esperados
+(ver el Addendum).
 
 ## Addendum (T-R.2a, 2026-12-16): UT-FAULTY sin resultados esperados
 
