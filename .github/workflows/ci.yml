@@ -95,6 +95,8 @@ jobs:
 
   codeql:
     name: codeql
+    # Solo en repos públicos: code scanning requiere GitHub Advanced Security en repos privados.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -122,6 +124,8 @@ jobs:
 
   dependency-review:
     name: dependency-review
+    # Solo en repos públicos: el grafo de dependencias requiere GitHub Advanced Security en repos privados.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -146,7 +150,12 @@ jobs:
       - name: todos los jobs requeridos en éxito
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: echo "$NEEDS" | jq -e 'all(.[]; .result == "success")'
+          PRIVATE: ${{ github.event.repository.private }}
+        # codeql y dependency-review pueden omitirse solo en repos privados (ver sus `if`).
+        run: |
+          echo "$NEEDS" | jq -e --argjson priv "$PRIVATE" '
+            to_entries | all(.value.result == "success" or
+              ((.key == "codeql" or .key == "dependency-review") and .value.result == "skipped" and $priv))'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
