@@ -11,3 +11,9 @@ build/
 .env.*
 local.properties
 spikes/build/
+
+# CodeGraph: índice local de la máquina, no se versiona
+.codegraph/
+
+# Claude Code: configuración y artefactos locales, no se versionan
+.claude/
