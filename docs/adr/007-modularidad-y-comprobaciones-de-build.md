@@ -20,7 +20,7 @@ Para la tabla de propietarios (AT-M02) se evaluó también excluir por grupo ent
 
 ## Método
 Todas las versiones y coordenadas salen de fuentes consultadas el 2026-12-15:
-- **POM de Maven Central** (`repo1.maven.org`), con sus dependencias de compilación y de runtime no opcionales:
+- **POM de Maven Central** (Maven Central), con sus dependencias de compilación y de runtime no opcionales:
   - `com.github.ben-manes.caffeine:caffeine:3.3.1`: `org.jspecify:jspecify`, `com.google.errorprone:error_prone_annotations`.
   - `org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0`: `org.jetbrains:annotations`, `org.jetbrains.kotlin:kotlin-stdlib`.
   - `org.slf4j:slf4j-api:2.1.0-alpha1` (la versión que devuelve `maven-metadata.xml` como release): sin dependencias directas de compilación ni de runtime. El POM padre `org.slf4j:slf4j-parent` no se inspeccionó más allá de sus dependencias declaradas.

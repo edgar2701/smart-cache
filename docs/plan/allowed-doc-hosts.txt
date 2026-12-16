@@ -1,0 +1,18 @@
+# Hosts permitidos en enlaces https:// de los archivos *.md (AT-OS10 publicRepoHygiene; PLAN T-0.9).
+# Fuente única: la lee build-logic (HygieneRules). La lista la fijó el mantenedor el 2026-12-11 y se amplió
+# con plugins.gradle.org el mismo día (fuentes oficiales de JUnit y Gradle para ADR-004 y ADR-010).
+# Un host por línea; las líneas que empiezan por # se ignoran.
+keepachangelog.com
+semver.org
+lfprojects.org
+search.maven.org
+central.sonatype.com
+github.com
+developercertificate.org
+contributor-covenant.org
+valkey.io
+glide.valkey.io
+kotlinlang.org
+junit.org
+docs.junit.org
+plugins.gradle.org

@@ -74,7 +74,7 @@ new_case() { # name -> prints case dir with cache/
 write_metadata() {
   cat > "$1" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
-<verification-metadata xmlns="https://schema.gradle.org/dependency-verification">
+<verification-metadata>
    <configuration>
       <verify-metadata>true</verify-metadata>
       <verify-signatures>true</verify-signatures>

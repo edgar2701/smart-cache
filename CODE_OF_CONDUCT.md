@@ -1,6 +1,6 @@
 # Code of Conduct
 
-smart-cache follows the principles of the [Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/). The full text of that reference is available at the link above.
+smart-cache follows the principles of the [Contributor Covenant, version 2.1](https://contributor-covenant.org/version/2/1/code_of_conduct/). The full text of that reference is available at the link above.
 
 ## Our standard
 
@@ -35,4 +35,4 @@ Maintainers may remove, edit or reject comments, commits, issues and pull reques
 
 ## Attribution
 
-This text is a short summary written for this project. It is based on the Contributor Covenant, version 2.1, available at https://www.contributor-covenant.org/version/2/1/code_of_conduct/ and under the license stated by its authors.
+This text is a short summary written for this project. It is based on the Contributor Covenant, version 2.1, available at https://contributor-covenant.org/version/2/1/code_of_conduct/ and under the license stated by its authors.
