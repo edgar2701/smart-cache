@@ -63,6 +63,13 @@ class AtM05JarPackagesTest {
         assertEquals(emptyList<String>(), problems)
     }
 
+    // NEG del nombre del paquete base: los guiones del grupo pasan a guiones bajos, tanto en el nombre como en la ruta.
+    @Test
+    fun basePackageNaming_neg() {
+        assertEquals("io.github.ed_gar.smart_cache", ModularityRules.basePackageName("io.github.ed-gar.smart-cache"))
+        assertEquals("io/github/ed_gar/smart_cache/", ModularityRules.basePackagePath("io.github.ed-gar.smart-cache"))
+    }
+
     // NEG: un JAR con una clase ajena (org/foo/Bar.class) se reporta; la clase del paquete base no.
     @Test
     fun jars_containOnlyOwnPackages_neg() {

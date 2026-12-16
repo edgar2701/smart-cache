@@ -165,6 +165,27 @@ class AtM03PublicApiTest {
         assertTrue(!isInternalName("io.github.edgar2701.smartcache.internals.Engine"), "excluye un paquete que no es internal")
     }
 
+    // NEG de la tubería completa: publicClassTypes excluye el paquete ..internal.. y la clase anotada, no solo las
+    // piezas por separado. Los fixtures compilados se copian a un directorio aparte para leerlos como un módulo.
+    @Test
+    fun publicClassTypes_excludesInternalPackagesAndAnnotatedClasses_neg() {
+        val compiledFixtures = File(HiddenMemberApi::class.java.protectionDomain.codeSource.location.toURI())
+            .resolve("smartcache/buildlogic/fixtures")
+        val classesDir = File(workDir, "classes")
+        compiledFixtures.copyRecursively(File(classesDir, "smartcache/buildlogic/fixtures"), overwrite = true)
+        val runtime = System.getProperty("java.class.path").split(File.pathSeparator).map(::File)
+
+        val types = publicClassTypes(classesDir, runtime)
+        val base = "smartcache.buildlogic.fixtures"
+        assertTrue(types.containsKey("$base.HiddenMemberApi"), "no se analizó el fixture visible: ${types.keys}")
+        assertTrue(!types.containsKey("$base.HiddenClassApi"), "la clase anotada no se excluye: ${types.keys}")
+        assertTrue(!types.containsKey("$base.internal.InternalLeaky"), "el paquete ..internal.. no se excluye: ${types.keys}")
+        assertTrue(
+            types.getValue("$base.HiddenMemberApi").none { it == "org.junit.jupiter.api.TestInfo" },
+            "el miembro anotado cuenta: ${types.getValue("$base.HiddenMemberApi")}",
+        )
+    }
+
     private companion object {
         // Init script: imprime CP|<proyecto>|<ruta> por cada entrada del runtimeClasspath de los módulos.
         val RUNTIME_CLASSPATH_PROBE = """
