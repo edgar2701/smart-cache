@@ -39,7 +39,10 @@ class AtM08CoreJarSizeTest {
         val oversized = File(workDir, "oversized.jar")
         JarOutputStream(oversized.outputStream()).use { out ->
             out.putNextEntry(ZipEntry("filler.bin"))
-            out.write(ByteArray(ModularityRules.CORE_JAR_MAX_BYTES_MECHANISM_TEST.toInt() + 1024))
+            // Bytes aleatorios: ceros se comprimirían y el JAR quedaría por debajo del límite.
+            val noise = ByteArray(ModularityRules.CORE_JAR_MAX_BYTES_MECHANISM_TEST.toInt() + 1024)
+            java.util.Random(42).nextBytes(noise)
+            out.write(noise)
             out.closeEntry()
         }
         assertTrue(oversized.length() > ModularityRules.CORE_JAR_MAX_BYTES_MECHANISM_TEST)
