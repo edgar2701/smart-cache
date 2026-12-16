@@ -3,3 +3,8 @@
 plugins {
     id("smartcache.kotlin-library")
 }
+
+dependencies {
+    api(project(":smart-cache-core"))
+    api(libs.valkey.glide)
+}

@@ -37,6 +37,18 @@ class AtM12PomScopeTest {
         assertTrue(problems.any { it.contains("kotlinx-serialization-json") && it.contains("runtime") }, problems.toString())
     }
 
+    // NEG: una librería de serialización en kotlinx con alcance provided (en vez de api) falla.
+    @Test
+    fun dependencyScopeOfApiModules_neg_kotlinxSerializationProvidedNotApi() {
+        val pom = pomWith("org.jetbrains.kotlinx", "kotlinx-serialization-json", scope = "provided", version = "1.11.0")
+        val problems = PomRules.scopeViolations(
+            "smart-cache-kotlinx.pom",
+            PomRules.dependencies(pom),
+            PomRules.EXPECTED_SCOPES_BY_MODULE.getValue("kotlinx"),
+        )
+        assertTrue(problems.any { it.contains("kotlinx-serialization-json") && it.contains("provided") }, problems.toString())
+    }
+
     // NEG: compression declara lz4 con alcance compile (es decir, como api) cuando debe ser implementation (runtime).
     @Test
     fun dependencyScopeOfApiModules_neg_compressionLeaksToApi() {

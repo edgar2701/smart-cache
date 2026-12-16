@@ -1,0 +1,143 @@
+public abstract interface class io/github/edgar2701/smartcache/testkit/FaultRule {
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultRule$CutSubscription : io/github/edgar2701/smartcache/testkit/FaultRule {
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/testkit/FaultRule$CutSubscription;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultRule$Delay : io/github/edgar2701/smartcache/testkit/FaultRule {
+	public fun <init> (J)V
+	public final fun component1 ()J
+	public final fun copy (J)Lio/github/edgar2701/smartcache/testkit/FaultRule$Delay;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/testkit/FaultRule$Delay;JILjava/lang/Object;)Lio/github/edgar2701/smartcache/testkit/FaultRule$Delay;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultRule$DropNth : io/github/edgar2701/smartcache/testkit/FaultRule {
+	public fun <init> (I)V
+	public final fun component1 ()I
+	public final fun copy (I)Lio/github/edgar2701/smartcache/testkit/FaultRule$DropNth;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/testkit/FaultRule$DropNth;IILjava/lang/Object;)Lio/github/edgar2701/smartcache/testkit/FaultRule$DropNth;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getN ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultRule$Duplicate : io/github/edgar2701/smartcache/testkit/FaultRule {
+	public fun <init> (I)V
+	public final fun component1 ()I
+	public final fun copy (I)Lio/github/edgar2701/smartcache/testkit/FaultRule$Duplicate;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/testkit/FaultRule$Duplicate;IILjava/lang/Object;)Lio/github/edgar2701/smartcache/testkit/FaultRule$Duplicate;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getN ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultRule$Fail : io/github/edgar2701/smartcache/testkit/FaultRule {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lio/github/edgar2701/smartcache/testkit/FaultRule$Fail;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/testkit/FaultRule$Fail;Ljava/lang/String;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/testkit/FaultRule$Fail;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultRule$Hook : io/github/edgar2701/smartcache/testkit/FaultRule {
+	public fun <init> (Lkotlin/jvm/functions/Function0;)V
+	public final fun getAction ()Lkotlin/jvm/functions/Function0;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultRule$InjectPayload : io/github/edgar2701/smartcache/testkit/FaultRule {
+	public fun <init> ([B)V
+	public final fun getBytes ()[B
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultRule$Pause : io/github/edgar2701/smartcache/testkit/FaultRule {
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/testkit/FaultRule$Pause;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultRule$Reorder : io/github/edgar2701/smartcache/testkit/FaultRule {
+	public fun <init> (I)V
+	public final fun component1 ()I
+	public final fun copy (I)Lio/github/edgar2701/smartcache/testkit/FaultRule$Reorder;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/testkit/FaultRule$Reorder;IILjava/lang/Object;)Lio/github/edgar2701/smartcache/testkit/FaultRule$Reorder;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getN ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultRule$RestoreSubscription : io/github/edgar2701/smartcache/testkit/FaultRule {
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/testkit/FaultRule$RestoreSubscription;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultRule$Resume : io/github/edgar2701/smartcache/testkit/FaultRule {
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/testkit/FaultRule$Resume;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultRule$ReturnNotApplied : io/github/edgar2701/smartcache/testkit/FaultRule {
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/testkit/FaultRule$ReturnNotApplied;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultyBus : io/github/edgar2701/smartcache/spi/InvalidationBus {
+	public fun <init> (Lio/github/edgar2701/smartcache/spi/InvalidationBus;)V
+	public final fun addRule (Lio/github/edgar2701/smartcache/testkit/FaultRule;)V
+	public fun close ()V
+	public final fun getDelegate ()Lio/github/edgar2701/smartcache/spi/InvalidationBus;
+	public fun publish ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun start (Lio/github/edgar2701/smartcache/spi/BusListener;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/FaultyL2Store : io/github/edgar2701/smartcache/spi/L2Store {
+	public fun <init> (Lio/github/edgar2701/smartcache/spi/L2Store;)V
+	public final fun addRule (Lio/github/edgar2701/smartcache/testkit/FaultRule;)V
+	public fun close ()V
+	public fun delete (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun deleteByPrefix (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun get (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getDelegate ()Lio/github/edgar2701/smartcache/spi/L2Store;
+	public fun set (Ljava/lang/String;[BJLio/github/edgar2701/smartcache/spi/SetMode;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/InMemoryBusHub {
+	public fun <init> ()V
+	public final fun newBus ()Lio/github/edgar2701/smartcache/spi/InvalidationBus;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/InMemoryL2Store : io/github/edgar2701/smartcache/spi/L2Store {
+	public fun <init> ()V
+	public fun <init> (Lio/github/edgar2701/smartcache/internal/WallClock;)V
+	public fun close ()V
+	public fun delete (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun deleteByPrefix (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun get (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun set (Ljava/lang/String;[BJLio/github/edgar2701/smartcache/spi/SetMode;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/github/edgar2701/smartcache/testkit/SystemWallClock : io/github/edgar2701/smartcache/internal/WallClock {
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/testkit/SystemWallClock;
+	public fun nowEpochMillis ()J
+}
+

@@ -15,7 +15,8 @@ object PomRules {
 
     /**
      * Alcance esperado de la API pública de cada módulo (PLAN M-3, M-12). api → compile; implementation → runtime;
-     * el alcance provided se usa para compileOnly. Glide es la coordenada de la librería de Valkey (a confirmar en T-11.1).
+     * el alcance provided se usa para compileOnly. Glide es api en valkey (M-3); su verificación PGP queda pendiente
+     * (plan-defect PLAN-DEFECT-001), pero la regla de alcance se mantiene: se prueba con un POM de prueba.
      */
     val EXPECTED_SCOPES_BY_MODULE: Map<String, Map<String, String>> = mapOf(
         "valkey" to mapOf("io.valkey:valkey-glide" to "compile"),

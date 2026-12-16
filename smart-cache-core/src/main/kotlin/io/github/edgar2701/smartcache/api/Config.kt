@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache.api
+
+import kotlin.time.Duration
+
+// Builders de configuración (PLAN §5.6). Los setters están; los valores por defecto y las validaciones viven en T-5.1
+// (manager) y T-2.1 / T-2.6 (caché). Esqueleto de T-R.1.
+
+/** Compresor (PLAN §5.4). `wireId` 1 = LZ4 (módulo oficial), 2 reservado, 3..255 propios. Único por manager. */
+public interface Compressor {
+    public val wireId: Int
+
+    public fun compress(input: ByteArray): ByteArray
+
+    /** Lanza si la salida no mide exactamente [originalSize] (PLAN §6.7.2). */
+    public fun decompress(
+        input: ByteArray,
+        originalSize: Int,
+    ): ByteArray
+}
+
+/** Peso de una entrada de L1 (PLAN §5.6, `maximumWeight` + `weigher`). */
+public fun interface Weigher<K, V> {
+    public fun weigh(
+        key: K,
+        value: V,
+    ): Int
+}
+
+/** Campos comunes a los dos modos del manager. */
+public abstract class ManagerConfigBuilder internal constructor() {
+    /** Etiqueta de auditoría (solo en el INFO de arranque). `[A-Za-z0-9_.-]{1,64}`. */
+    public fun instanceLabel(label: String?): Unit = TODO("T-5.1")
+
+    public fun l2RequestTimeout(timeout: java.time.Duration): Unit = TODO("T-5.2a")
+
+    public fun invalidateAllTimeout(timeout: java.time.Duration): Unit = TODO("T-5.2a")
+
+    /** Setter de grupo (ADR-030): reemplaza a la vez `l2FailuresToOpen`, `l2CircuitOpenInitial` y `l2CircuitOpenMax`. */
+    public fun circuit(
+        failuresToOpen: Int,
+        initial: java.time.Duration,
+        max: java.time.Duration,
+    ): Unit = TODO("T-5.9")
+
+    public fun addListener(listener: CacheListener): Unit = TODO("T-5.1")
+
+    public fun onClose(resource: AutoCloseable): Unit = TODO("T-5.1")
+}
+
+/** Builder de `ManagerConfig` para PUBSUB (ADR-030, D-39). `keyPrefix` es posicional en la fábrica. */
+public class PubSubManagerConfig private constructor() {
+    public class Builder internal constructor() : ManagerConfigBuilder() {
+        public fun heartbeat(
+            interval: java.time.Duration,
+            timeout: java.time.Duration,
+        ): Unit = TODO("T-4.5")
+
+        public fun gaps(
+            episodesBeforeDegrading: Int,
+            window: java.time.Duration,
+        ): Unit = TODO("T-4.6a")
+
+        public fun publishTimeout(timeout: java.time.Duration): Unit = TODO("T-4.4")
+
+        public fun startTimeout(timeout: java.time.Duration): Unit = TODO("T-4.6b")
+
+        public fun failOnBusUnavailable(value: Boolean): Unit = TODO("T-4.6b")
+    }
+}
+
+/** Builder de `ManagerConfig` para TTL_ONLY (§6.7.4). No tiene setters de canal: usarlos no compila (AT-T03). */
+public class TtlOnlyManagerConfig private constructor() {
+    public class Builder internal constructor() : ManagerConfigBuilder()
+}
+
+/** Configuración de una caché (PLAN §5.6, tabla de `CacheConfig.Builder`). */
+public class CacheConfig<K : Any, V : Any> private constructor() {
+    public class Builder<K : Any, V : Any> internal constructor() {
+        public fun maximumEntries(entries: Long): Unit = TODO("T-2.2")
+
+        public fun maximumWeight(
+            weight: Long,
+            weigher: Weigher<K, V>,
+        ): Unit = TODO("T-2.2")
+
+        public fun l1Ttl(ttl: Duration): Unit = TODO("T-2.6")
+
+        public fun l2Ttl(ttl: Duration): Unit = TODO("T-2.6")
+
+        public fun l2TtlJitterRatio(ratio: Double): Unit = TODO("T-2.6")
+
+        public fun loadTimeout(timeout: Duration): Unit = TODO("T-2.6")
+
+        public fun maxValueBytes(bytes: Int): Unit = TODO("T-2.6")
+
+        public fun schemaVersion(version: String): Unit = TODO("T-5.4")
+
+        public fun readFailurePolicy(policy: ReadFailurePolicy): Unit = TODO("T-5.2a")
+
+        public fun profile(profile: CacheProfile): Unit = TODO("T-2.6")
+
+        public fun writeFailurePolicy(policy: WriteFailurePolicy): Unit = TODO("T-5.3")
+
+        public fun compressor(compressor: Compressor?): Unit = TODO("T-2.7")
+
+        public fun minCompressionSizeBytes(bytes: Int): Unit = TODO("T-2.6")
+
+        public fun negativeCacheTtl(ttl: Duration?): Unit = TODO("T-5.7b")
+    }
+
+    public companion object {
+        /** Builder vacío (PLAN §5.3, `CacheConfig.builder()`). */
+        @JvmStatic
+        public fun <K : Any, V : Any> builder(): Builder<K, V> = TODO("T-2.5")
+    }
+}

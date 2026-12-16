@@ -176,5 +176,17 @@ mkdir -p "$root/build-logic/src/test/kotlin/x"
 printf '@Tag("AT-ZZ77")\nclass C\n' > "$root/build-logic/src/test/kotlin/x/C.kt"
 expect_fail UT-RED-TAG_neg_tag_sin_fila "$root" "AT-ZZ77"
 
+# --- Rule 8: a stub that names a task that does not exist in PLAN §11 (T-9.99).
+root=$(make_fixture rule8_tarea_inexistente)
+mkdir -p "$root/smart-cache-core/src/main/kotlin/x"
+printf 'fun f(): Unit = TODO("T-9.99")\n' > "$root/smart-cache-core/src/main/kotlin/x/F.kt"
+expect_fail UT-RED-TAG_neg_stub_tarea_inexistente "$root" "T-9.99"
+
+# --- Rule 8: a stub whose task exists in PLAN §11 but is not in the Annex A «Implementa» column (T-11.4).
+root=$(make_fixture rule8_tarea_fuera_del_anexo)
+mkdir -p "$root/smart-cache-core/src/main/kotlin/x"
+printf 'fun f(): Unit = TODO("T-11.4")\n' > "$root/smart-cache-core/src/main/kotlin/x/F.kt"
+expect_fail UT-RED-TAG_neg_stub_fuera_del_anexo "$root" "T-11.4"
+
 echo "total=$total failed=$failed"
 [ "$failed" -eq 0 ]
