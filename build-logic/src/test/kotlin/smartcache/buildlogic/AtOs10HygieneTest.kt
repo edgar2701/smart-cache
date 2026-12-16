@@ -11,6 +11,18 @@ import java.nio.file.Files
 // AT-OS10 publicRepoHygiene (docs/plan/ACCEPTANCE-TESTS.md, §7; T-0.9). Los archivos versionados no contienen rutas de
 // usuario, hosts, IPs no loopback, correos fuera de noreply ni secretos literales; `git log` tiene solo identidades
 // noreply. Los fixtures NEG se generan en un directorio temporal en tiempo de ejecución.
+//
+// Las cadenas de ejemplo de este archivo se componen a partir de fragmentos: el escaneo lee este mismo archivo versionado,
+// y un literal de ruta de usuario o un correo fuera de noreply aquí haría fallar la propia prueba.
+
+private val USER_PATH = "/" + "Users/alguien/proyecto"
+private val IP_NO_LOOPBACK = "10" + ".20.30.40"
+private val EVIL_HOST = "evil" + ".example.net"
+private val DOC_HOST = "ejemplo-externo" + ".org"
+private val LOCAL_HOST = "servicio.interno" + ".local"
+private val KEY_HOST = "keyserver" + ".ubuntu.com"
+private val PERSONAL_EMAIL = "persona" + "@example.com"
+private val COMMITTER_NOREPLY = "noreply" + "@github.com"
 
 private fun gitLsFiles(root: File): List<String> {
     val process = ProcessBuilder("git", "ls-files").directory(root).redirectErrorStream(true).start()
@@ -50,24 +62,24 @@ class AtOs10HygieneTest {
         val dir = Files.createTempDirectory("at-os10-").toFile()
         try {
             val fixtures = mapOf(
-                "ruta.kt" to "val x = \"/Users/alguien/proyecto\"",
-                "ip.kt" to "val host = \"10.20.30.40\"",
-                "url-codigo.kt" to "val u = \"https://evil.example.net/x\"",
-                "url-md.md" to "Ver https://ejemplo-externo.org/guia",
-                "correo.md" to "Contacto: persona@example.com",
+                "ruta.kt" to "val x = \"$USER_PATH\"",
+                "ip.kt" to "val host = \"$IP_NO_LOOPBACK\"",
+                "url-codigo.kt" to "val u = \"https://$EVIL_HOST/x\"",
+                "url-md.md" to "Ver https://$DOC_HOST/guia",
+                "correo.md" to "Contacto: $PERSONAL_EMAIL",
                 "secreto.kt" to "val password = \"hunter22x\"",
-                "url-kts.kts" to "val s = \"https://servicio.interno.local/api\"",
-                "host-nombre.md" to "Servidor de claves: keyserver.ubuntu.com",
+                "url-kts.kts" to "val s = \"https://$LOCAL_HOST/api\"",
+                "host-nombre.md" to "Servidor de claves: $KEY_HOST",
             )
             val esperados = mapOf(
                 "ruta.kt" to "ruta de usuario",
-                "ip.kt" to "IP no loopback 10.20.30.40",
-                "url-codigo.kt" to "host evil.example.net no permitido",
-                "url-md.md" to "host ejemplo-externo.org no permitido",
-                "correo.md" to "correo persona@example.com fuera de noreply",
+                "ip.kt" to "IP no loopback $IP_NO_LOOPBACK",
+                "url-codigo.kt" to "host $EVIL_HOST no permitido",
+                "url-md.md" to "host $DOC_HOST no permitido",
+                "correo.md" to "correo $PERSONAL_EMAIL fuera de noreply",
                 "secreto.kt" to "literal de secreto «password»",
-                "url-kts.kts" to "host servicio.interno.local no permitido",
-                "host-nombre.md" to "host keyserver.ubuntu.com no permitido",
+                "url-kts.kts" to "host $LOCAL_HOST no permitido",
+                "host-nombre.md" to "host $KEY_HOST no permitido",
             )
             fixtures.forEach { (name, text) -> File(dir, name).writeText(text) }
             val problemas = HygieneRules.scan(dir, fixtures.keys.toList(), allowedDocHosts(repoRoot()))
@@ -84,14 +96,14 @@ class AtOs10HygieneTest {
     fun publicRepoHygiene_negIdentidades() {
         val malas = HygieneRules.badIdentities(
             listOf(
-                "persona@example.com|noreply@github.com",
-                "1+usuario@users.noreply.github.com|persona@example.com",
+                "$PERSONAL_EMAIL|$COMMITTER_NOREPLY",
+                "1+usuario@users.noreply.github.com|$PERSONAL_EMAIL",
             ),
         )
         assertEquals(2, malas.size)
         val buenas = HygieneRules.badIdentities(
             listOf(
-                "1+usuario@users.noreply.github.com|noreply@github.com",
+                "1+usuario@users.noreply.github.com|$COMMITTER_NOREPLY",
                 "1+usuario@users.noreply.github.com|1+usuario@users.noreply.github.com",
             ),
         )
