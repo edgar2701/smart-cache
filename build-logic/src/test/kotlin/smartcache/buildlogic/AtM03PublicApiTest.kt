@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import smartcache.buildlogic.fixtures.HiddenMemberApi
 import smartcache.buildlogic.fixtures.LeakyApi
 import java.io.File
 import java.lang.reflect.Constructor
@@ -64,6 +65,9 @@ internal fun publicTypeNames(clazz: Class<*>): Set<String> {
     return names
 }
 
+/** Clases de un paquete ..internal.. (se excluyen de la comprobación, PLAN M-4). */
+internal fun isInternalName(className: String): Boolean = ".internal." in ".$className."
+
 /** Tipos públicos de cada clase compilada de un módulo, por nombre de clase. */
 internal fun publicClassTypes(classesDir: File, runtimeClasspath: List<File>): Map<String, Set<String>> {
     val urls = (listOf(classesDir) + runtimeClasspath).map { it.toURI().toURL() }.toTypedArray()
@@ -71,7 +75,7 @@ internal fun publicClassTypes(classesDir: File, runtimeClasspath: List<File>): M
     return classesDir.walkTopDown()
         .filter { it.isFile && it.name.endsWith(".class") }
         .map { it.relativeTo(classesDir).path.removeSuffix(".class").replace(File.separatorChar, '.') }
-        .filterNot { ".internal." in ".$it." }
+        .filterNot { isInternalName(it) }
         .mapNotNull { name ->
             val clazz = Class.forName(name, false, loader)
             val hidden = clazz.annotations.any { it.toString().contains("InternalSmartCacheApi") }
@@ -108,7 +112,8 @@ class AtM03PublicApiTest {
     @Test
     fun publicApi_exposesNoThirdPartyTypes() {
         val classpaths = runtimeClasspaths()
-        val ownPackage = basePackageGroupFromGradleProperties()
+        // Mismo paquete base que AT-M05 (PLAN §4.1: los guiones del grupo pasan a guiones bajos).
+        val ownPackage = ModularityRules.basePackageName(basePackageGroupFromGradleProperties())
         val problems = mutableListOf<String>()
         for (module in API_MODULES) {
             val classesDir = File(repoRoot(), "smart-cache-$module/build/classes/kotlin/main")
@@ -147,6 +152,17 @@ class AtM03PublicApiTest {
             "fixture", mapOf(fixtureName to publicTypeNames(LeakyApi::class.java)), "smartcache.buildlogic.fixtures",
         )
         assertTrue(fixture.any { it.contains("org.junit.jupiter.api.TestInfo") }, fixture.toString())
+    }
+
+    // NEG de exclusiones: un miembro con @InternalSmartCacheApi no cuenta, y el visible sí; un paquete ..internal.. se
+    // excluye y un paquete que solo contiene la palabra no.
+    @Test
+    fun publicApi_exclusions_neg() {
+        val members = publicTypeNames(HiddenMemberApi::class.java)
+        assertTrue(!members.contains("org.junit.jupiter.api.TestInfo"), "el miembro interno cuenta: $members")
+        assertTrue(members.contains("java.lang.String"), "el miembro visible no cuenta: $members")
+        assertTrue(isInternalName("io.github.edgar2701.smartcache.internal.Engine"), "no excluye ..internal..")
+        assertTrue(!isInternalName("io.github.edgar2701.smartcache.internals.Engine"), "excluye un paquete que no es internal")
     }
 
     private companion object {

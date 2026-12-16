@@ -13,7 +13,7 @@ import java.util.jar.JarOutputStream
 import java.util.zip.ZipEntry
 
 // AT-M05 jars_containOnlyOwnPackages (docs/plan/ACCEPTANCE-TESTS.md, §7; PLAN M-5). Cada JAR contiene solo clases
-// bajo BASE_PKG y META-INF: sin terceros incluidos ni reubicados (sin shading).
+// bajo BASE_PKG y META-INF: sin terceros incluidos ni reubicados (sin shading). Los subpaquetes de BASE_PKG son propios.
 
 private val JAR_MODULES = listOf("core", "valkey", "jackson2", "jackson3", "kotlinx", "compression", "opentelemetry", "testkit")
 
@@ -52,6 +52,13 @@ class AtM05JarPackagesTest {
         }
         // Guard: sin los ocho JAR, la comprobación pasaría vacía y no probaría nada.
         assertEquals(JAR_MODULES.size, jars.size)
+        // Guard: cada JAR tiene que contener al menos una clase del paquete base; si no, la comprobación sería vacía.
+        for (jar in jars) {
+            assertTrue(
+                jarEntryNames(jar).any { it.startsWith(basePath) && it.endsWith(".class") },
+                "${jar.name}: ninguna clase bajo $basePath",
+            )
+        }
         val problems = jars.flatMap { jar -> ModularityRules.jarEntryViolations(jarEntryNames(jar), basePath).map { "${jar.name}: $it" } }
         assertEquals(emptyList<String>(), problems)
     }

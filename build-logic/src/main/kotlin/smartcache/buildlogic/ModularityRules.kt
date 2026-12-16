@@ -67,9 +67,9 @@ object ModularityRules {
     private fun matchesGroup(group: String, key: String): Boolean = group == key || group.startsWith("$key.")
 
     /** Dueño de una coordenada según THIRD_PARTY_OWNER_BY_GROUP, o null si no es librería de integración. */
-    private fun ownerOf(coordinate: String): String? {
+    internal fun ownerOf(coordinate: String, table: Map<String, String> = THIRD_PARTY_OWNER_BY_GROUP): String? {
         val group = groupOf(coordinate)
-        return THIRD_PARTY_OWNER_BY_GROUP.entries
+        return table.entries
             .filter { (key, _) ->
                 if (key.contains(':')) coordinate.startsWith(key) else matchesGroup(group, key)
             }
@@ -95,6 +95,9 @@ object ModularityRules {
                 if (owner == moduleName) null else "$module usa $coordinate, cuyo dueño es $owner"
             }
         }
+
+    /** Nombre del paquete base a partir del grupo: los guiones pasan a guiones bajos (PLAN §4.1). */
+    fun basePackageName(group: String): String = group.replace('-', '_')
 
     /** Ruta de paquete de BASE_PKG a partir del grupo: puntos a barras, guiones a guiones bajos, con barra final. */
     fun basePackagePath(group: String): String = group.replace('.', '/').replace('-', '_') + "/"

@@ -19,7 +19,9 @@ private val INTEGRATION_MODULES = listOf("core", "valkey", "jackson2", "jackson3
 internal fun compileClasspathsByModule(): Map<String, List<String>> {
     val args = mutableListOf<String>()
     for (module in INTEGRATION_MODULES) {
+        // Las dos configuraciones: una librería runtimeOnly en otro módulo también es propiedad (no solo compileOnly).
         args += listOf(":smart-cache-$module:dependencies", "--configuration", "compileClasspath")
+        args += listOf(":smart-cache-$module:dependencies", "--configuration", "runtimeClasspath")
     }
     val output = GradleRunner.create()
         .withProjectDir(repoRoot())
@@ -72,7 +74,19 @@ class AtM02OwnershipTest {
         val problems = ModularityRules.ownershipViolations(
             mapOf("smart-cache-core" to listOf("io.valkey:valkey-glide:2.6.0")),
         )
-        assertTrue(problems.any { it.contains("smart-cache-core") && it.contains("io.valkey") && it.contains("valkey") }, problems.toString())
+        // El dueño tiene que resolverse: el mensaje dice "cuyo dueño es valkey", y no solo repite el nombre de grupo.
+        assertTrue(
+            problems.any { it.contains("smart-cache-core") && it.contains("io.valkey") && it.contains("cuyo dueño es valkey") },
+            problems.toString(),
+        )
+    }
+
+    // La clave más larga gana: con claves que se solapan, la más específica decide el dueño.
+    @Test
+    fun thirdPartyLibrary_longestKeyWins() {
+        val table = mapOf("com.example" to "general", "com.example.sub" to "especifico")
+        assertEquals("especifico", ModularityRules.ownerOf("com.example.sub:lib", table))
+        assertEquals("general", ModularityRules.ownerOf("com.example.other:lib", table))
     }
 
     // La excepción medida (jackson-annotations en jackson3) pasa, y la misma coordenada en el núcleo falla.
