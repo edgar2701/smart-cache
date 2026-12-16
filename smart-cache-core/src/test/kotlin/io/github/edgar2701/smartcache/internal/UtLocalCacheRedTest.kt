@@ -42,7 +42,7 @@ class UtLocalCacheRedTest {
         weighed.put("b", L1Entry("y", 6), 10.seconds)
         weighed.cleanUp()
         val present = listOfNotNull(weighed.getIfPresent("a"), weighed.getIfPresent("b")).size
-        assertTrue(present <= 1, "pesos 6 + 6 superan maximumWeight 10; quedan $present entradas")
+        assertEquals(1, present, "pesos 6 + 6 superan maximumWeight 10; deben quedar exactamente 1 entrada")
 
         // expireAfterRead = currentDuration: leer no amplía el TTL.
         val readClock = ManualClock()
@@ -53,7 +53,8 @@ class UtLocalCacheRedTest {
         readClock.nanos = 11.seconds.inWholeNanoseconds
         assertNull(readCache.getIfPresent("a"))
 
-        // cleanUp() elimina las entradas vencidas.
+        // cleanUp() elimina las entradas vencidas. Limitación: la interfaz LocalCache no expone tamaño, así que aquí solo
+        // se comprueba que la entrada vencida no se lee; el efecto de cleanUp() no es observable (PLAN-DEFECT-008).
         val cleanClock = ManualClock()
         val cleanCache = CaffeineLocalCache(cleanClock, maximumEntries = 100L)
         cleanCache.put("a", L1Entry("v", 1), 1.seconds)

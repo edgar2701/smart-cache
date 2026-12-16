@@ -37,3 +37,8 @@ dueña T-2.2. El ticker es `MonotonicClock`, que ya estaba en el Anexo. UT-LOCAL
 SingleFlight: fila del Anexo `SingleFlight<V>(scope: CoroutineScope)` con dueña T-2.3; el `scope` aporta el `SupervisorJob`
 y el dispatcher. M-2 ya admite `kotlinx-coroutines-core-jvm` (ver PLAN-DEFECT-013). UT-SINGLEFLIGHT está escrita en rojo,
 salvo la cláusula de carrera perdida, pendiente en PLAN-DEFECT-013.
+
+UT-LOCALCACHE: el efecto de `cleanUp()` no es observable con la interfaz `LocalCache` tal como está en el Anexo, porque no
+expone tamaño. La prueba solo comprueba que una entrada vencida no se lee. Para probar `cleanUp()` de verdad hace falta
+decidir un punto de observación (por ejemplo, un `estimatedSize()` `@InternalSmartCacheApi`) y añadirlo al Anexo.
+Pendiente de decisión del mantenedor.

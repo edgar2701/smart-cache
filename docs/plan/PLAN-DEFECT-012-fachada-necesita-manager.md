@@ -11,7 +11,7 @@ AT-J07 y UT-JAVA-FACADE.
 Las cuatro pruebas de la fachada tienen dueña T-2.5, pero su GREEN necesita el manager real, que es de T-5.1:
 
 - **AT-J05, AT-J06, AT-J07 y UT-JAVA-FACADE** pasan por `SmartCacheManagers.builder(...)`. PLAN §11 (T-2.5) dice que su
-  `build()` lanza `TODO("T-5.1")`. T-5.1 no está en el cierre de Depende de T-2.5 (que es {T-2.1, T-R.2a, T-R.1, …}). Así
+  `build()` lanza `TODO("T-5.1")`. T-5.1 no está en el cierre de Depende de T-2.5 (que es {T-2.1}, PLAN §11). Así
   que el RED que falla por ese `TODO` no es válido según §9.3.
 - **AT-J06 y AT-J07** usan `FakeSmartCache` «desde la fachada». Para eso hace falta construir un `AsyncSmartCache` a partir
   de un `SmartCache`, y el Anexo A no declara ese constructor ni el adaptador.

@@ -64,9 +64,8 @@ class CtL2ImRedTest : L2StoreContract() {
             repeat(matching) { byPrefix.set("p:$it", byteArrayOf(1), 60_000L, SetMode.ALWAYS) }
             repeat(5) { byPrefix.set("q:$it", byteArrayOf(1), 60_000L, SetMode.ALWAYS) }
             byPrefix.deleteByPrefix("p:")
-            assertNull(byPrefix.get("p:0"))
-            assertNull(byPrefix.get("p:${matching - 1}"))
-            assertNotNull(byPrefix.get("q:0"))
+            for (i in 0 until matching) assertNull(byPrefix.get("p:$i"), "p:$i debía borrarse")
+            for (i in 0 until 5) assertNotNull(byPrefix.get("q:$i"), "q:$i no debía borrarse")
 
             // CT-L2-07: un segundo close() no tiene efecto.
             val closing = newStore()

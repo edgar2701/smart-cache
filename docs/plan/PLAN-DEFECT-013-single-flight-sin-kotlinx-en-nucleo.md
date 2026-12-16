@@ -9,10 +9,8 @@ fila UT-SINGLEFLIGHT.
 ## Defect
 
 UT-SINGLEFLIGHT exige `SupervisorJob`, un *scope* y un dispatcher inline. Eso necesita `kotlinx-coroutines-core` en el
-código de `smart-cache-core`. Hoy el núcleo no declara ninguna dependencia de corrutinas (`smart-cache-core/build.gradle.kts`
-solo aplica plugins), y la lista cerrada de M-2 no incluye `kotlinx-coroutines-core`. Según la memoria del proyecto, este
-punto está abierto: «kotlinx-coroutines-core no está en la lista cerrada de M-2; AT-M01 fallaría al añadir coroutines al
-núcleo. Decide el mantenedor». Sin esa decisión no se puede escribir `SingleFlight(scope)` sin romper M-2.
+código de `smart-cache-core`. Al redactar este plan-defect se creyó que M-2 no lo incluía. **Premisa falsa**: M-2 y ADR-007
+ya lo incluyen como `kotlinx-coroutines-core-jvm` (ver Resolución). Se mantiene el texto original solo como registro.
 
 Además, el caso «una carrera perdida cancela el `Deferred` no iniciado (sin hijos vivos en el scope)» de UT-SINGLEFLIGHT
 no se puede forzar desde la API del Anexo: no hay forma de provocar la carrera sin observar internos. No está cubierto.

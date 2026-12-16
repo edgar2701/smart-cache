@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -21,7 +22,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -106,7 +106,9 @@ class UtSingleFlightRedTest {
             // Un elemento de contexto del llamador no llega al bloque de carga.
             val seen =
                 withContext(CoroutineName("caller")) {
-                    flight.join("ctx") { coroutineContext[CoroutineName]?.name ?: "none" }
+                    // currentCoroutineContext() y no coroutineContext: el receptor CoroutineScope de withContext
+                    // ocultaría la propiedad importada.
+                    flight.join("ctx") { currentCoroutineContext()[CoroutineName]?.name ?: "none" }
                 }
             assertEquals("none", seen)
 

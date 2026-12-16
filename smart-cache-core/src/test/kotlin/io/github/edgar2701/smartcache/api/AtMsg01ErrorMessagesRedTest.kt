@@ -26,11 +26,15 @@ class AtMsg01ErrorMessagesRedTest {
                 { ValueTooLargeException(it) },
                 { CacheClosedException(it) },
             )
+        // Entradas rechazadas: más de 120 caracteres, varias líneas y no ASCII.
+        val rejectedInputs = listOf(rejected, "a\nb", "ñ")
         constructors.forEach { construct ->
             val message = construct(accepted).message.orEmpty()
             assertEquals(accepted, message)
             assertTrue(message.all { it.code in 0x20..0x7E }, "solo ASCII imprimible: $message")
-            assertThrows(IllegalArgumentException::class.java) { construct(rejected) }
+            rejectedInputs.forEach { input ->
+                assertThrows(IllegalArgumentException::class.java) { construct(input) }
+            }
         }
     }
 }

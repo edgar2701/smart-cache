@@ -74,8 +74,8 @@ class CtBusImRedTest : BusContract() {
             // CT-BUS-05: una excepción en un listener no corta la suscripción.
             val failing = newBus()
             val delivered = Channel<ByteArray>(Channel.UNLIMITED)
-            failing.start { payload ->
-                if (payload[0] == 1.toByte()) throw IllegalStateException("fallo del listener") else delivered.trySend(payload)
+            failing.start { message ->
+                if (message[0] == 1.toByte()) throw IllegalStateException("fallo del listener") else delivered.trySend(message)
             }
             failing.publish(byteArrayOf(1))
             failing.publish(byteArrayOf(2))
