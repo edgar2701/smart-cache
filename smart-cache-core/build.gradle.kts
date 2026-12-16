@@ -2,4 +2,5 @@
 
 plugins {
     id("smartcache.kotlin-library")
+    id("smartcache.core-jar-size")
 }

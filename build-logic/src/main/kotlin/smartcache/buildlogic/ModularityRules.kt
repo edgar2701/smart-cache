@@ -29,6 +29,16 @@ object ModularityRules {
     /** Serialización de terceros que el núcleo no debe referenciar (AT-M11, M-8). */
     val SERIALIZATION_PACKAGES: List<String> = listOf("kotlinx/serialization", "com/google/protobuf")
 
+    /**
+     * Límite de prueba del mecanismo de verifyCoreJarSize (AT-M08). El límite real, CORE_JAR_MAX_BYTES, se fija en
+     * T-9.5 a partir del tamaño medido.
+     */
+    const val CORE_JAR_MAX_BYTES_MECHANISM_TEST: Long = 1_048_576L
+
+    /** Mensaje si el JAR pesa más que el límite, o null si cabe (AT-M08). */
+    fun jarSizeViolation(jarName: String, size: Long, max: Long): String? =
+        if (size > max) "$jarName pesa $size bytes; el límite es $max" else null
+
     /** Coordenadas del classpath de runtime del núcleo que no están en la lista cerrada (AT-M01). */
     fun coreClasspathViolations(coordinates: Collection<String>): List<String> =
         coordinates.distinct().sorted()
