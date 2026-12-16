@@ -56,9 +56,8 @@ Aplicado:
   fila: partirla exige IDs nuevos en ACCEPTANCE-TESTS.md, que es contrato. `verifyRedIsRed` acepta su RED.
 
 Estado tras la implementación de T-R.2a (2026-12-16):
-- **Dos pruebas de compresores (T-2.7): sin escribir.** La ruta de registro solo existe por el archivo `SMARTCACHE_CONFIG`,
-  y el contrato tiene contradicciones (dueño de `SmartCacheSettings`, formato de compresores propios, duplicados, firma).
-  Ver PLAN-DEFECT-014. Sin contrato decidido, no se escriben.
+- **Dos pruebas de compresores (T-2.7): escritas.** AT-Z01 y UT-COMPRESSOR-SPI prueban el registro interno
+  `CompressorRegistry` (decisión B de PLAN-DEFECT-014). La carga desde `SMARTCACHE_CONFIG` queda en T-5.1.
 - **AT-C01, caso `gapWindow ≤ gapEpisodeWindow`: escrito.** `gapEpisodeWindow` no es configurable (derivado,
   PLAN línea 754); el caso usa el valor derivado y la regla de §5.6 para `gapWindow` (PLAN-DEFECT-015). Sin cambio en ACCEPTANCE.
 - **AT-C01, caso `maximumWeight` sin `weigher`: sin escribir en Kotlin.** No compila (comprobado con el compilador). Decisión

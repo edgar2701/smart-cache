@@ -52,6 +52,18 @@ Recomendación: A. Es la decisión confirmada y la que alinea §6.7.5 con DM-44.
 
 ## Resolución (T-R.2a, 2026-12-16)
 
-No resuelto. La ejecución se paró por contradicción con el repo (instrucción del mantenedor: si algo contradice lo que se
-lee en el repo, parar y reportar). No se añadió stub a `SmartCacheSettings`, ni fila nueva en el Anexo A, ni las pruebas
-AT-Z01 y UT-COMPRESSOR-SPI. Pendiente de la opción A, B o C.
+**Decisión del mantenedor: opción B, registro interno en T-2.7.** Las reglas de wireId (3..255; 1 solo para
+`OfficialCompressor`) y la unicidad por manager se validan en `CompressorRegistry.register(compressors: List<Compressor>)`
+(`internal`, T-2.7, Anexo A). AT-Z01 y UT-COMPRESSOR-SPI prueban ese registro con objetos, sin archivo.
+
+Esta resolución difiere de la opción B de la sección «Opciones»: aquí la unicidad queda en T-2.7 (no en T-5.1), porque es una
+regla de `Compressor`, no del archivo. El archivo (`compressors.<wireId>`, DM-44) pertenece a T-5.1: T-5.1 parsea
+`SMARTCACHE_CONFIG`, construye la lista de compresores y llama a `CompressorRegistry.register`. Las contradicciones 1 a 4
+de arriba quedan así:
+
+1. Dueño: `SmartCacheSettings.load()` sigue en T-5.1 (PLAN.md:1167). T-2.7 no lo implementa.
+2. Formato del valor: queda sin definir para compresores propios. Es decisión de T-5.1, no bloquea las pruebas de T-2.7.
+3. Duplicado: se prueba en el registro (T-2.7), no en el archivo.
+4. Firma: `smartCacheManager(settings, keyPrefix)` (PLAN.md:260) sigue sin resolverse; es de T-5.1.
+
+Pruebas: `AtZ01CompressorContractRedTest` (api) y `UtCompressorSpiRedTest` (internal), ambas con `TODO("T-2.7")`.
