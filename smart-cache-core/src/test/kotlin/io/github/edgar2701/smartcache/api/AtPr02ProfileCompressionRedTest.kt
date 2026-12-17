@@ -3,6 +3,7 @@ package io.github.edgar2701.smartcache.api
 
 import io.github.edgar2701.smartcache.RedStubs
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -44,9 +45,16 @@ class AtPr02ProfileCompressionRedTest {
             }
         val error =
             assertThrows(IllegalStateException::class.java) {
-                manager.cache("users", KeyCodecs.string(), StringCodec()) { compressor(unregistered) }
+                manager.cache(CACHE_NAME_SENTINEL, KeyCodecs.string(), StringCodec()) { compressor(unregistered) }
             }
-        // El compresor solo tiene wireId (3): el mensaje lo nombra; la redacción exacta la fija T-5.1.
-        assertTrue(error.message.orEmpty().contains("3"), "el mensaje debe nombrar el compresor: ${error.message}")
+        // El compresor solo tiene wireId (3): el mensaje lo nombra como token; la redacción exacta la fija T-5.1.
+        val message = error.message.orEmpty()
+        assertTrue(Regex("\\b3\\b").containsMatchIn(message), "el mensaje debe nombrar el compresor: $message")
+        // Sin datos del consumidor: el nombre de la caché (sentinela) no aparece.
+        assertFalse(message.contains(CACHE_NAME_SENTINEL), "el mensaje no debe incluir datos del consumidor: $message")
+    }
+
+    private companion object {
+        const val CACHE_NAME_SENTINEL = "sentinel-cache-name"
     }
 }

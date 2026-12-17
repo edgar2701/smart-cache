@@ -11,6 +11,8 @@ public open class SmartCacheException(
 ) : RuntimeException(message, cause) {
     init {
         // Llamada en init a propósito: AT-MSG01 debe fallar por TODO("T-2.1") y no por una aserción (PLAN §9.3, PLAN-DEFECT-007).
+        // T-2.1: si el mensaje no cumple la regla, `IllegalArgumentException` sustituye al error original en la ruta de errores;
+        // al implementar, los mensajes internos deben ser constantes que la cumplan (la validación es de contrato, no de datos).
         checkExceptionMessage(message)
     }
 }

@@ -2,6 +2,7 @@
 package io.github.edgar2701.smartcache.api
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -36,6 +37,13 @@ class AtMsg01ErrorMessagesRedTest {
             rejectedInputs.forEach { input ->
                 assertThrows(IllegalArgumentException::class.java) { construct(input) }
             }
+        }
+
+        // Los mensajes son fijos (DM-28): el mensaje de la causa (tercero) no se copia al de la excepción.
+        val cause = RuntimeException(SENTINEL)
+        listOf(SmartCacheException("fixed message", cause), L2UnavailableException("fixed message", cause)).forEach { error ->
+            assertEquals("fixed message", error.message)
+            assertFalse(error.message.orEmpty().contains(SENTINEL))
         }
     }
 
