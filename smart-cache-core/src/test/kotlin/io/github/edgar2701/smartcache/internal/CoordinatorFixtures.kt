@@ -51,6 +51,8 @@ internal class RecordingLocalCache : LocalCache {
     }
 
     override fun cleanUp() = Unit
+
+    override fun estimatedSize(): Long = entries.size.toLong()
 }
 
 /** Sumidero de eventos que guarda cada evento en orden. */
