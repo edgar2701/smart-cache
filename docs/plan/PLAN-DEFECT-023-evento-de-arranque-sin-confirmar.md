@@ -29,7 +29,18 @@ A.
 
 ## Estado
 
-Pendiente de decisión del mantenedor.
+Resuelto: opción A (ver la decisión abajo).
+
+## Decisión del mantenedor (2026-12-17)
+
+**Opción A.** El arranque sin confirmar pasa por `onLossDetected(STARTUP_UNCONFIRMED)`: emite `Degraded(STARTUP_UNCONFIRMED)` y cuenta en
+`degradedTransitions` (§6.3, línea de `onLossDetected`; §5.6). Matiz: una degradación ya activa no cuenta como transición nueva
+(`onLossDetected` con `isChannelDegraded` ya activo solo actualiza el motivo), así que el reintento cada `heartbeatInterval` no vuelve a
+emitir ni a contar. AT-D08 lo comprueba con un único evento `Degraded(STARTUP_UNCONFIRMED)` tras los reintentos.
+
+## Aplicado
+
+- Aserción adicional en AT-D08 (un solo evento tras los reintentos). Sin cambios en el stub ni en el Anexo A.
 
 ## Nota sobre el reloj (resuelto en las pruebas, sin contrato)
 
