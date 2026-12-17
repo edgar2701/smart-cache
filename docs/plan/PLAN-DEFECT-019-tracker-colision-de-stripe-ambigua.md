@@ -1,39 +1,25 @@
-# Plan-defect: semántica de la colisión de stripe en UT-TRACKER
+# Plan-defect: semántica de la colisión de stripe en UT-TRACKER (resuelto por §6.3)
 
 ## Cited section
 
-PLAN §6.3 (`InvalidationTracker`, `TRACKER_STRIPE_COUNT` = 1 024, `TRACKER_HASH_MULTIPLIER` = 31), §11.2 (Anexo A: `Ticket`,
-`InvalidationTracker`); ACCEPTANCE-TESTS.md, fila UT-TRACKER.
+PLAN §6.3 (pseudocódigo normativo de `InvalidationTracker`, líneas 578-587: `issueTicket`, `isTicketValid`,
+`markKeyInvalidated`, `markCacheInvalidated`, `markAllInvalidated`), §11.2 (Anexo B: `tracker`, «uno por manager», línea 1327);
+ACCEPTANCE-TESTS.md, fila UT-TRACKER.
 
 ## Defect
 
-La fila UT-TRACKER dice: «colisión de *stripe* solo evita poblar». No dice si la colisión afecta a la validez de un *ticket*
-ajeno o solo a la decisión de poblar L1. La frase admite dos lecturas que producen resultados distintos en
-`isTicketValid(ticket)` tras `markKeyInvalidated`:
+La fila UT-TRACKER dice «colisión de *stripe* solo evita poblar». En una primera lectura parecía admitir dos efectos sobre los
+*tickets* de otras claves. El pseudocódigo de §6.3 ya lo fija: `isTicketValid` compara el contador del *stripe* del ticket, y
+`markKeyInvalidated` incrementa el contador del *stripe* de la clave invalidada. Un ticket de otra clave del mismo *stripe* queda
+inválido. La línea 587 del plan lo confirma: «Una colisión de *stripe* solo evita poblar L1: es segura».
 
-- Lectura 1: la colisión solo impide poblar L1 para la clave colisionada; `isTicketValid` del ticket de la otra clave no cambia.
-- Lectura 2: la colisión invalida también los *tickets* de todas las claves del mismo *stripe* (conservador).
+No hay decisión pendiente. Esta entrada se conserva para que quede constancia del análisis.
 
-Sin decidirlo, la prueba afirmaría una de las dos y podría estar mal.
+## Resolución (T-R.2b, 2026-12-17)
 
-Las demás cláusulas de UT-TRACKER son claras (`markCacheInvalidated("a")` no invalida los tickets de "b"; `markAllInvalidated`
-invalida todos; `floorMod` con hash negativo) y se pueden escribir, pero se escriben junto con la ambigüedad y se decide
-después.
+Efecto de una colisión de *stripe*, según §6.3: un ticket de otra clave del mismo *stripe* queda inválido, es decir, no se puebla L1
+con esa carga. Ningún ticket de otro *stripe* cambia. Así se escribe UT-TRACKER (`UtTrackerRedTest`), con la colisión encontrada entre
+2 100 claves (más que los 1 024 *stripes*, así que hay al menos una).
 
-## Task blocked
-
-T-4.2 (`InvalidationTracker`). Prueba: UT-TRACKER.
-
-## Opciones (decisión del mantenedor)
-
-A. **Lectura 1**: la colisión solo evita poblar. Un *ticket* ajeno sigue válido.
-B. **Lectura 2**: la colisión invalida los *tickets* de todo el *stripe*. Más conservador, con más falsos negativos de población.
-
-## Recomendación
-
-A. Coincide con la frase literal de la fila («solo evita poblar») y con la idea de que un *stripe* es una optimización de memoria,
-no un límite de correctitud.
-
-## Estado
-
-Pendiente de decisión. UT-TRACKER no se escribe hasta fijar la semántica.
+Corrección posterior a la revisión: la primera versión de este documento proponía la lectura 1 como recomendación y la presentaba
+como decisión abierta. Eso contradice §6.3; se retiró.

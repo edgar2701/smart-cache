@@ -27,6 +27,8 @@ T-4.3 (`Envelope`). Pruebas: UT-ENVELOPE (cláusula de expiración) y UT-FUZZ-EN
 
 A. **Reloj como parámetro y `remainingTime` en `Valid`.** `read(bytes, codecFormatId, maxValueBytes, compressors, nowEpochMillis: Long)`;
    `Valid` lleva `remainingTime: Duration` (`Duration.INFINITE` si `expiresAt` = 0) y `Expired` se decide con `nowEpochMillis`.
+   Nota de nombres: `Valid` ya tiene un campo `remaining: ByteArray` (bytes restantes de la entrada, `InternalApi.kt:184`). El
+   tiempo restante no puede llamarse `remaining`; por eso la opción usa `remainingTime`.
 B. **Reloj por `WallClock` inyectable** en lugar de `Long`. Coherente con `WallClock` (T-2.1), pero obliga a pasar un objeto
    por cada lectura.
 C. **Dejar la expiración fuera de `Envelope`** (la decide la L1/L2 de T-5.2a). UT-ENVELOPE pierde la cláusula y UT-FUZZ-ENVELOPE
