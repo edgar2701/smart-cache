@@ -10,17 +10,17 @@ import io.github.edgar2701.smartcache.api.MessageIgnored
 import io.github.edgar2701.smartcache.api.MessageIgnoredReason
 import io.github.edgar2701.smartcache.api.SequenceGapDetected
 import io.github.edgar2701.smartcache.testkit.InMemoryBusHub
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
 // UT-COORDINATOR (ACCEPTANCE-TESTS.md; PLAN T-4.6b, §6.3 «Coordinador (un único actor)»; reasignada desde T-4.6a por PLAN-DEFECT-024). Prueba en rojo: la primera llamada de cada
@@ -50,28 +50,24 @@ class UtCoordinatorRedTest {
     private suspend fun TestScope.singleActorProcessesConcurrentSendersWithoutLosingUpdates() {
         val h = fresh()
         h.coordinator.start()
-        val threads = 8
-        val perThread = 200
-        val pool = Executors.newFixedThreadPool(threads)
-        val ready = CountDownLatch(threads)
-        val go = CountDownLatch(1)
-        val done = CountDownLatch(threads)
-        repeat(threads) { t ->
-            pool.execute {
-                ready.countDown()
-                go.await()
-                for (seq in 1..perThread) h.coordinator.onBusMessage(peerBytes(h, seq.toLong(), originOf(t + 1)))
-                done.countDown()
+        // Emisores concurrentes en tiempo virtual (PLAN-DEFECT-027, opción C): ocho corrutinas intercaladas con yield() sobre el
+        // scheduler de runTest, sin hilos reales; la carrera real con hilos queda cubierta por IT-12.
+        val senders = 8
+        val perSender = 200
+        val jobs =
+            List(senders) { s ->
+                launch {
+                    for (seq in 1..perSender) {
+                        h.coordinator.onBusMessage(peerBytes(h, seq.toLong(), originOf(s + 1)))
+                        if (seq % 10 == 0) yield()
+                    }
+                }
             }
-        }
-        ready.await()
-        go.countDown()
-        assertTrue(done.await(30, TimeUnit.SECONDS), "los emisores terminan")
-        pool.shutdown()
+        jobs.joinAll()
         runCurrent()
 
         assertEquals(
-            threads * perThread,
+            senders * perSender,
             h.sink.events
                 .filterIsInstance<InvalidationReceived>()
                 .size,

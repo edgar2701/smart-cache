@@ -48,7 +48,7 @@ Por prueba, sin decidir por el mantenedor:
 
 ## Estado
 
-Decidido el 2026-12-17; **aplicación pendiente**.
+Resuelto y aplicado (decidido el 2026-12-17).
 
 ## Decisión (mantenedor, 2026-12-17: «Confirmo las opciones recomendadas»)
 
@@ -65,8 +65,13 @@ Si el mantenedor quería B para INV-I5 o A para UT-COORDINATOR, hay que corregir
 
 ## Aplicado
 
-Nada todavía. Pendiente, en una tarea posterior de la rama:
+1. §9.4 de `PLAN.md`: la excepción de hilos reales cubre IT-12 e INV-I5; el tiempo real de INV-I5 es solo cota superior de espera y
+   la prueba entra en `flaky-check.sh`.
+2. `UtCoordinatorRedTest.kt`: el caso `singleActorProcessesConcurrentSendersWithoutLosingUpdates` usa ocho corrutinas intercaladas con
+   `yield()` sobre el scheduler de `runTest`; se quitan `Executors`, `CountDownLatch` y `TimeUnit`. Mantiene las tres aserciones
+   (ningún mensaje se pierde, sin huecos, sin duplicados falsos) y la primera llamada (`start()`) sigue siendo un `TODO` fuera de toda
+   aserción.
+3. `InvInI5SingleSenderRedTest.kt`: el comentario de cabecera cita la excepción ya decidida en lugar de «pendiente».
 
-1. §9.4 de `PLAN.md`: añadir INV-I5 a la excepción de hilos reales (hoy solo IT-12).
-2. `UtCoordinatorRedTest.kt`: reescribir el caso con tiempo virtual y quitar `Executors`, `CountDownLatch` y `TimeUnit`.
-3. Hasta entonces, INV-I5 y UT-COORDINATOR conservan los hilos reales y esta desviación está declarada aquí y en la cabecera de INV-I5.
+Limitación asumida con la opción C: el caso de UT-COORDINATOR ya no comprueba una carrera real entre hilos, solo la serialización del
+actor ante emisores intercalados; la carrera real queda a cargo de IT-12.

@@ -27,8 +27,8 @@ import kotlin.time.Duration.Companion.seconds
 // falla con TODO("T-3.2") fuera de cualquier aserción. El orden se comprueba en el orden de entrega del bus: si una sequence se publicara
 // antes que otra menor, la entrega rompería la secuencia consecutiva. 100 hilos reales pasan a la vez por una barrera.
 // El publicador lanza una corrutina permanente: usa un scope propio sobre Dispatchers.Default que se cancela al final. INV-I5 usa hilos
-// reales a propósito (barrera de 100 corrutinas, ACCEPTANCE-TESTS.md), así que se aparta de §9.4; es una excepción pendiente de decisión
-// del mantenedor. Con `this` (el scope de runBlocking), runBlocking esperaría por esa corrutina y la prueba se colgaría.
+// reales a propósito (barrera de 100 corrutinas, ACCEPTANCE-TESTS.md); es una excepción de §9.4 decidida en PLAN-DEFECT-027 (opción A),
+// junto a IT-12: el tiempo real solo se usa como cota superior de espera. Con `this` (el scope de runBlocking), runBlocking esperaría por esa corrutina y la prueba se colgaría.
 @OptIn(InternalSmartCacheApi::class)
 @Suppress("ktlint:standard:function-naming")
 class InvInI5SingleSenderRedTest {
