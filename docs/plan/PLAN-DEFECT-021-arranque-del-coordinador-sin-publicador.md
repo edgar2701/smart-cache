@@ -34,4 +34,8 @@ B oculta la dependencia que A hace explícita. C descarta las pruebas de salud e
 
 ## Estado
 
-Pendiente de decisión.
+Resuelto: opción A (ver la decisión abajo).
+
+## Decisión del mantenedor (2026-12-17)
+
+**Opción A.** El constructor de `InvalidationCoordinator` añade `publisher: InvalidationPublisher`, y `start()` encola un latido con `publisher.enqueueHeartbeat()`. Aplicado en `InternalApi.kt` y en la fila del Anexo A.

@@ -369,6 +369,7 @@ internal class InvalidationCoordinator(
     wallClock: WallClock,
     monotonicClock: MonotonicClock,
     tracker: InvalidationTracker,
+    publisher: InvalidationPublisher,
     localCaches: Map<String, LocalCache>,
     gapEpisodesBeforeDegrading: Int = SmartCacheDefaults.DEFAULT_GAP_EPISODES_BEFORE_DEGRADING,
     gapWindow: Duration = SmartCacheDefaults.DEFAULT_GAP_WINDOW,
@@ -377,6 +378,7 @@ internal class InvalidationCoordinator(
     failOnBusUnavailable: Boolean = false,
     eventSink: CacheEventSink = CacheEventSink { },
 ) {
+    /** Arranque (§6.3): suscribe, encola un latido con `publisher.enqueueHeartbeat()` y espera su loopback (PLAN-DEFECT-021). */
     fun start(): Unit = TODO("T-4.6a")
 
     fun onBusMessage(bytes: ByteArray): Unit = TODO("T-4.6a")
