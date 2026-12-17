@@ -146,7 +146,22 @@ class UtCoordinatorRedTest {
         // El actor no corre hasta runCurrent: COORDINATOR_QUEUE_CAPACITY + 1 envíos seguidos desbordan la cola.
         for (seq in 1..SmartCacheDefaults.COORDINATOR_QUEUE_CAPACITY + 1) h.coordinator.onBusMessage(peerBytes(h, seq.toLong()))
         runCurrent()
-        assertTrue(h.sink.events.contains(Degraded(DegradedReason.COORDINATOR_OVERFLOW)))
+        val events = h.sink.events.toList()
+        assertTrue(events.contains(Degraded(DegradedReason.COORDINATOR_OVERFLOW)))
+        assertTrue(
+            events.indexOfFirst {
+                it ==
+                    Degraded(
+                        DegradedReason.COORDINATOR_OVERFLOW,
+                    )
+            } < events.indexOfFirst { it is InvalidationReceived },
+            "la pérdida se declara antes de procesar el siguiente mensaje",
+        )
+        assertEquals(
+            SmartCacheDefaults.COORDINATOR_QUEUE_CAPACITY,
+            events.filterIsInstance<InvalidationReceived>().size,
+            "el mensaje que no cupo se descarta",
+        )
         assertEquals(ManagerHealth.Degraded(DegradedReason.COORDINATOR_OVERFLOW), h.coordinator.health)
     }
 

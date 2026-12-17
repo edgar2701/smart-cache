@@ -130,14 +130,20 @@ internal fun TestScope.deliverAndRun(
     runCurrent()
 }
 
-/** Avanza a la vez el reloj virtual del harness y el tiempo virtual de la prueba. */
+/** Avanza el reloj del harness y el tiempo de la prueba juntos, en pasos de WATCHDOG_PERIOD, para que cada tick lea su propio instante. */
 internal fun TestScope.advanceBoth(
     harness: CoordinatorHarness,
     duration: Duration,
 ) {
-    harness.clock.advance(duration)
-    advanceTimeBy(duration)
-    runCurrent()
+    val step = SmartCacheDefaults.DEFAULT_HEARTBEAT_INTERVAL / SmartCacheDefaults.WATCHDOG_DIVISOR
+    var remaining = duration
+    while (remaining > Duration.ZERO) {
+        val slice = if (remaining < step) remaining else step
+        harness.clock.advance(slice)
+        advanceTimeBy(slice)
+        runCurrent()
+        remaining -= slice
+    }
 }
 
 /** Mensaje de [origin] con `sentAt` = ahora, salvo que se indique otro; la forma respeta la gramática de §7.3 por tipo. */

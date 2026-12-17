@@ -57,10 +57,10 @@ class CoordinatorChecksRedTest {
             assertEquals(3L, h.coordinator.stats.messagesIgnoredByReason["DUPLICATE"])
             assertEquals(0, h.l1.flushes, "los duplicados no vacían L1")
 
-            // El duplicado no refresca lastSeenAt de A: a 70 s se repite, a 76 s A ya está purgado (retención de 75 s desde 0 s).
+            // El duplicado no refresca lastSeenAt de A: a 70 s se repite; la purga ocurre en un tick del watchdog (76,25 s) y a 77 s A ya no está.
             advanceBoth(h, 70.seconds)
             deliverAndRun(h, peerBytes(h, 5))
-            advanceBoth(h, 6.seconds)
+            advanceBoth(h, 7.seconds)
             deliverAndRun(h, peerBytes(h, 8)) // si A siguiera conocido con lastSequence = 5, esto sería un hueco
             assertTrue(h.sink.events.none { it is SequenceGapDetected && it.originId == PEER_ORIGIN }, "A fue purgado: 8 es línea base")
         }
@@ -145,7 +145,9 @@ class CoordinatorChecksRedTest {
             advanceBoth(h, 70.seconds)
             val other = originOf(1)
             deliverAndRun(h, peerBytes(h, 9, other)) // otro origen, activo a los 70 s
-            advanceBoth(h, 8.seconds) // A lleva 78 s inactivo (> 75 s): purgado; el otro, 8 s
+            // A lleva 78 s inactivo (> 75 s): purgado; el otro, 8 s. El canal está degradado por silencio desde 15 s.
+            advanceBoth(h, 8.seconds)
+            assertTrue(h.coordinator.isChannelDegraded, "la purga y el reenvío ocurren con el canal degradado (sin latidos propios)")
             h.l1.put(encodedKey(2), L1Entry("v", 1), 30.seconds)
 
             deliverAndRun(h, peerBytes(h, 5)) // reenvío de A con sentAt actual

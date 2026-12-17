@@ -93,8 +93,10 @@ class CoordinatorHealthRedTest {
             assertEquals(ManagerHealth.Degraded(DegradedReason.STARTUP_UNCONFIRMED), soft.coordinator.health)
             assertTrue(soft.sink.events.contains(Degraded(DegradedReason.STARTUP_UNCONFIRMED)))
             val assigned = soft.publisher.lastAssignedSequence()
-            advanceBoth(soft, SmartCacheDefaults.DEFAULT_HEARTBEAT_INTERVAL * 3)
-            assertTrue(soft.publisher.lastAssignedSequence() >= assigned + 3, "reintenta un latido cada heartbeatInterval")
+            // 30 s con heartbeatInterval = 5 s: entre 4 y 8 reintentos (cota con jitter ±20 % y sin reintentar más rápido).
+            advanceBoth(soft, SmartCacheDefaults.DEFAULT_HEARTBEAT_INTERVAL * 6)
+            val retries = soft.publisher.lastAssignedSequence() - assigned
+            assertTrue(retries in 4..8, "reintenta un latido cada heartbeatInterval; reintentos: $retries")
 
             val strict =
                 CoordinatorHarness(backgroundScope, hub, 3, 60.seconds, coordinatorBus = NoLoopbackBus(), failOnBusUnavailable = true)
