@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.api
 
+import io.github.edgar2701.smartcache.internal.InternalSmartCacheApi
+import io.github.edgar2701.smartcache.internal.L1Limit
 import kotlin.time.Duration
 
-// Builders de configuración (PLAN §5.6). Los setters están; los valores por defecto y las validaciones viven en T-5.1
-// (manager) y T-2.1 / T-2.6 (caché). Esqueleto de T-R.1.
+// Builders de configuración (PLAN §5.6). Los setters están, y `CacheConfig.Builder.build()`, las propiedades de lectura y
+// `validate` son esqueleto con TODO de T-2.6 (PLAN-DEFECT-005). Los valores por defecto y las validaciones viven en T-5.1
+// (manager) y T-2.1 / T-2.6 (caché). Esqueleto de T-R.1, ampliado en T-R.2a.
 
 /** Compresor (PLAN §5.4). `wireId` 1 = LZ4 (módulo oficial), 2 reservado, 3..255 propios. Único por manager. */
 public interface Compressor {
@@ -106,7 +109,19 @@ public class CacheConfig<K : Any, V : Any> private constructor() {
 
         public fun minCompressionSizeBytes(bytes: Int): Unit = TODO("T-2.6")
 
-        public fun negativeCacheTtl(ttl: Duration?): Unit = TODO("T-5.7b")
+        public fun negativeCacheTtl(ttl: Duration?): Unit = TODO("T-2.6")
+
+        // Sobrecargas para Java: los setters de arriba usan `kotlin.time.Duration` (clase en línea, nombre mangled).
+        public fun l1Ttl(ttl: java.time.Duration): Unit = TODO("T-2.6")
+
+        public fun l2Ttl(ttl: java.time.Duration): Unit = TODO("T-2.6")
+
+        public fun loadTimeout(timeout: java.time.Duration): Unit = TODO("T-2.6")
+
+        public fun negativeCacheTtl(ttl: java.time.Duration?): Unit = TODO("T-2.6")
+
+        /** Configuración resuelta (PLAN-DEFECT-005, lectura). Aplica los valores del perfil y las validaciones. */
+        public fun build(): CacheConfig<K, V> = TODO("T-2.6")
     }
 
     public companion object {
@@ -114,4 +129,31 @@ public class CacheConfig<K : Any, V : Any> private constructor() {
         @JvmStatic
         public fun <K : Any, V : Any> builder(): Builder<K, V> = TODO("T-2.5")
     }
+
+    /** Lectura de la configuración resuelta (PLAN-DEFECT-005). */
+    public val l1Ttl: Duration get() = TODO("T-2.6")
+
+    public val l2Ttl: Duration get() = TODO("T-2.6")
+
+    public val profile: CacheProfile get() = TODO("T-2.6")
+
+    public val compressor: Compressor? get() = TODO("T-2.6")
+
+    public val minCompressionSizeBytes: Int get() = TODO("T-2.6")
+
+    public val negativeCacheTtl: Duration? get() = TODO("T-2.6")
+
+    public val maxValueBytes: Int get() = TODO("T-2.6")
+
+    public val loadTimeout: Duration get() = TODO("T-2.6")
+
+    /** Límite de L1 resuelto (PLAN §5.6, exclusivo: `Entries` o `Weight`). LARGE_PAYLOADS resuelve a `Weight`. */
+    @InternalSmartCacheApi
+    public val l1Limit: L1Limit get() = TODO("T-2.6")
+
+    /** `weigher` resuelto; `null` sin `maximumWeight`. Con `maximumWeight` es obligatorio (PLAN §5.6). */
+    public val weigher: Weigher<K, V>? get() = TODO("T-2.6")
+
+    /** Validaciones de §5.5 (b) y (c); `registeredCompressors` son los wireId registrados (PLAN §11, T-2.6). */
+    public fun validate(registeredCompressors: Set<Int>): Unit = TODO("T-2.6")
 }

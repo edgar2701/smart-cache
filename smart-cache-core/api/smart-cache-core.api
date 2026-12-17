@@ -16,6 +16,15 @@ public final class io/github/edgar2701/smartcache/api/BlockingSmartCache$Default
 	public static synthetic fun put-moChb0s$default (Lio/github/edgar2701/smartcache/api/BlockingSmartCache;Ljava/lang/Object;Ljava/lang/Object;Lkotlin/time/Duration;ILjava/lang/Object;)V
 }
 
+public final class io/github/edgar2701/smartcache/api/ByteArrayCodec : io/github/edgar2701/smartcache/api/Codec {
+	public fun <init> ()V
+	public synthetic fun decode ([B)Ljava/lang/Object;
+	public fun decode ([B)[B
+	public synthetic fun encode (Ljava/lang/Object;)[B
+	public fun encode ([B)[B
+	public fun getFormatId ()I
+}
+
 public final class io/github/edgar2701/smartcache/api/CacheClosedException : io/github/edgar2701/smartcache/api/SmartCacheException {
 	public fun <init> (Ljava/lang/String;)V
 }
@@ -23,18 +32,34 @@ public final class io/github/edgar2701/smartcache/api/CacheClosedException : io/
 public final class io/github/edgar2701/smartcache/api/CacheConfig {
 	public static final field Companion Lio/github/edgar2701/smartcache/api/CacheConfig$Companion;
 	public static final fun builder ()Lio/github/edgar2701/smartcache/api/CacheConfig$Builder;
+	public final fun getCompressor ()Lio/github/edgar2701/smartcache/api/Compressor;
+	public final fun getL1Limit ()Lio/github/edgar2701/smartcache/internal/L1Limit;
+	public final fun getL1Ttl-UwyO8pc ()J
+	public final fun getL2Ttl-UwyO8pc ()J
+	public final fun getLoadTimeout-UwyO8pc ()J
+	public final fun getMaxValueBytes ()I
+	public final fun getMinCompressionSizeBytes ()I
+	public final fun getNegativeCacheTtl-FghU774 ()Lkotlin/time/Duration;
+	public final fun getProfile ()Lio/github/edgar2701/smartcache/api/CacheProfile;
+	public final fun getWeigher ()Lio/github/edgar2701/smartcache/api/Weigher;
+	public final fun validate (Ljava/util/Set;)V
 }
 
 public final class io/github/edgar2701/smartcache/api/CacheConfig$Builder {
+	public final fun build ()Lio/github/edgar2701/smartcache/api/CacheConfig;
 	public final fun compressor (Lio/github/edgar2701/smartcache/api/Compressor;)V
+	public final fun l1Ttl (Ljava/time/Duration;)V
 	public final fun l1Ttl-LRDsOJo (J)V
+	public final fun l2Ttl (Ljava/time/Duration;)V
 	public final fun l2Ttl-LRDsOJo (J)V
 	public final fun l2TtlJitterRatio (D)V
+	public final fun loadTimeout (Ljava/time/Duration;)V
 	public final fun loadTimeout-LRDsOJo (J)V
 	public final fun maxValueBytes (I)V
 	public final fun maximumEntries (J)V
 	public final fun maximumWeight (JLio/github/edgar2701/smartcache/api/Weigher;)V
 	public final fun minCompressionSizeBytes (I)V
+	public final fun negativeCacheTtl (Ljava/time/Duration;)V
 	public final fun negativeCacheTtl-BwNAW2A (Lkotlin/time/Duration;)V
 	public final fun profile (Lio/github/edgar2701/smartcache/api/CacheProfile;)V
 	public final fun readFailurePolicy (Lio/github/edgar2701/smartcache/api/ReadFailurePolicy;)V
@@ -265,6 +290,13 @@ public final class io/github/edgar2701/smartcache/api/InvalidationType : java/la
 
 public abstract interface class io/github/edgar2701/smartcache/api/KeyCodec {
 	public abstract fun encode (Ljava/lang/Object;)Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/api/KeyCodecs {
+	public static final field INSTANCE Lio/github/edgar2701/smartcache/api/KeyCodecs;
+	public static final fun long ()Lio/github/edgar2701/smartcache/api/KeyCodec;
+	public static final fun string ()Lio/github/edgar2701/smartcache/api/KeyCodec;
+	public static final fun uuid ()Lio/github/edgar2701/smartcache/api/KeyCodec;
 }
 
 public final class io/github/edgar2701/smartcache/api/L2CircuitClosed : io/github/edgar2701/smartcache/api/CacheEvent {
@@ -568,6 +600,18 @@ public final class io/github/edgar2701/smartcache/api/SmartCacheManager$DefaultI
 	public static synthetic fun cache$default (Lio/github/edgar2701/smartcache/api/SmartCacheManager;Ljava/lang/String;Lio/github/edgar2701/smartcache/api/KeyCodec;Lio/github/edgar2701/smartcache/api/Codec;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/SmartCache;
 }
 
+public final class io/github/edgar2701/smartcache/api/StringCodec : io/github/edgar2701/smartcache/api/Codec {
+	public fun <init> ()V
+	public fun <init> (Ljava/nio/charset/Charset;)V
+	public synthetic fun <init> (Ljava/nio/charset/Charset;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun decode ([B)Ljava/lang/Object;
+	public fun decode ([B)Ljava/lang/String;
+	public synthetic fun encode (Ljava/lang/Object;)[B
+	public fun encode (Ljava/lang/String;)[B
+	public final fun getCharset ()Ljava/nio/charset/Charset;
+	public fun getFormatId ()I
+}
+
 public final class io/github/edgar2701/smartcache/api/TtlOnlyManagerConfig {
 }
 
@@ -576,6 +620,7 @@ public final class io/github/edgar2701/smartcache/api/TtlOnlyManagerConfig$Build
 
 public abstract class io/github/edgar2701/smartcache/api/TypeRef {
 	public fun <init> ()V
+	public final fun getType ()Ljava/lang/reflect/Type;
 }
 
 public final class io/github/edgar2701/smartcache/api/ValueRejected : io/github/edgar2701/smartcache/api/CacheEvent {
@@ -667,6 +712,32 @@ public final class io/github/edgar2701/smartcache/internal/InternalOverrides {
 }
 
 public abstract interface annotation class io/github/edgar2701/smartcache/internal/InternalSmartCacheApi : java/lang/annotation/Annotation {
+}
+
+public abstract interface class io/github/edgar2701/smartcache/internal/L1Limit {
+	public abstract fun getMaximum ()J
+}
+
+public final class io/github/edgar2701/smartcache/internal/L1Limit$Entries : io/github/edgar2701/smartcache/internal/L1Limit {
+	public fun <init> (J)V
+	public final fun component1 ()J
+	public final fun copy (J)Lio/github/edgar2701/smartcache/internal/L1Limit$Entries;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/internal/L1Limit$Entries;JILjava/lang/Object;)Lio/github/edgar2701/smartcache/internal/L1Limit$Entries;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getMaximum ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/internal/L1Limit$Weight : io/github/edgar2701/smartcache/internal/L1Limit {
+	public fun <init> (J)V
+	public final fun component1 ()J
+	public final fun copy (J)Lio/github/edgar2701/smartcache/internal/L1Limit$Weight;
+	public static synthetic fun copy$default (Lio/github/edgar2701/smartcache/internal/L1Limit$Weight;JILjava/lang/Object;)Lio/github/edgar2701/smartcache/internal/L1Limit$Weight;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getMaximum ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class io/github/edgar2701/smartcache/internal/MonotonicClock {

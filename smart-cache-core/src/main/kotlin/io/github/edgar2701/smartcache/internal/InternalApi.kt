@@ -4,6 +4,7 @@ package io.github.edgar2701.smartcache.internal
 import io.github.edgar2701.smartcache.api.CacheEvent
 import io.github.edgar2701.smartcache.api.Compressor
 import io.github.edgar2701.smartcache.api.SmartCacheManager
+import kotlinx.coroutines.CoroutineScope
 import java.util.UUID
 import kotlin.time.Duration
 
@@ -26,6 +27,23 @@ public interface WallClock {
 @InternalSmartCacheApi
 public interface MonotonicClock {
     public fun nowNanos(): Long
+}
+
+/**
+ * Límite de la L1 (PLAN §5.6): exactamente uno, con valor > 0. `Entries` es `maximumEntries`; `Weight` es `maximumWeight`
+ * (el peso de cada entrada es `L1Entry.weight`). Lo lee `CacheConfig.l1Limit` (PLAN-DEFECT-005, PR #28).
+ */
+@InternalSmartCacheApi
+public sealed interface L1Limit {
+    public val maximum: Long
+
+    public data class Entries(
+        override val maximum: Long,
+    ) : L1Limit
+
+    public data class Weight(
+        override val maximum: Long,
+    ) : L1Limit
 }
 
 /** Fuente de aleatoriedad inyectable (T-2.1): uniforme en `[-ratio, +ratio]`. */
@@ -96,11 +114,21 @@ internal interface LocalCache {
     fun invalidateAll()
 
     fun cleanUp()
+
+    /** Punto de observación de `cleanUp()` (PLAN-DEFECT-016): número de entradas, incluidas las vencidas no purgadas. */
+    @InternalSmartCacheApi
+    fun estimatedSize(): Long
 }
 
 /** Compresor oficial (T-2.7): la implementa `Lz4.compressor()`; es la única forma de usar wireId 1 (PLAN §5.4). */
 @InternalSmartCacheApi
 public interface OfficialCompressor : Compressor
+
+/** Registro de compresores de un manager (T-2.7, PLAN §5.4, PLAN-DEFECT-014). Valida wireId y unicidad sobre objetos; el archivo (T-5.1) solo produce la lista. */
+internal object CompressorRegistry {
+    /** Lanza `IllegalArgumentException` si un wireId está fuera de 3..255 (salvo `OfficialCompressor` con 1) o se repite. */
+    fun register(compressors: List<Compressor>): Map<Int, Compressor> = TODO("T-2.7")
+}
 
 /** Sondas y ajustes de pruebas del manager (T-2.1). Accesible como `manager.internalOverrides` con opt-in. */
 @InternalSmartCacheApi
@@ -127,8 +155,10 @@ public class InternalOverrides internal constructor() {
 public val SmartCacheManager.internalOverrides: InternalOverrides
     get() = TODO("T-2.1")
 
-/** Coalescencia de cargas por clave (T-2.3). */
-internal class SingleFlight<V> {
+/** Coalescencia de cargas por clave (T-2.3). El `scope` aporta el `SupervisorJob` y el dispatcher (PLAN §6.3, §9.4). */
+internal class SingleFlight<V>(
+    private val scope: CoroutineScope,
+) {
     suspend fun join(
         encodedKey: String,
         block: suspend () -> V,
