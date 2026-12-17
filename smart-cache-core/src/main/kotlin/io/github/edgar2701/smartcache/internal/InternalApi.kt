@@ -324,7 +324,9 @@ internal class InvalidationPublisher(
     monotonicClock: MonotonicClock,
     queueCapacity: Int = SmartCacheDefaults.PUBLISH_QUEUE_CAPACITY,
     publishTimeout: Duration = SmartCacheDefaults.DEFAULT_PUBLISH_TIMEOUT,
+    eventSink: CacheEventSink = CacheEventSink { },
 ) {
+    /** Clave mayor que MAX_KEY_BYTES ⇒ `IllegalArgumentException` antes de encolar, igual que put y get (PLAN-DEFECT-020). */
     fun enqueue(
         cacheName: String,
         effectiveSchemaVersion: String,
@@ -336,7 +338,13 @@ internal class InvalidationPublisher(
         effectiveSchemaVersion: String,
     ): PublishTicket = TODO("T-4.4")
 
+    /** HEARTBEAT por la misma cola y con la misma sequence que las invalidaciones (PLAN-DEFECT-020). */
+    fun enqueueHeartbeat(): PublishTicket = TODO("T-4.4")
+
     fun lastAssignedSequence(): Long = TODO("T-4.4")
+
+    /** Número de solicitudes descartadas por desbordamiento de la cola (`invalidationPublishOverflows`, PLAN-DEFECT-020). */
+    fun overflowCount(): Long = TODO("T-4.4")
 }
 
 /** Emisor de latidos (T-4.5). Firma según PLAN-DEFECT-017 (aprobada). */
@@ -367,12 +375,16 @@ internal class InvalidationCoordinator(
     heartbeatInterval: Duration = SmartCacheDefaults.DEFAULT_HEARTBEAT_INTERVAL,
     heartbeatTimeout: Duration = SmartCacheDefaults.DEFAULT_HEARTBEAT_TIMEOUT,
     failOnBusUnavailable: Boolean = false,
+    eventSink: CacheEventSink = CacheEventSink { },
 ) {
     fun start(): Unit = TODO("T-4.6a")
 
     fun onBusMessage(bytes: ByteArray): Unit = TODO("T-4.6a")
 
     fun close(): Unit = TODO("T-4.6a")
+
+    /** Salud del canal (PLAN §5.6, PLAN-DEFECT-020). Lectura; la transición la hace T-4.6b. */
+    val health: io.github.edgar2701.smartcache.api.ManagerHealth get() = TODO("T-4.6b")
 }
 
 /** Pasarela de L2 con su *timeout* (T-5.2a). */
