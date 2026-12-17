@@ -16,10 +16,13 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Function
+import javax.tools.DiagnosticCollector
+import javax.tools.JavaFileObject
 import javax.tools.ToolProvider
 import kotlin.time.Duration.Companion.milliseconds
 import java.time.Duration as JavaDuration
@@ -27,7 +30,8 @@ import java.time.Duration as JavaDuration
 // Fachada Java (ACCEPTANCE-TESTS.md; PLAN T-5.1, PLAN-DEFECT-012). Pruebas en rojo. La primera llamada de cada prueba es
 // la fábrica `SmartCacheManagers.builder` (TODO("T-2.5")), que T-5.1 tiene en su cierre de Depende. Las pruebas usan
 // `RedStubs` en lugar de `FakeSmartCache`: la API pública no permite inyectar un `SmartCache` falso, y el adaptador
-// que lo permitiría no está en el Anexo A (queda pendiente en PLAN-DEFECT-012).
+// que lo permitiría no está en el Anexo A (queda pendiente en PLAN-DEFECT-012): por eso AT-J05 no verifica argumentos contra un
+// manager simulado. Los managers usan `RedStubs.loopbackBus()` y se arrancan con `start()` (PLAN §5.6: en NEW las operaciones lanzan).
 @Suppress("ktlint:standard:function-naming")
 class JavaFacadeRedTest {
     @Tag("AT-J05")
@@ -45,21 +49,34 @@ class JavaFacadeRedTest {
                 .filterNot { it.contains("kotlin-stdlib") }
                 .joinToString(File.pathSeparator)
 
+        // Compila con --release 11; devuelve si compiló y los mensajes de error.
         fun compile(
             name: String,
             source: String,
-        ): Int {
+        ): Pair<Boolean, List<String>> {
             val file = Files.writeString(dir.resolve("$name.java"), source)
-            return compiler.run(null, null, null, "-classpath", classpath, "-d", out.toString(), file.toString())
+            val diagnostics = DiagnosticCollector<JavaFileObject>()
+            compiler.getStandardFileManager(diagnostics, null, null).use { fileManager ->
+                val units = fileManager.getJavaFileObjects(file.toFile())
+                val options = listOf("--release", "11", "-classpath", classpath, "-d", out.toString())
+                val ok = compiler.getTask(null, fileManager, diagnostics, options, null, units).call()
+                val errors = diagnostics.diagnostics.filter { it.kind == javax.tools.Diagnostic.Kind.ERROR }.map { it.getMessage(null) }
+                return ok to errors
+            }
         }
 
-        assertEquals(0, compile("Demo", JAVA_OK), "el código Java debe compilar contra la API pública")
+        val (compiled, errors) = compile("Demo", JAVA_OK)
+        assertTrue(compiled, "el código Java debe compilar contra la API pública con --release 11: $errors")
         val bytecode = String(Files.readAllBytes(out.resolve("Demo.class")), Charsets.ISO_8859_1)
         assertFalse(bytecode.contains("kotlin/"), "el bytecode no debe referenciar tipos de Kotlin")
-        assertTrue(compile("NoPrefix", JAVA_NO_PREFIX) != 0, "sin keyPrefix no debe compilar (AT-T03)")
+        val (noPrefixCompiled, noPrefixErrors) = compile("NoPrefix", JAVA_NO_PREFIX)
+        assertFalse(noPrefixCompiled, "sin keyPrefix no debe compilar (AT-T03)")
+        assertTrue(noPrefixErrors.any { it.contains("builder") }, "el error es de la fábrica builder, no de otra cosa: $noPrefixErrors")
 
         // Ejecución desde Kotlin: la fábrica falla antes de cualquier aserción.
         SmartCacheManagers.builder(RedStubs.l2, RedStubs.bus, "demo")
+        // keyPrefix con formato inválido ⇒ IllegalArgumentException (AT-C01).
+        assertThrows(IllegalArgumentException::class.java) { SmartCacheManagers.builder(RedStubs.l2, RedStubs.bus, "bad*prefix") }
     }
 
     @Tag("AT-J06")
@@ -67,18 +84,17 @@ class JavaFacadeRedTest {
     @Test
     fun AT_J06_putAndInvalidate_returnCompletionStage() {
         // Primera llamada: TODO("T-2.5") de la fábrica de la fachada, fuera de cualquier aserción.
-        val manager = SmartCacheManagers.builder(RedStubs.l2, RedStubs.bus, "demo").build()
+        val manager = SmartCacheManagers.builder(RedStubs.l2, RedStubs.loopbackBus(), "demo").build()
+        manager.start().toCompletableFuture().get(5, TimeUnit.SECONDS)
         val cache = manager.cache("users", KeyCodecs.string(), StringCodec())
         cache.put("k", "v").toCompletableFuture().get(1, TimeUnit.SECONDS)
         cache.invalidate("k").toCompletableFuture().get(1, TimeUnit.SECONDS)
         cache.invalidateAll().toCompletableFuture().get(1, TimeUnit.SECONDS)
 
         // Un error del L2 llega como causa del CompletionStage.
-        val failing =
-            SmartCacheManagers
-                .builder(RedStubs.failingL2, RedStubs.bus, "demo")
-                .build()
-                .cache("users", KeyCodecs.string(), StringCodec())
+        val failingManager = SmartCacheManagers.builder(RedStubs.failingL2, RedStubs.loopbackBus(), "demo").build()
+        failingManager.start().toCompletableFuture().get(5, TimeUnit.SECONDS)
+        val failing = failingManager.cache("users", KeyCodecs.string(), StringCodec())
         val error =
             assertThrows(ExecutionException::class.java) {
                 failing.put("k", "v").toCompletableFuture().get(1, TimeUnit.SECONDS)
@@ -90,13 +106,24 @@ class JavaFacadeRedTest {
     @Tag("RED")
     @Test
     fun AT_J07_cancelReturnedFuture_doesNotCancelSharedLoad() {
-        val manager = SmartCacheManagers.builder(RedStubs.l2, RedStubs.bus, "demo").build()
+        val manager = SmartCacheManagers.builder(RedStubs.l2, RedStubs.loopbackBus(), "demo").build()
+        manager.start().toCompletableFuture().get(5, TimeUnit.SECONDS)
         val cache = manager.cache("users", KeyCodecs.string(), StringCodec())
         val loader = CompletableFuture<String?>()
         val loaderCancelled = AtomicBoolean(false)
         loader.whenComplete { _, error -> if (error is CancellationException) loaderCancelled.set(true) }
+        val loaderStarted = CountDownLatch(1)
 
-        val first = cache.get("k", Function { loader })
+        val first =
+            cache.get(
+                "k",
+                Function {
+                    loaderStarted.countDown()
+                    loader
+                },
+            )
+        // La carga compartida ya está registrada cuando arranca el loader del primero; solo entonces se une el segundo.
+        assertTrue(loaderStarted.await(5, TimeUnit.SECONDS), "el loader del primero debe arrancar")
         val second = cache.get("k", Function { CompletableFuture.completedFuture<String?>("otra carga") })
         first.toCompletableFuture().cancel(true)
         loader.complete("v")
@@ -109,7 +136,8 @@ class JavaFacadeRedTest {
     @Tag("RED")
     @Test
     fun UT_JAVA_FACADE_adaptsSuspendToCompletionStage_andCancelsLoaderOnTimeout() {
-        val manager = SmartCacheManagers.builder(RedStubs.l2, RedStubs.bus, "demo").build()
+        val manager = SmartCacheManagers.builder(RedStubs.l2, RedStubs.loopbackBus(), "demo").build()
+        manager.start().toCompletableFuture().get(5, TimeUnit.SECONDS)
         val config = CacheConfig.builder<String, String>()
         config.loadTimeout(50.milliseconds)
         val cache = manager.cache("users", KeyCodecs.string(), StringCodec(), config.build())
@@ -123,6 +151,9 @@ class JavaFacadeRedTest {
                 result.toCompletableFuture().get(5, TimeUnit.SECONDS)
             }
         assertTrue(error.cause is LoaderTimeoutException, "causa: ${error.cause}")
+        // La cancelación del loader puede llegar un instante después de que el futuro falle: espera acotada.
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!loader.isCancelled && System.nanoTime() < deadline) Thread.sleep(5)
         assertTrue(loader.isCancelled, "el loader Java debe recibir cancel")
 
         // Sobrecarga java.time.Duration de la fachada.

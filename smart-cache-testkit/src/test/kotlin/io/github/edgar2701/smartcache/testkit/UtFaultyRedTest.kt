@@ -28,9 +28,20 @@ import java.util.concurrent.CopyOnWriteArrayList
 //   CutSubscription / RestoreSubscription  el suscriptor no recibe mientras está cortado.
 //   InjectPayload(b)   el mensaje entregado lleva el payload b.
 //   Hook(action)       action se ejecuta antes de entregar el mensaje.
+// Las entregas esperadas se esperan con sondeo acotado (5 s, PLAN §9.4: sin retardos fijos para los positivos); los casos negativos
+// («no se entrega») conservan una espera corta, que solo puede dar un falso verde, nunca un falso rojo.
 @Suppress("ktlint:standard:function-naming")
 class UtFaultyRedTest {
     private fun store(rule: FaultRule): FaultyL2Store = FaultyL2Store(InMemoryL2Store()).also { it.addRule(rule) }
+
+    private suspend fun awaitUntil(
+        message: String,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (!condition() && System.nanoTime() < deadline) delay(5)
+        assertTrue(condition(), message)
+    }
 
     private fun bus(rule: FaultRule): FaultyBus = FaultyBus(InMemoryBusHub().newBus()).also { it.addRule(rule) }
 
@@ -76,7 +87,7 @@ class UtFaultyRedTest {
             val duplicateBus = bus(FaultRule.Duplicate(1))
             duplicateBus.start { duplicated.add(it) }
             duplicateBus.publish(byteArrayOf(7))
-            delay(100)
+            awaitUntil("Duplicate(1) entrega dos veces") { duplicated.size >= 2 }
             assertEquals(2, duplicated.size, "Duplicate(1) debe entregar el primer mensaje dos veces")
 
             // Reorder(1): los mensajes 1 y 2 llegan en orden inverso.
@@ -85,7 +96,7 @@ class UtFaultyRedTest {
             reorderBus.start { reordered.add(it[0]) }
             reorderBus.publish(byteArrayOf(1))
             reorderBus.publish(byteArrayOf(2))
-            delay(100)
+            awaitUntil("Reorder(1) entrega los dos mensajes") { reordered.size >= 2 }
             assertEquals(listOf<Byte>(2, 1), reordered.toList())
 
             // Pause / Resume: con Pause no hay entregas; al reanudar llegan los retenidos.
@@ -96,7 +107,7 @@ class UtFaultyRedTest {
             delay(100)
             assertTrue(paused.isEmpty(), "Pause no debe entregar")
             pauseBus.addRule(FaultRule.Resume)
-            delay(100)
+            awaitUntil("Resume entrega los retenidos") { paused.isNotEmpty() }
             assertEquals(listOf<Byte>(1), paused.toList())
 
             // CutSubscription / RestoreSubscription: el suscriptor no recibe mientras está cortado.
@@ -108,7 +119,7 @@ class UtFaultyRedTest {
             assertTrue(cut.isEmpty(), "CutSubscription no debe entregar")
             cutBus.addRule(FaultRule.RestoreSubscription)
             cutBus.publish(byteArrayOf(2))
-            delay(100)
+            awaitUntil("RestoreSubscription restablece la entrega") { cut.isNotEmpty() }
             assertEquals(listOf<Byte>(2), cut.toList())
 
             // InjectPayload: el mensaje entregado lleva el payload inyectado.
@@ -116,7 +127,7 @@ class UtFaultyRedTest {
             val injectBus = bus(FaultRule.InjectPayload(byteArrayOf(9, 9)))
             injectBus.start { injected.add(it) }
             injectBus.publish(byteArrayOf(1))
-            delay(100)
+            awaitUntil("InjectPayload entrega el mensaje") { injected.isNotEmpty() }
             assertArrayEquals(byteArrayOf(9, 9), injected.single())
 
             // Hook: la acción se ejecuta antes de entregar el mensaje.
@@ -124,7 +135,7 @@ class UtFaultyRedTest {
             val hookBus = bus(FaultRule.Hook { order.add("hook") })
             hookBus.start { order.add("deliver") }
             hookBus.publish(byteArrayOf(1))
-            delay(100)
+            awaitUntil("Hook y entrega ocurren") { order.size >= 2 }
             assertEquals(listOf("hook", "deliver"), order.toList())
         }
 }

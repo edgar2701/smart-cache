@@ -44,7 +44,7 @@ Relacionado: [[PLAN-DEFECT-003-anexo-a-sin-fabricas-ni-builders]], [[PLAN-DEFECT
 
 Opción 1 aplicada. El Anexo A declara `CacheConfig.validate(registeredCompressors: Set<Int>)` (la firma ya estaba en §11,
 fila T-2.6) y `build()` más las propiedades de lectura `l1Ttl`, `l2Ttl`, `profile`, `compressor`,
-`minCompressionSizeBytes`, `negativeCacheTtl`, `maxValueBytes`, `loadTimeout` y `maximumEntries`, todas con dueña T-2.6.
+`minCompressionSizeBytes`, `negativeCacheTtl`, `maxValueBytes`, `loadTimeout`, `l1Limit` y `weigher` (en lugar de `maximumEntries`, sustituida tras la revisión de la PR #28, ver abajo), todas con dueña T-2.6.
 Esqueleto en `smart-cache-core/.../api/Config.kt`.
 
 Estado: aplicada. Todas las pruebas de esta decisión están escritas en rojo: AT-PR01, AT-PR03, AT-PR04, AT-PR05, AT-PR06,

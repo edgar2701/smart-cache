@@ -3,6 +3,7 @@ package io.github.edgar2701.smartcache
 
 import io.github.edgar2701.smartcache.spi.InvalidationBus
 import io.github.edgar2701.smartcache.spi.L2Store
+import kotlin.coroutines.cancellation.CancellationException
 
 // Anexo A (PLAN §11.2). Ayudas de prueba y contratos abstractos de L2 y de bus (CT-L2-01…07, CT-BUS-01…05; §10).
 // Los casos de contrato viven en las pruebas de testkit que extienden estas clases (PLAN-DEFECT-009).
@@ -14,6 +15,8 @@ public suspend inline fun <reified T : Throwable> assertThrowsSuspend(noinline b
             block()
             null
         } catch (failure: Throwable) {
+            // Un TODO sin implementar o una cancelación no son «la excepción esperada»: se propagan tal cual (§9.3).
+            if (failure !is T && (failure is NotImplementedError || failure is CancellationException)) throw failure
             failure
         }
     if (thrown == null) throw AssertionError("expected ${T::class.simpleName}, but nothing was thrown")

@@ -6,6 +6,7 @@ import io.github.edgar2701.smartcache.assertThrowsSuspend
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -14,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -30,6 +32,7 @@ import kotlin.time.Duration.Companion.seconds
 // Cláusula movida a IT-12 (multi-hilo, T-7.4; PLAN-DEFECT-013): «una carrera perdida cancela el Deferred no iniciado».
 // Con un único hilo de prueba la carrera no ocurre, así que no se verifica aquí.
 // El nombre del método lleva el ID para RedScan; ktlint no admite ese estilo de nombre, de ahí el @Suppress.
+@OptIn(ExperimentalCoroutinesApi::class)
 @Suppress("ktlint:standard:function-naming")
 class UtSingleFlightRedTest {
     @Tag("UT-SINGLEFLIGHT")
@@ -100,8 +103,12 @@ class UtSingleFlightRedTest {
                 }
             }
 
-            // Ejecución inline: un join anidado con otra clave no provoca «Recursive update».
-            assertEquals("in-out", flight.join("outer") { flight.join("inner") { "in" } + "-out" })
+            // Ejecución inline (dispatcher no confinado: el bloque corre dentro de la llamada que lo registra): un join anidado con otra
+            // clave no provoca «Recursive update».
+            val inlineScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+            val inlineFlight = SingleFlight<String>(inlineScope)
+            assertEquals("in-out", inlineFlight.join("outer") { inlineFlight.join("inner") { "in" } + "-out" })
+            inlineScope.cancel()
 
             // Un elemento de contexto del llamador no llega al bloque de carga.
             val seen =

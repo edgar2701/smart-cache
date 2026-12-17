@@ -2,13 +2,14 @@
 package io.github.edgar2701.smartcache.api
 
 import io.github.edgar2701.smartcache.RedStubs
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
-// AT-PR02 (ACCEPTANCE-TESTS.md; PLAN T-5.1, PLAN-DEFECT-011). Prueba en rojo: la primera llamada, smartCacheManager, falla
+// AT-PR02 (ACCEPTANCE-TESTS.md; PLAN T-5.1, PLAN-DEFECT-011; el caso NEG de la fila, `profilesDoNotEnableCompression_neg`, va en este mismo método por la regla 6). Prueba en rojo: la primera llamada, smartCacheManager, falla
 // con TODO("T-5.1"). El caso negativo necesita el manager (cache(...) valida los compresores registrados).
 @Suppress("ktlint:standard:function-naming")
 class AtPr02ProfileCompressionRedTest {
@@ -17,7 +18,8 @@ class AtPr02ProfileCompressionRedTest {
     @Test
     fun AT_PR02_profilesDoNotEnableCompression() {
         // Primera llamada: TODO("T-5.1") del manager, fuera de cualquier aserción.
-        val manager = smartCacheManager(RedStubs.l2, RedStubs.bus, "demo")
+        val manager = smartCacheManager(RedStubs.l2, RedStubs.loopbackBus(), "demo")
+        runBlocking { manager.start() } // cache(...) en NEW lanzaría otra IllegalStateException (§5.6): se arranca antes
 
         for (profile in listOf(CacheProfile.BALANCED, CacheProfile.LARGE_PAYLOADS)) {
             val builder = CacheConfig.builder<String, String>()
@@ -44,6 +46,7 @@ class AtPr02ProfileCompressionRedTest {
             assertThrows(IllegalStateException::class.java) {
                 manager.cache("users", KeyCodecs.string(), StringCodec()) { compressor(unregistered) }
             }
-        assertTrue(error.message.orEmpty().contains("wireId"), "el mensaje debe nombrar el compresor: ${error.message}")
+        // El compresor solo tiene wireId (3): el mensaje lo nombra; la redacción exacta la fija T-5.1.
+        assertTrue(error.message.orEmpty().contains("3"), "el mensaje debe nombrar el compresor: ${error.message}")
     }
 }

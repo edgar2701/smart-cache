@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 // AT-MSG01 (ACCEPTANCE-TESTS.md; PLAN T-2.1). Prueba en rojo: falla por el TODO("T-2.1") de checkExceptionMessage.
+// Los constructores solo reciben el mensaje: el sentinela comprueba que no añaden clave, valor ni otros datos al texto; los mensajes
+// dinámicos con claves o valores se prueban en sus tareas (fila de AT-MSG01).
 // El nombre del método lleva el ID para RedScan; ktlint no admite ese estilo de nombre, de ahí el @Suppress.
 @Suppress("ktlint:standard:function-naming")
 class AtMsg01ErrorMessagesRedTest {
@@ -30,9 +32,14 @@ class AtMsg01ErrorMessagesRedTest {
         constructors.forEach { construct ->
             val message = construct(accepted).message.orEmpty()
             assertEquals(accepted, message)
+            assertEquals(SENTINEL, construct(SENTINEL).message, "el constructor no añade datos al mensaje")
             rejectedInputs.forEach { input ->
                 assertThrows(IllegalArgumentException::class.java) { construct(input) }
             }
         }
+    }
+
+    private companion object {
+        const val SENTINEL = "sentinel-key-value"
     }
 }
