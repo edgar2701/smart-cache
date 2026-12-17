@@ -60,8 +60,10 @@ class CoordinatorHealthRedTest {
             val h = CoordinatorHarness(backgroundScope, InMemoryBusHub(), 3, 60.seconds, coordinatorBus = NoLoopbackBus())
             h.coordinator.start()
             assertEquals(ManagerHealth.Degraded(DegradedReason.STARTUP_UNCONFIRMED), h.coordinator.health)
-            repeat(6) { h.publisher.enqueueHeartbeat() }
-            runCurrent()
+            repeat(6) {
+                h.publisher.enqueueHeartbeat()
+                runCurrent() // un latido ya encolado no se repite (§6.3): se deja publicar cada uno antes del siguiente
+            }
             assertTrue(h.publisher.lastAssignedSequence() >= 6, "el publicador asignó las sequence que se van a entregar")
             deliverAndRun(h, peerBytes(h, 5)) // un origen ajeno conocido, que la recuperación debe re-basar
 

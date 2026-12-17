@@ -79,7 +79,6 @@ class AtD15GapStormRedTest {
         harness: CoordinatorHarness,
         duration: Duration,
     ) {
-        harness.clock.advance(duration)
         advanceTimeBy(duration)
         runCurrent()
     }

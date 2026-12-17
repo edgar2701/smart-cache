@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.internal
 
-import io.github.edgar2701.smartcache.VirtualClock
 import io.github.edgar2701.smartcache.api.CacheEvent
 import io.github.edgar2701.smartcache.spi.BusListener
 import io.github.edgar2701.smartcache.spi.InvalidationBus
 import io.github.edgar2701.smartcache.testkit.InMemoryBusHub
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import java.util.Collections
 import java.util.UUID
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.time.Duration
 
 // Dobles y harness compartidos por las pruebas del coordinador (PLAN §6.3, InvalidationCoordinator). El publicador comparte bus
@@ -70,7 +73,7 @@ internal class CoordinatorHarness(
     failOnBusUnavailable: Boolean = false,
     val logger: RecordingLogger = RecordingLogger(),
 ) {
-    val clock = VirtualClock()
+    val clock = SchedulerClock((scope.coroutineContext[ContinuationInterceptor] as TestDispatcher).scheduler)
     val l1 = RecordingLocalCache()
     val l1Billing = RecordingLocalCache()
     val sink = RecordingSink()
@@ -130,20 +133,13 @@ internal fun TestScope.deliverAndRun(
     runCurrent()
 }
 
-/** Avanza el reloj del harness y el tiempo de la prueba juntos, en pasos de WATCHDOG_PERIOD, para que cada tick lea su propio instante. */
+/** Avanza el tiempo virtual; el reloj del harness lo lee del scheduler, así que cada tick ve su propio instante (PLAN §9.4). */
 internal fun TestScope.advanceBoth(
-    harness: CoordinatorHarness,
+    @Suppress("UNUSED_PARAMETER") harness: CoordinatorHarness,
     duration: Duration,
 ) {
-    val step = SmartCacheDefaults.DEFAULT_HEARTBEAT_INTERVAL / SmartCacheDefaults.WATCHDOG_DIVISOR
-    var remaining = duration
-    while (remaining > Duration.ZERO) {
-        val slice = if (remaining < step) remaining else step
-        harness.clock.advance(slice)
-        advanceTimeBy(slice)
-        runCurrent()
-        remaining -= slice
-    }
+    advanceTimeBy(duration)
+    runCurrent()
 }
 
 /** Mensaje de [origin] con `sentAt` = ahora, salvo que se indique otro; la forma respeta la gramática de §7.3 por tipo. */
@@ -181,3 +177,15 @@ internal fun wireBytes(
     version: String = VERSION_1,
     keys: List<String> = listOf(encodedKey(1)),
 ): ByteArray = WireCodec.encode(WireMessage(type, origin, sequence, sentAtEpochMillis, cacheName, version, keys))
+
+/** Reloj de pared y monótono derivado del scheduler de `runTest` (PLAN §9.4: «los relojes inyectados se derivan de testScheduler»). */
+@OptIn(ExperimentalCoroutinesApi::class, InternalSmartCacheApi::class)
+internal class SchedulerClock(
+    private val scheduler: TestCoroutineScheduler,
+    private val baseEpochMillis: Long = 1_700_000_000_000L,
+) : MonotonicClock,
+    WallClock {
+    override fun nowNanos(): Long = scheduler.currentTime * 1_000_000L
+
+    override fun nowEpochMillis(): Long = baseEpochMillis + scheduler.currentTime
+}
