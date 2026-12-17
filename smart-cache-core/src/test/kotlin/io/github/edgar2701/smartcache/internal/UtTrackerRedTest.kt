@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
-// UT-TRACKER (ACCEPTANCE-TESTS.md; PLAN T-4.2, §6.3). Prueba en rojo: la primera llamada, issueTicket, falla con TODO("T-4.2").
+// UT-TRACKER (ACCEPTANCE-TESTS.md; PLAN T-4.2, §6.3). Prueba en rojo: la primera llamada, registerCache, falla con TODO("T-4.2").
 // La colisión de stripe sigue el pseudocódigo de §6.3 (PLAN-DEFECT-019, resuelto por el plan): invalida los tickets del mismo
 // stripe y solo evita poblar L1. Las colisiones se buscan con las propias claves: con más claves que stripes hay al menos una.
 @Suppress("ktlint:standard:function-naming")
@@ -16,8 +16,8 @@ class UtTrackerRedTest {
     @Tag("RED")
     @Test
     fun UT_TRACKER_stripeCollisionOnlyPreventsPopulating_cacheAndManagerScopes() {
-        // Primera llamada: TODO("T-4.2") del seguimiento, fuera de cualquier aserción.
         val tracker = InvalidationTracker()
+        // Primera llamada: TODO("T-4.2") del seguimiento, fuera de cualquier aserción.
         // §6.3: cacheCounters tiene una entrada por cacheName registrado, creada en cache(...).
         tracker.registerCache("a")
         tracker.registerCache("b")
