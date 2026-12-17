@@ -3,7 +3,7 @@
 ## Cited section
 
 PLAN §6.3 (pseudocódigo normativo de `InvalidationTracker`, líneas 578-587: `issueTicket`, `isTicketValid`,
-`markKeyInvalidated`, `markCacheInvalidated`, `markAllInvalidated`), §11.2 (Anexo B: `tracker`, «uno por manager», línea 1327);
+`markKeyInvalidated`, `markCacheInvalidated`, `markAllInvalidated`), §11.3 (Anexo B: `tracker`, «uno por manager», línea 1327), y la fórmula de `stripeIndexOf` en PLAN.md línea 577;
 ACCEPTANCE-TESTS.md, fila UT-TRACKER.
 
 ## Defect

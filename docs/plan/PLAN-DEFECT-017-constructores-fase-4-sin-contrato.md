@@ -4,7 +4,7 @@
 
 PLAN §6.3 (pseudocódigo del coordinador, publicador y latidos), §7.3 (mensaje de bus), §11.2 Anexo A (`MonotonicClock`,
 `WallClock`, `RandomSource`, `InMemoryL2Store(clock: WallClock)` en la línea 1281, `FaultyBus(delegate: InvalidationBus)` en la
-línea 1283), §11.2 Anexo B (estado de cada clase: `localCache` línea 1326, `tracker` línea 1327); ACCEPTANCE-TESTS.md, filas
+línea 1283), §11.3 Anexo B (variables del pseudocódigo: `localCache` línea 1326, `tracker` línea 1327); ACCEPTANCE-TESTS.md, filas
 AT-D05 a AT-D10, AT-D15 a AT-D19b, AT-D22, INV-I3, INV-I4, INV-I5, INV-I10, UT-PUBLISHER y UT-COORDINATOR.
 
 ## Defect
@@ -13,13 +13,14 @@ En `InternalApi.kt` (esqueleto de T-R.1), estas clases de la Fase 4 se declaran 
 
 - `InvalidationPublisher()`, `HeartbeatEmitter()`, `InvalidationCoordinator()`.
 
-El Anexo B declara el estado de cada una (por ejemplo, una `localCache` por caché registrada), pero no la firma del constructor
-ni qué dependencias recibe cada clase. Las pruebas necesitan un bus (`InMemoryBusHub` o `FaultyBus`), relojes inyectables
+El Anexo A (§11.2) da solo los métodos de estas clases, sin firma de constructor. El Anexo B (§11.3) describe sus variables del
+pseudocódigo (por ejemplo, una `localCache` por caché registrada), pero no qué dependencias recibe cada clase al construirse. Las pruebas necesitan un bus (`InMemoryBusHub` o `FaultyBus`), relojes inyectables
 (`MonotonicClock`, `WallClock`), `RandomSource`, una L1 simulada (`LocalCache`) y la configuración (`gapEpisodesBeforeDegrading`,
 `gapWindow`, intervalo y *timeout* de latidos, `publishTimeout`, capacidades de cola). Sin esa firma no se puede escribir ninguna
 de las 19 pruebas que dependen de estas clases sin inventarla.
 
-`InvalidationTracker` no está afectado: el Anexo B lo declara «uno por manager» y sin dependencias inyectadas. Sus pruebas
+`InvalidationTracker` no está afectado: el Anexo B lo declara «uno por manager», y el pseudocódigo (PLAN.md:573-577) inicializa
+sus contadores dentro de la clase, sin dependencias inyectadas. Sus pruebas
 (UT-TRACKER) se escribieron en rojo con su constructor sin parámetros.
 
 Ya se escribieron en rojo: AT-S04, AT-D11, UT-FUZZ-WIRE y UT-TRACKER. Estas usan `Envelope`, `WireCodec` e `InvalidationTracker`, sin
