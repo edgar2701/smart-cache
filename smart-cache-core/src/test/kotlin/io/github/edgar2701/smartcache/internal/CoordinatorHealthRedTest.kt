@@ -67,14 +67,14 @@ class CoordinatorHealthRedTest {
             assertTrue(h.publisher.lastAssignedSequence() >= 6, "el publicador asignó las sequence que se van a entregar")
             deliverAndRun(h, peerBytes(h, 5)) // un origen ajeno conocido, que la recuperación debe re-basar
 
-            deliverAndRun(h, peerBytes(h, 2, OWN_ORIGIN, "HEARTBEAT")) // línea base: no cuenta
-            deliverAndRun(h, peerBytes(h, 4, OWN_ORIGIN, "HEARTBEAT")) // hueco propio (3 perdido): reinicia, no cuenta
-            deliverAndRun(h, peerBytes(h, 5, OWN_ORIGIN, "HEARTBEAT")) // contiguo: cuenta 1 de RECOVERY_CONSECUTIVE_HEARTBEATS = 2
+            deliverAndRun(h, peerBytes(h, 2, h.originId, "HEARTBEAT")) // línea base: no cuenta
+            deliverAndRun(h, peerBytes(h, 4, h.originId, "HEARTBEAT")) // hueco propio (3 perdido): reinicia, no cuenta
+            deliverAndRun(h, peerBytes(h, 5, h.originId, "HEARTBEAT")) // contiguo: cuenta 1 de RECOVERY_CONSECUTIVE_HEARTBEATS = 2
             assertTrue(h.coordinator.isChannelDegraded, "con RECOVERY_CONSECUTIVE_HEARTBEATS − 1 latidos sigue degradado")
             assertTrue(h.sink.events.none { it == Recovered })
 
             val flushesBefore = h.l1.flushes
-            deliverAndRun(h, peerBytes(h, 6, OWN_ORIGIN, "HEARTBEAT")) // contiguo: cuenta 2
+            deliverAndRun(h, peerBytes(h, 6, h.originId, "HEARTBEAT")) // contiguo: cuenta 2
             assertEquals(ManagerHealth.Healthy, h.coordinator.health)
             assertEquals(1, h.sink.events.count { it == Recovered })
             assertEquals(flushesBefore + 1, h.l1.flushes, "la recuperación vacía L1 una vez más")

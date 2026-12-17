@@ -311,7 +311,7 @@ internal sealed interface PublishResult {
 
 /** Ticket de publicación (T-4.4). */
 internal class PublishTicket {
-    fun awaitUpTo(timeout: Duration): PublishResult = TODO("T-4.4")
+    suspend fun awaitUpTo(timeout: Duration): PublishResult = TODO("T-4.4")
 }
 
 /** Publicador de invalidaciones (T-4.4): cola, emisor único y agrupación. Firma según PLAN-DEFECT-017 (aprobada). */
@@ -343,7 +343,11 @@ internal class InvalidationPublisher(
 
     fun lastAssignedSequence(): Long = TODO("T-4.4")
 
-    /** Número de solicitudes descartadas por desbordamiento de la cola (`invalidationPublishOverflows`, PLAN-DEFECT-020). */
+    /**
+     * Contador de desbordamientos de la cola de publicación (`invalidationPublishOverflows`, PLAN-DEFECT-020). Su unidad (episodio de
+     * desbordamiento o solicitud descartada) NO está fijada: pendiente de decisión del mantenedor. AT-D10 exige 1 tras una ráfaga de
+     * 10.000 solicitudes con capacidad 2.
+     */
     fun overflowCount(): Long = TODO("T-4.4")
 }
 

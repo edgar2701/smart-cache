@@ -14,14 +14,20 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import java.util.Collections
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.time.Duration
 
 // Dobles y harness compartidos por las pruebas del coordinador (PLAN §6.3, InvalidationCoordinator). El publicador comparte bus
 // con el coordinador a través de InMemoryBusHub, así que el latido de arranque vuelve como loopback del propio origen.
 
-internal val OWN_ORIGIN: UUID = UUID(0L, 99L)
 internal val PEER_ORIGIN: UUID = UUID(0L, 7L)
+
+/**
+ * Contador que da a cada harness su propio origen. `incrementAndGet` desde 100 asigna 101 al primer harness creado en el proceso.
+ * El valor depende del orden de creación de los harnesses, no de la prueba; no colisiona con [PEER_ORIGIN] (lsb 7).
+ */
+private val harnessOrigins = AtomicLong(100L)
 
 /** L1 simulada: registra vaciados y entradas. */
 @OptIn(InternalSmartCacheApi::class)
@@ -75,6 +81,8 @@ internal class CoordinatorHarness(
     failOnBusUnavailable: Boolean = false,
     val logger: RecordingLogger = RecordingLogger(),
 ) {
+    /** Origen propio de este harness: distinto por instancia, para que dos harnesses que comparten bus no compartan origen. */
+    val originId: UUID = UUID(0L, harnessOrigins.incrementAndGet())
     val clock = SchedulerClock((scope.coroutineContext[ContinuationInterceptor] as TestDispatcher).scheduler)
     val l1 = RecordingLocalCache()
     val l1Billing = RecordingLocalCache()
@@ -85,11 +93,11 @@ internal class CoordinatorHarness(
             it.registerCache("billing")
         }
     val publisher: InvalidationPublisher =
-        InvalidationPublisher(scope = scope, bus = hub.newBus(), originId = OWN_ORIGIN, wallClock = clock, monotonicClock = clock)
+        InvalidationPublisher(scope = scope, bus = hub.newBus(), originId = originId, wallClock = clock, monotonicClock = clock)
     val coordinator: InvalidationCoordinator =
         InvalidationCoordinator(
             scope = scope,
-            originId = OWN_ORIGIN,
+            originId = originId,
             bus = coordinatorBus ?: hub.newBus(),
             wallClock = clock,
             monotonicClock = clock,

@@ -6,7 +6,6 @@ import io.github.edgar2701.smartcache.spi.InvalidationBus
 import kotlinx.coroutines.CompletableDeferred
 import java.util.Base64
 import java.util.Collections
-import kotlin.time.Duration
 
 // Dobles compartidos por UT-PUBLISHER y AT-D10 (PLAN §6.3, InvalidationPublisher). RecordingBus guarda lo que se publica;
 // publish espera a que el test abra la puerta, así que el emisor puede quedar bloqueado a propósito.
@@ -32,16 +31,3 @@ internal class RecordingBus(
 
 /** Clave base64url válida de `index` (el publicador no decodifica, pero el receptor sí). */
 internal fun encodedKey(index: Int): String = Base64.getUrlEncoder().withoutPadding().encodeToString("k$index".toByteArray())
-
-/** Espera a que [condition] se cumpla, con un tope de [timeout] en tiempo real. Devuelve si se cumplió. */
-internal fun waitUntil(
-    timeout: Duration,
-    condition: () -> Boolean,
-): Boolean {
-    val deadline = System.nanoTime() + timeout.inWholeNanoseconds
-    while (System.nanoTime() < deadline) {
-        if (condition()) return true
-        Thread.sleep(5)
-    }
-    return condition()
-}

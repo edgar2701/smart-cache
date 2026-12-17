@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-// AT-D17, AT-D18, AT-D19, AT-D19b, AT-D22 e INV-I10 (ACCEPTANCE-TESTS.md; PLAN T-4.6a, §6.3 «onMessage», comprobaciones de D-37). Pruebas
+// AT-D18, AT-D19 y AT-D19b (ACCEPTANCE-TESTS.md; PLAN T-4.6a, §6.3 «onMessage», comprobaciones de D-37); AT-D17, AT-D22 e INV-I10 (T-4.6b, PLAN-DEFECT-024, por el watchdog y la salud). Pruebas
 // en rojo: la primera llamada, start(), falla con un TODO fuera de cualquier aserción (el harness crea antes el tracker: TODO("T-4.2"), dentro del cierre de T-4.6a; después start(): T-4.6a). MESSAGE_MAX_AGE_MILLIS y la retención de
 // orígenes se derivan en la prueba (ORIGIN_RETENTION_FACTOR × heartbeatTimeout = 75 s). Desviaciones: INV-I10 parte de
 // lastAssignedSequence() = 1 (el latido de arranque), no de 4: con el canal real, encolar más latidos los devolvería al coordinador
@@ -43,14 +43,14 @@ class CoordinatorChecksRedTest {
 
             deliverAndRun(h, peerBytes(h, 5))
             deliverAndRun(h, peerBytes(h, 3))
-            deliverAndRun(h, peerBytes(h, 1, OWN_ORIGIN, "HEARTBEAT")) // sequence propia ya vista (el latido de arranque)
+            deliverAndRun(h, peerBytes(h, 1, h.originId, "HEARTBEAT")) // sequence propia ya vista (el latido de arranque)
 
             val duplicate = MessageIgnoredReason.DUPLICATE
             assertEquals(
                 listOf(
                     MessageIgnored(duplicate, PEER_ORIGIN),
                     MessageIgnored(duplicate, PEER_ORIGIN),
-                    MessageIgnored(duplicate, OWN_ORIGIN),
+                    MessageIgnored(duplicate, h.originId),
                 ),
                 h.ignored(),
             )
@@ -175,7 +175,7 @@ class CoordinatorChecksRedTest {
         runTest {
             val h = harness(this)
             h.coordinator.start()
-            val forged = { peerBytes(h, 9, OWN_ORIGIN, "HEARTBEAT") } // sequence 9 > lastAssignedSequence() = 1
+            val forged = { peerBytes(h, 9, h.originId, "HEARTBEAT") } // sequence 9 > lastAssignedSequence() = 1
 
             // Un mensaje falsificado cada heartbeatInterval durante heartbeatTimeout + WATCHDOG_PERIOD.
             val interval = SmartCacheDefaults.DEFAULT_HEARTBEAT_INTERVAL
@@ -186,7 +186,7 @@ class CoordinatorChecksRedTest {
             assertEquals(ManagerHealth.Healthy, h.coordinator.health, "a 15 s todavía no ha vencido heartbeatTimeout")
             advanceBoth(h, 1.milliseconds + SmartCacheDefaults.DEFAULT_HEARTBEAT_INTERVAL / SmartCacheDefaults.WATCHDOG_DIVISOR)
 
-            val forgedIgnored = MessageIgnored(MessageIgnoredReason.FORGED_OWN_ORIGIN, OWN_ORIGIN)
+            val forgedIgnored = MessageIgnored(MessageIgnoredReason.FORGED_OWN_ORIGIN, h.originId)
             assertEquals(List(3) { forgedIgnored }, h.ignored())
             assertEquals(ManagerHealth.Degraded(DegradedReason.SILENCE), h.coordinator.health)
         }
