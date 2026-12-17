@@ -30,6 +30,7 @@ dependencias pendientes.
 
 19 pruebas de T-R.2b. Dueñas: T-4.4 (UT-PUBLISHER, AT-D10, INV-I5), T-4.5 (AT-D09), T-4.6a (AT-D05, AT-D15, AT-D16, AT-D17,
 AT-D18, AT-D19, AT-D19b, AT-D22, INV-I3, INV-I10, UT-COORDINATOR), T-4.6b (AT-D06, AT-D07, AT-D08, INV-I4).
+> Superado por PLAN-DEFECT-024: AT-D17, AT-D22, INV-I10 y UT-COORDINATOR pasan a T-4.6b. La lista anterior es histórica.
 
 Las dos pruebas restantes de la fila (UT-ENVELOPE y UT-FUZZ-ENVELOPE) están bloqueadas por PLAN-DEFECT-018, no por este.
 
@@ -51,16 +52,18 @@ B oculta el contrato a quien implementa. C queda descartada por la cadena de dep
 
 ## Resolución de la decisión (T-R.2b, 2026-12-17)
 
-**Decisión del mantenedor: opción A**, constructores con dependencias explícitas. Las firmas concretas (una fila por clase en el
-Anexo A y, si hace falta, tipos de configuración nuevos) **no están fijadas**: se proponen antes de tocar el Anexo, porque cambian
-contrato. Pendiente: visto bueno de la propuesta de firmas.
+**Decisión del mantenedor: opción A**, constructores con dependencias explícitas.
 
-Las 19 pruebas siguen sin escribirse hasta fijar esas firmas.
+**Estado: resuelto y aplicado.** Las firmas están en la §11.2 Anexo A (una fila por clase) y en `InternalApi.kt`. La forma final es
+la propuesta de abajo más las extensiones de PLAN-DEFECT-020 (`eventSink`, `enqueueHeartbeat()`, `overflowCount()`, `health`),
+PLAN-DEFECT-021 (`publisher` en el coordinador) y PLAN-DEFECT-022 (`startTimeout`, `logger` y estado de salud).
 
-## Propuesta de firmas (pendiente de visto bueno)
+Las pruebas de T-R.2b que dependen de estas clases están escritas en rojo.
 
-Firmas de mínimo contrato. Los valores por defecto salen de `SmartCacheDefaults` (PLAN §8), así que no se añaden tipos de
-configuración nuevos.
+## Propuesta de firmas (aplicada)
+
+Firmas de mínimo contrato, aplicadas. Los valores por defecto salen de `SmartCacheDefaults` (PLAN §8), así que no se añaden tipos de
+configuración nuevos. Esta propuesta es histórica: no recoge los parámetros añadidos después (ver la sección anterior).
 
 ```
 InvalidationPublisher(
@@ -98,12 +101,14 @@ InvalidationCoordinator(
 
 Dobles de prueba que hacen falta además de los existentes (`InMemoryBusHub`, `FaultyBus`, `SeededRandomSource`):
 
-- Un reloj virtual que implemente `MonotonicClock` y `WallClock` a la vez, con `advance(duration)`. Va en `smart-cache-testkit`
-  (`VirtualClock`) y se añade al Anexo A.
+- Un reloj virtual que implemente `MonotonicClock` y `WallClock` a la vez, con `advance(duration)`. Aplicado como `VirtualClock` en
+  `smart-cache-core` (testFixtures, §11.2 Anexo A), no en `smart-cache-testkit` como decía la propuesta. El harness del coordinador
+  usa en su lugar `SchedulerClock`, derivado de `testScheduler` (PLAN §9.4; PLAN-DEFECT-023).
 - `scope` de prueba: `TestScope` de `kotlinx-coroutines-test`, con el tiempo virtual de la corrutina enlazado al reloj virtual.
   Está aprobado por DM-2 y D-25 (PLAN.md:92 y :209); no es una decisión abierta.
 
-Preguntas abiertas que esta propuesta no resuelve:
+Preguntas abiertas de la propuesta, resueltas al aplicarla:
 
-1. Que `scope` sea un parámetro de constructor (propuesta) o que lo reciba `start()`.
-2. Que `failOnBusUnavailable` sea un parámetro de constructor (propuesta) o de `start(...)`, como sugiere AT-D08.
+1. `scope` es parámetro de constructor en las tres clases (Anexo A).
+2. `failOnBusUnavailable` es parámetro de constructor de `InvalidationCoordinator` (Anexo A); AT-D08 lo pasa así en
+   `CoordinatorHealthRedTest`.

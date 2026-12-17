@@ -63,7 +63,7 @@ Pruebas sin REQ propio (apoyo, siempre dentro de una tarea): las `UT-*` con REQ 
 | Prueba | Tarea dueña |
 |---|---|
 | INV-I1 | T-5.2b |
-| INV-I10 | T-4.6a |
+| INV-I10 | T-4.6b |
 | INV-I1b | T-5.2b |
 | INV-I2 | T-5.3 |
 | INV-I3 | T-4.6a |
@@ -103,8 +103,8 @@ INV-I1 se apoya además en UT-TRACKER (T-4.2) e INV-I6 en UT-SINGLEFLIGHT (T-2.3
 | T-4.3 | UT-ENVELOPE, AT-S04, UT-FUZZ-ENVELOPE |
 | T-4.4 | UT-PUBLISHER, AT-D10, INV-I5 |
 | T-4.5 | AT-D09 |
-| T-4.6a | AT-D05, AT-D15, AT-D16, AT-D17, AT-D18, AT-D19, AT-D19b, AT-D22, INV-I3, INV-I10, UT-COORDINATOR |
-| T-4.6b | AT-D06, AT-D07, AT-D08, INV-I4 |
+| T-4.6a | AT-D05, AT-D15, AT-D16, AT-D18, AT-D19, AT-D19b, INV-I3 |
+| T-4.6b | AT-D06, AT-D07, AT-D08, AT-D17, AT-D22, INV-I4, INV-I10, UT-COORDINATOR |
 | T-5.1 | AT-C02, AT-C03, AT-CFG01, AT-CFG02, AT-CFG03, INV-I7, AT-PR02, AT-J05 |
 | T-5.2a | AT-K15, AT-K17, AT-K18, AT-D01, AT-D12, INV-I8 |
 | T-5.2b | AT-K01, AT-K03, AT-K04, AT-K05, AT-K06, AT-K07, AT-K08, AT-K12, AT-K13, AT-K14, AT-K19, AT-K20, INV-I1, INV-I1b, INV-I4b, INV-I6 |

@@ -43,7 +43,7 @@ sobre ya guarda. C reduce el contrato, pero requiere cambiar dos filas de ACCEPT
 
 **Decisión del mantenedor: opción A.** `Envelope.read(bytes, codecFormatId, maxValueBytes, compressors, nowEpochMillis: Long)`;
 `EnvelopeReadResult.Valid` añade `remainingTime: Duration` (`Duration.INFINITE` si `expiresAt` = 0); `Expired` se decide con
-`nowEpochMillis`. Aplicado en `InternalApi.kt`, en la fila `Envelope` del Anexo A (PLAN.md:1273) y en `readL2OrMiss` (PLAN.md:590).
+`nowEpochMillis`. Aplicado en `InternalApi.kt`, en la fila `Envelope` de la §11.2 Anexo A (PLAN.md; la fila `InvalidationTracker` está justo encima, no es la citada) y en `readL2OrMiss` (PLAN.md, §6.3, pseudocódigo de lectura L2).
 
 Pruebas escritas en rojo: UT-ENVELOPE (`UtEnvelopeRedTest`, con round-trip binario y JSON, expiración y daños) y UT-FUZZ-ENVELOPE
 (`UtFuzzEnvelopeRedTest`, con los seis resultados garantizados por entradas concretas y el resto por mutación). `EnvelopeFixtures`
