@@ -46,6 +46,7 @@ public object SmartCacheDefaults {
     public const val HEARTBEAT_TIMEOUT_MIN_INTERVALS: Int = 2
     public const val WATCHDOG_DIVISOR: Int = 4
     public val DEFAULT_PUBLISH_TIMEOUT: Duration = 2.seconds
+    public val DEFAULT_START_TIMEOUT: Duration = 10.seconds
     public val DEFAULT_L2_REQUEST_TIMEOUT: Duration = 1.seconds
     public val DEFAULT_LOAD_TIMEOUT: Duration = 5.seconds
     public const val DEFAULT_MAX_VALUE_BYTES: Int = 1_048_576

@@ -376,10 +376,15 @@ internal class InvalidationCoordinator(
     heartbeatInterval: Duration = SmartCacheDefaults.DEFAULT_HEARTBEAT_INTERVAL,
     heartbeatTimeout: Duration = SmartCacheDefaults.DEFAULT_HEARTBEAT_TIMEOUT,
     failOnBusUnavailable: Boolean = false,
+    startTimeout: Duration = SmartCacheDefaults.DEFAULT_START_TIMEOUT,
     eventSink: CacheEventSink = CacheEventSink { },
+    logger: SmartCacheLogger = SmartCacheLogger.NOOP,
 ) {
-    /** Arranque (§6.3): suscribe, encola un latido con `publisher.enqueueHeartbeat()` y espera su loopback (PLAN-DEFECT-021). */
-    fun start(): Unit = TODO("T-4.6a")
+    /**
+     * Arranque (§6.3): suscribe, encola un latido con `publisher.enqueueHeartbeat()` y espera su *loopback* hasta `startTimeout`
+     * (PLAN-DEFECT-021, PLAN-DEFECT-022).
+     */
+    suspend fun start(): Unit = TODO("T-4.6a")
 
     fun onBusMessage(bytes: ByteArray): Unit = TODO("T-4.6a")
 
@@ -387,7 +392,25 @@ internal class InvalidationCoordinator(
 
     /** Salud del canal (PLAN §5.6, PLAN-DEFECT-020). Lectura; la transición la hace T-4.6b. */
     val health: io.github.edgar2701.smartcache.api.ManagerHealth get() = TODO("T-4.6b")
+
+    /** Estado del canal para los lectores (§6.3, PLAN-DEFECT-022). */
+    val isChannelDegraded: Boolean get() = TODO("T-4.6a")
+
+    val degradedReason: io.github.edgar2701.smartcache.api.DegradedReason? get() = TODO("T-4.6a")
+
+    /** Contadores del coordinador (PLAN-DEFECT-022). */
+    val stats: CoordinatorStats get() = TODO("T-4.6a")
 }
+
+/** Contadores que mantiene el coordinador; subconjunto de `ManagerStats` (PLAN-DEFECT-022). */
+internal data class CoordinatorStats(
+    val sequenceGaps: Long,
+    val gapEpisodes: Long,
+    val silenceDetections: Long,
+    val degradedTransitions: Long,
+    val messagesIgnored: Long,
+    val messagesIgnoredByReason: Map<String, Long>,
+)
 
 /** Pasarela de L2 con su *timeout* (T-5.2a). */
 internal class L2Gateway {

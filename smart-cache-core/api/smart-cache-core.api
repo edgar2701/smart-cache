@@ -823,6 +823,7 @@ public final class io/github/edgar2701/smartcache/internal/SmartCacheDefaults {
 	public final fun getDEFAULT_L2_TTL-UwyO8pc ()J
 	public final fun getDEFAULT_LOAD_TIMEOUT-UwyO8pc ()J
 	public final fun getDEFAULT_PUBLISH_TIMEOUT-UwyO8pc ()J
+	public final fun getDEFAULT_START_TIMEOUT-UwyO8pc ()J
 	public final fun getPOLL_ERROR_BACKOFF_INITIAL-UwyO8pc ()J
 	public final fun getPOLL_ERROR_BACKOFF_MAX-UwyO8pc ()J
 }
