@@ -56,3 +56,54 @@ Anexo A y, si hace falta, tipos de configuración nuevos) **no están fijadas**:
 contrato. Pendiente: visto bueno de la propuesta de firmas.
 
 Las 19 pruebas siguen sin escribirse hasta fijar esas firmas.
+
+## Propuesta de firmas (pendiente de visto bueno)
+
+Firmas de mínimo contrato. Los valores por defecto salen de `SmartCacheDefaults` (PLAN §8), así que no se añaden tipos de
+configuración nuevos.
+
+```
+InvalidationPublisher(
+    scope: CoroutineScope,                       // para el emisor único (como SingleFlight(scope))
+    bus: InvalidationBus,
+    originId: UUID,                              // UUID aleatorio por manager (§7.3)
+    wallClock: WallClock,
+    monotonicClock: MonotonicClock,
+    queueCapacity: Int = PUBLISH_QUEUE_CAPACITY,
+    publishTimeout: Duration = DEFAULT_PUBLISH_TIMEOUT,
+)
+
+HeartbeatEmitter(
+    scope: CoroutineScope,
+    publisher: InvalidationPublisher,
+    randomSource: RandomSource,
+    heartbeatInterval: Duration = DEFAULT_HEARTBEAT_INTERVAL,
+)
+
+InvalidationCoordinator(
+    scope: CoroutineScope,
+    originId: UUID,                              // propio origen: para FORGED_OWN_ORIGIN (D-37)
+    bus: InvalidationBus,
+    wallClock: WallClock,
+    monotonicClock: MonotonicClock,
+    tracker: InvalidationTracker,
+    localCaches: Map<String, LocalCache>,        // una L1 simulada por caché
+    gapEpisodesBeforeDegrading: Int = DEFAULT_GAP_EPISODES_BEFORE_DEGRADING,
+    gapWindow: Duration = DEFAULT_GAP_WINDOW,
+    heartbeatInterval: Duration = DEFAULT_HEARTBEAT_INTERVAL,
+    heartbeatTimeout: Duration = DEFAULT_HEARTBEAT_TIMEOUT,
+    failOnBusUnavailable: Boolean = false,
+)
+```
+
+Dobles de prueba que hacen falta además de los existentes (`InMemoryBusHub`, `FaultyBus`, `SeededRandomSource`):
+
+- Un reloj virtual que implemente `MonotonicClock` y `WallClock` a la vez, con `advance(duration)`. Va en `smart-cache-testkit`
+  (`VirtualClock`) y se añade al Anexo A.
+- `scope` de prueba: `TestScope` de `kotlinx-coroutines-test`, con el tiempo virtual de la corrutina enlazado al reloj virtual.
+  Está aprobado por DM-2 y D-25 (PLAN.md:92 y :209); no es una decisión abierta.
+
+Preguntas abiertas que esta propuesta no resuelve:
+
+1. Que `scope` sea un parámetro de constructor (propuesta) o que lo reciba `start()`.
+2. Que `failOnBusUnavailable` sea un parámetro de constructor (propuesta) o de `start(...)`, como sugiere AT-D08.
