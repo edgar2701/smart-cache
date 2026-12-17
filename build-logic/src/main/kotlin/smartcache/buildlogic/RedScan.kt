@@ -7,7 +7,7 @@ package smartcache.buildlogic
 object RedScan {
 
     private val RED_METHOD = Regex("""@Tag\("RED"\)[\s\S]*?fun\s+(\w+)\s*\(""")
-    private val TEST_ID_PREFIX = Regex("""^((?:AT|AD|CT|UT|IT)-[A-Za-z0-9][A-Za-z0-9-]*)""")
+    private val TEST_ID_PREFIX = Regex("""^((?:AT|AD|CT|UT|IT|INV)-[A-Za-z0-9][A-Za-z0-9-]*)""")
     private val TASK_ID = Regex("""^T-[0-9A-Za-z.]+$""")
     private val CAUSE_LINE = Regex("""^\s*(?:Caused by: |Suppressed: )?([A-Za-z_$][\w.$]*(?:Error|Exception|Throwable))(?::\s*(.*))?$""")
 
