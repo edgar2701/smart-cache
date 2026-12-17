@@ -16,7 +16,9 @@ import kotlin.time.Duration.Companion.seconds
 // causa inmediata es
 // `CacheConfig.builder()`, con TODO("T-2.5"): T-2.5 está en el cierre de Depende de T-2.6 (PLAN-DEFECT-007). Los setters
 // y la lectura de T-2.6 todavía no se ejercen. BALANCED no se prueba aquí. HIGH_THROUGHPUT aparece solo en AT-PR01, como
-// perfil que el valor explícito debe superar. LARGE_PAYLOADS con su peso necesita maximumWeight (T-2.2, fuera del cierre
+// perfil que el valor explícito debe superar. Limitación aceptada por el mantenedor (2026-12-17, revisión de la PR #28): HIGH_THROUGHPUT
+// no fija `minCompressionSizeBytes` (§5.6), así que AT-PR01 no distingue un perfil que pisara el valor explícito; se mantiene la fila.
+// LARGE_PAYLOADS con su peso necesita maximumWeight (T-2.2, fuera del cierre
 // de T-2.6; PLAN-DEFECT-011).
 // El nombre de cada método lleva el ID para RedScan; ktlint no admite ese estilo de nombre, de ahí el @Suppress.
 @OptIn(InternalSmartCacheApi::class)

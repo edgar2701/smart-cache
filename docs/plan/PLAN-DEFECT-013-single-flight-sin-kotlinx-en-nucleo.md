@@ -68,3 +68,7 @@ de Gradle). Si se quiere constancia formal, es una enmienda de ADR-007, no un ca
 
 Cambios en ACCEPTANCE-TESTS.md: UT-SINGLEFLIGHT ya no tiene la cláusula, e IT-12 la tiene en su columna de resultado.
 UT-SINGLEFLIGHT está escrita en rojo sin ella. No se añade ningún punto de observación al Anexo A.
+
+## Decisión del mantenedor (2026-12-17)
+
+Ratificada en la revisión de la PR #28: se mantiene lo decidido y aplicado en este documento, sin cambios de contenido.

@@ -62,3 +62,7 @@ Estado tras la implementación de T-R.2a (2026-12-16):
   PLAN línea 754); el caso usa el valor derivado y la regla de §5.6 para `gapWindow` (PLAN-DEFECT-015). Sin cambio en ACCEPTANCE.
 - **AT-C01, caso `maximumWeight` sin `weigher`: sin escribir en Kotlin.** No compila (comprobado con el compilador). Decisión
   del mantenedor en PLAN-DEFECT-015.
+
+## Decisión del mantenedor (2026-12-17)
+
+Ratificada en la revisión de la PR #28: se mantiene lo decidido y aplicado en este documento, sin cambios de contenido.
