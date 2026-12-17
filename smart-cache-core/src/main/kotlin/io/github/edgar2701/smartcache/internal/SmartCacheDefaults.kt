@@ -28,6 +28,15 @@ public object SmartCacheDefaults {
     public const val HAPPY_PATH_MAX_LINES_PRODUCTION: Int = 12
     public const val RED_TEST_TIMEOUT_SECONDS: Long = 10
     public const val VALKEY_VERSION_FOR_CI: String = "9.2.1"
+
+    // Sobre de valor (PLAN §7.2, tabla de constantes de §8). Transcritas del plan para T-4.3; sin lógica.
+    public const val ENVELOPE_MAGIC_BYTE: Int = 0x53
+    public const val ENVELOPE_FORMAT_VERSION: Int = 1
+    public const val ENVELOPE_HEADER_BYTES: Int = 13
+    public const val ENVELOPE_FLAG_COMPRESSED: Int = 0x01
+    public const val ENVELOPE_FLAG_ABSENT: Int = 0x02
+    public const val ENVELOPE_JSON_FIRST_BYTE: Int = 0x7B
+    public const val ENVELOPE_OVERHEAD_MAX_BYTES: Int = 256
     public val DEFAULT_L1_TTL: Duration = 30.seconds
     public val DEFAULT_L2_TTL: Duration = 10.minutes
     public const val DEFAULT_L2_TTL_JITTER_RATIO: Double = 0.10
