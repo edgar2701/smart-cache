@@ -770,6 +770,13 @@ public final class io/github/edgar2701/smartcache/internal/SmartCacheDefaults {
 	public static final field DEFAULT_MAX_VALUE_BYTES I
 	public static final field DEFAULT_MIN_COMPRESSION_SIZE_BYTES I
 	public static final field DEFAULT_SCHEMA_VERSION Ljava/lang/String;
+	public static final field ENVELOPE_FLAG_ABSENT I
+	public static final field ENVELOPE_FLAG_COMPRESSED I
+	public static final field ENVELOPE_FORMAT_VERSION I
+	public static final field ENVELOPE_HEADER_BYTES I
+	public static final field ENVELOPE_JSON_FIRST_BYTE I
+	public static final field ENVELOPE_MAGIC_BYTE I
+	public static final field ENVELOPE_OVERHEAD_MAX_BYTES I
 	public static final field FLAKY_CHECK_RUNS I
 	public static final field GLIDE_BOUNDARY_MAX_LINES I
 	public static final field HAPPY_PATH_MAX_LINES_JAVA I

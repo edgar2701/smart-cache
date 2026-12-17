@@ -53,6 +53,11 @@ class AtS04EnvelopeRedTest {
             maxValueBytes,
             "bit 1 (ABSENT) es válido y da Negative",
         )
+        // El bit 0 (COMPRESSED) es válido: un sobre con ese bit nunca es Unsupported. Con compressorWireId 0 la forma es
+        // inconsistente, así que el resultado esperado es Corrupt; la prueba exige solo que no sea Unsupported.
+        val compressedFlag =
+            Envelope.read(envelope(flags = SmartCacheDefaults.ENVELOPE_FLAG_COMPRESSED), 0, maxValueBytes, emptyMap())
+        assertTrue(compressedFlag !is EnvelopeReadResult.Unsupported, "bit 0 (COMPRESSED) no debe ser Unsupported: $compressedFlag")
 
         // JSON (§7.2, forma exacta): {"f":<formatId>,"e":<expiresAt>,"v":<payload>}
         assertClass(EnvelopeReadResult.Valid::class.java, jsonEnvelope("1", "0", "42"), 1, maxValueBytes, "control: JSON válido")
