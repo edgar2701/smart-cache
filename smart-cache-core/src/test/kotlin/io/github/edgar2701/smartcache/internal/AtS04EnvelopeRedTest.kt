@@ -13,12 +13,14 @@ import java.nio.ByteOrder
 // evita que un clasificador que devuelve siempre Corrupt pase la prueba.
 @Suppress("ktlint:standard:function-naming")
 class AtS04EnvelopeRedTest {
+    private val nowEpochMillis: Long = 1_700_000_000_000L
+
     @Tag("AT-S04")
     @Tag("RED")
     @Test
     fun AT_S04_envelopeUnknownMagicVersionFlagsOrFormat_classifiedCorrectly() {
         // Primera llamada: TODO("T-4.3") de la lectura, fuera de cualquier aserción.
-        Envelope.read(null, 0, 1, emptyMap())
+        Envelope.read(null, 0, 1, emptyMap(), nowEpochMillis)
 
         val maxValueBytes = 1_024
 
@@ -58,7 +60,7 @@ class AtS04EnvelopeRedTest {
         // compressorWireId = wireId del compresor). El compresor de prueba es la identidad: 0x03 es uvarint(3).
         val compressedPayload = byteArrayOf(0x03, 1, 2, 3)
         val compressed = envelope(flags = SmartCacheDefaults.ENVELOPE_FLAG_COMPRESSED, compressorWireId = 1, payload = compressedPayload)
-        val compressedResult = Envelope.read(compressed, 0, maxValueBytes, mapOf(1 to identityCompressor(1)))
+        val compressedResult = Envelope.read(compressed, 0, maxValueBytes, mapOf(1 to identityCompressor(1)), nowEpochMillis)
         assertTrue(
             compressedResult is EnvelopeReadResult.Valid &&
                 (compressedResult.flags and SmartCacheDefaults.ENVELOPE_FLAG_COMPRESSED) != 0 &&
@@ -98,7 +100,7 @@ class AtS04EnvelopeRedTest {
         maxValueBytes: Int,
         what: String,
     ) {
-        val result = Envelope.read(bytes, codecFormatId, maxValueBytes, emptyMap())
+        val result = Envelope.read(bytes, codecFormatId, maxValueBytes, emptyMap(), nowEpochMillis)
         assertTrue(expected.isInstance(result), "$what: se esperaba ${expected.simpleName}, salió $result")
     }
 

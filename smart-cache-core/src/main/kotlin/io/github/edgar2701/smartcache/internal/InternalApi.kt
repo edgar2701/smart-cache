@@ -209,11 +209,13 @@ internal sealed interface EnvelopeWrite {
 
 /** Resultado de leer un sobre (PLAN §7.2). */
 internal sealed interface EnvelopeReadResult {
+    /** `remainingTime` = `expiresAt` − `nowEpochMillis`; `Duration.INFINITE` si `expiresAt` = 0 (PLAN-DEFECT-018). */
     data class Valid(
         val payload: ByteArray,
         val remaining: ByteArray,
         val flags: Int,
         val compressorWireId: Int,
+        val remainingTime: Duration,
     ) : EnvelopeReadResult
 
     data class Negative(
@@ -259,11 +261,13 @@ internal object Envelope {
         absent: Boolean,
     ): EnvelopeWrite = TODO("T-4.3")
 
+    /** `nowEpochMillis` decide `Expired` (PLAN-DEFECT-018). `bytes = null` ⇒ `Absent`. */
     fun read(
         bytes: ByteArray?,
         codecFormatId: Int,
         maxValueBytes: Int,
         compressors: Map<Int, Compressor>,
+        nowEpochMillis: Long,
     ): EnvelopeReadResult = TODO("T-4.3")
 }
 
