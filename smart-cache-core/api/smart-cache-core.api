@@ -48,14 +48,18 @@ public final class io/github/edgar2701/smartcache/api/CacheConfig {
 public final class io/github/edgar2701/smartcache/api/CacheConfig$Builder {
 	public final fun build ()Lio/github/edgar2701/smartcache/api/CacheConfig;
 	public final fun compressor (Lio/github/edgar2701/smartcache/api/Compressor;)V
+	public final fun l1Ttl (Ljava/time/Duration;)V
 	public final fun l1Ttl-LRDsOJo (J)V
+	public final fun l2Ttl (Ljava/time/Duration;)V
 	public final fun l2Ttl-LRDsOJo (J)V
 	public final fun l2TtlJitterRatio (D)V
+	public final fun loadTimeout (Ljava/time/Duration;)V
 	public final fun loadTimeout-LRDsOJo (J)V
 	public final fun maxValueBytes (I)V
 	public final fun maximumEntries (J)V
 	public final fun maximumWeight (JLio/github/edgar2701/smartcache/api/Weigher;)V
 	public final fun minCompressionSizeBytes (I)V
+	public final fun negativeCacheTtl (Ljava/time/Duration;)V
 	public final fun negativeCacheTtl-BwNAW2A (Lkotlin/time/Duration;)V
 	public final fun profile (Lio/github/edgar2701/smartcache/api/CacheProfile;)V
 	public final fun readFailurePolicy (Lio/github/edgar2701/smartcache/api/ReadFailurePolicy;)V

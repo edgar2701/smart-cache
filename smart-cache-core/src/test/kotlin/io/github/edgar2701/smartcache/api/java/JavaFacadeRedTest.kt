@@ -24,11 +24,11 @@ import java.util.function.Function
 import javax.tools.DiagnosticCollector
 import javax.tools.JavaFileObject
 import javax.tools.ToolProvider
-import kotlin.time.Duration.Companion.milliseconds
 import java.time.Duration as JavaDuration
 
-// Fachada Java (ACCEPTANCE-TESTS.md; PLAN T-5.1, PLAN-DEFECT-012). Pruebas en rojo. La primera llamada de cada prueba es
-// la fábrica `SmartCacheManagers.builder` (TODO("T-2.5")), que T-5.1 tiene en su cierre de Depende. Las pruebas usan
+// Fachada Java (ACCEPTANCE-TESTS.md; PLAN-DEFECT-012). Pruebas en rojo. AT-J05 es de T-5.1; AT-J06, AT-J07 y UT-JAVA-FACADE
+// son de T-5.5, que sí tiene en su cierre la lectura con loader (T-5.2b) y la escritura (T-5.3). La primera llamada de cada
+// prueba es la fábrica `SmartCacheManagers.builder` (TODO("T-2.5")), que ambas tareas tienen en su cierre. Las pruebas usan
 // `RedStubs` en lugar de `FakeSmartCache`: la API pública no permite inyectar un `SmartCache` falso, y el adaptador
 // que lo permitiría no está en el Anexo A (queda pendiente en PLAN-DEFECT-012): por eso AT-J05 no verifica argumentos contra un
 // manager simulado. Los managers usan `RedStubs.loopbackBus()` y se arrancan con `start()` (PLAN §5.6: en NEW las operaciones lanzan).
@@ -139,7 +139,7 @@ class JavaFacadeRedTest {
         val manager = SmartCacheManagers.builder(RedStubs.l2, RedStubs.loopbackBus(), "demo").build()
         manager.start().toCompletableFuture().get(5, TimeUnit.SECONDS)
         val config = CacheConfig.builder<String, String>()
-        config.loadTimeout(50.milliseconds)
+        config.loadTimeout(JavaDuration.ofMillis(50))
         val cache = manager.cache("users", KeyCodecs.string(), StringCodec(), config.build())
 
         // El loader Java nunca completa: al vencer loadTimeout, el CompletionStage falla con LoaderTimeoutException
@@ -151,9 +151,10 @@ class JavaFacadeRedTest {
                 result.toCompletableFuture().get(5, TimeUnit.SECONDS)
             }
         assertTrue(error.cause is LoaderTimeoutException, "causa: ${error.cause}")
-        // La cancelación del loader puede llegar un instante después de que el futuro falle: espera acotada.
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (!loader.isCancelled && System.nanoTime() < deadline) Thread.sleep(5)
+        // La cancelación del loader puede llegar un instante después de que el futuro falle: espera acotada sin sleep.
+        val cancelled = CountDownLatch(1)
+        loader.whenComplete { _, _ -> cancelled.countDown() }
+        assertTrue(cancelled.await(5, TimeUnit.SECONDS), "el loader Java debe completar (cancel) tras el timeout")
         assertTrue(loader.isCancelled, "el loader Java debe recibir cancel")
 
         // Sobrecarga java.time.Duration de la fachada.
@@ -176,6 +177,10 @@ class JavaFacadeRedTest {
                     CacheConfig.Builder<String, String> cacheBuilder = CacheConfig.builder();
                     cacheBuilder.profile(CacheProfile.BALANCED);
                     cacheBuilder.minCompressionSizeBytes(1024);
+                    cacheBuilder.l1Ttl(Duration.ofSeconds(5));
+                    cacheBuilder.l2Ttl(Duration.ofMinutes(5));
+                    cacheBuilder.loadTimeout(Duration.ofSeconds(2));
+                    cacheBuilder.negativeCacheTtl(Duration.ofSeconds(30));
                     return SmartCacheManagers.builder(l2, bus, "demo")
                         .configure(c -> c.heartbeat(Duration.ofSeconds(5), Duration.ofSeconds(20)))
                         .build();

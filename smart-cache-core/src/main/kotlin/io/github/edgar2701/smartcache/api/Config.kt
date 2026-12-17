@@ -111,6 +111,15 @@ public class CacheConfig<K : Any, V : Any> private constructor() {
 
         public fun negativeCacheTtl(ttl: Duration?): Unit = TODO("T-2.6")
 
+        // Sobrecargas para Java: los setters de arriba usan `kotlin.time.Duration` (clase en línea, nombre mangled).
+        public fun l1Ttl(ttl: java.time.Duration): Unit = TODO("T-2.6")
+
+        public fun l2Ttl(ttl: java.time.Duration): Unit = TODO("T-2.6")
+
+        public fun loadTimeout(timeout: java.time.Duration): Unit = TODO("T-2.6")
+
+        public fun negativeCacheTtl(ttl: java.time.Duration?): Unit = TODO("T-2.6")
+
         /** Configuración resuelta (PLAN-DEFECT-005, lectura). Aplica los valores del perfil y las validaciones. */
         public fun build(): CacheConfig<K, V> = TODO("T-2.6")
     }

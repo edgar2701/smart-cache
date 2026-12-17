@@ -66,3 +66,9 @@ Estado tras la implementación de T-R.2a (2026-12-16):
 ## Decisión del mantenedor (2026-12-17)
 
 Ratificada en la revisión de la PR #28: se mantiene lo decidido y aplicado en este documento, sin cambios de contenido.
+
+## Corrección tras la revisión de la PR #28 (2026-12-17)
+
+AT-C01 (dueña T-5.9) ejerce `CacheConfig.Builder.schemaVersion`, que es `TODO("T-5.4")` y T-5.4 no estaba en el cierre de T-5.9.
+Se añade T-5.4 al `Depende` de T-5.9 (T-5.4 depende de T-5.3, T-3.3, T-2.6 y T-2.7, sin camino hacia T-5.9: no hay ciclo;
+`check-traceability.sh` regla 3 en verde). La dueña de AT-C01 no cambia.
