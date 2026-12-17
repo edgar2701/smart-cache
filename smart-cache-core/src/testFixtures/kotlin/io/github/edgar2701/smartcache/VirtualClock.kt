@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache
+
+import io.github.edgar2701.smartcache.internal.InternalSmartCacheApi
+import io.github.edgar2701.smartcache.internal.MonotonicClock
+import io.github.edgar2701.smartcache.internal.WallClock
+import kotlin.time.Duration
+
+// Anexo A (PLAN §11.2, T-R.2b; PLAN-DEFECT-017). Reloj virtual para las pruebas de Fase 4: el instante solo cambia con advance().
+// Implementa a la vez el reloj monótono y el de pared, para que un avance mueva los dos a la vez.
+@OptIn(InternalSmartCacheApi::class)
+public class VirtualClock(
+    private var epochMillis: Long = 1_700_000_000_000L,
+) : MonotonicClock,
+    WallClock {
+    private var nanos: Long = 0L
+
+    public override fun nowNanos(): Long = nanos
+
+    public override fun nowEpochMillis(): Long = epochMillis
+
+    public fun advance(duration: Duration) {
+        nanos += duration.inWholeNanoseconds
+        epochMillis += duration.inWholeMilliseconds
+    }
+}

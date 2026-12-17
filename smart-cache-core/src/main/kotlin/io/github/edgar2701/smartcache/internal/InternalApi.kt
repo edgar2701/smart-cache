@@ -314,8 +314,17 @@ internal class PublishTicket {
     fun awaitUpTo(timeout: Duration): PublishResult = TODO("T-4.4")
 }
 
-/** Publicador de invalidaciones (T-4.4): cola, emisor único y agrupación. */
-internal class InvalidationPublisher {
+/** Publicador de invalidaciones (T-4.4): cola, emisor único y agrupación. Firma según PLAN-DEFECT-017 (aprobada). */
+@OptIn(InternalSmartCacheApi::class)
+internal class InvalidationPublisher(
+    scope: CoroutineScope,
+    bus: io.github.edgar2701.smartcache.spi.InvalidationBus,
+    originId: UUID,
+    wallClock: WallClock,
+    monotonicClock: MonotonicClock,
+    queueCapacity: Int = SmartCacheDefaults.PUBLISH_QUEUE_CAPACITY,
+    publishTimeout: Duration = SmartCacheDefaults.DEFAULT_PUBLISH_TIMEOUT,
+) {
     fun enqueue(
         cacheName: String,
         effectiveSchemaVersion: String,
@@ -330,15 +339,35 @@ internal class InvalidationPublisher {
     fun lastAssignedSequence(): Long = TODO("T-4.4")
 }
 
-/** Emisor de latidos (T-4.5). */
-internal class HeartbeatEmitter {
+/** Emisor de latidos (T-4.5). Firma según PLAN-DEFECT-017 (aprobada). */
+@OptIn(InternalSmartCacheApi::class)
+internal class HeartbeatEmitter(
+    scope: CoroutineScope,
+    publisher: InvalidationPublisher,
+    randomSource: RandomSource,
+    heartbeatInterval: Duration = SmartCacheDefaults.DEFAULT_HEARTBEAT_INTERVAL,
+) {
     fun start(): Unit = TODO("T-4.5")
 
     fun close(): Unit = TODO("T-4.5")
 }
 
-/** Coordinador de invalidaciones (T-4.6a actor y huecos; T-4.6b salud). */
-internal class InvalidationCoordinator {
+/** Coordinador de invalidaciones (T-4.6a actor y huecos; T-4.6b salud). Firma según PLAN-DEFECT-017 (aprobada). */
+@OptIn(InternalSmartCacheApi::class)
+internal class InvalidationCoordinator(
+    scope: CoroutineScope,
+    originId: UUID,
+    bus: io.github.edgar2701.smartcache.spi.InvalidationBus,
+    wallClock: WallClock,
+    monotonicClock: MonotonicClock,
+    tracker: InvalidationTracker,
+    localCaches: Map<String, LocalCache>,
+    gapEpisodesBeforeDegrading: Int = SmartCacheDefaults.DEFAULT_GAP_EPISODES_BEFORE_DEGRADING,
+    gapWindow: Duration = SmartCacheDefaults.DEFAULT_GAP_WINDOW,
+    heartbeatInterval: Duration = SmartCacheDefaults.DEFAULT_HEARTBEAT_INTERVAL,
+    heartbeatTimeout: Duration = SmartCacheDefaults.DEFAULT_HEARTBEAT_TIMEOUT,
+    failOnBusUnavailable: Boolean = false,
+) {
     fun start(): Unit = TODO("T-4.6a")
 
     fun onBusMessage(bytes: ByteArray): Unit = TODO("T-4.6a")
