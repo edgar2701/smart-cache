@@ -38,8 +38,8 @@ class UtEnvelopeRedTest {
 
         // Expiración con el reloj de read: restante = expiresAt − now; pasado ⇒ Expired.
         val future = writtenBytes(Envelope.write(NOW_EPOCH_MILLIS + 1_000, payload, 0, null, MAX_VALUE_BYTES, false))
-        val remaining = asValid(Envelope.read(future, 0, MAX_VALUE_BYTES, emptyMap(), NOW_EPOCH_MILLIS), "expiración futura")
-        assertEquals(1_000.milliseconds, remaining.remainingTime, "remainingTime = expiresAt − now")
+        val validFuture = asValid(Envelope.read(future, 0, MAX_VALUE_BYTES, emptyMap(), NOW_EPOCH_MILLIS), "expiración futura")
+        assertEquals(1_000.milliseconds, validFuture.remainingTime, "remainingTime = expiresAt − now")
         val past = writtenBytes(Envelope.write(NOW_EPOCH_MILLIS - 1, payload, 0, null, MAX_VALUE_BYTES, false))
         val expired = Envelope.read(past, 0, MAX_VALUE_BYTES, emptyMap(), NOW_EPOCH_MILLIS)
         assertTrue(expired is EnvelopeReadResult.Expired, "expiresAt pasado debe dar Expired: $expired")
