@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.internal
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
@@ -17,6 +18,9 @@ class UtTrackerRedTest {
     fun UT_TRACKER_stripeCollisionOnlyPreventsPopulating_cacheAndManagerScopes() {
         // Primera llamada: TODO("T-4.2") del seguimiento, fuera de cualquier aserción.
         val tracker = InvalidationTracker()
+        // §6.3: cacheCounters tiene una entrada por cacheName registrado, creada en cache(...).
+        tracker.registerCache("a")
+        tracker.registerCache("b")
         val tickets = (0 until 2_100).associate { "key-$it" to tracker.issueTicket("a", "key-$it") }
         for (ticket in tickets.values) {
             assertTrue(ticket.stripeIndex in 0 until SmartCacheDefaults.TRACKER_STRIPE_COUNT, "stripe fuera de rango: $ticket")
@@ -45,8 +49,10 @@ class UtTrackerRedTest {
         tracker.markAllInvalidated()
         assertTrue(fresh.none { tracker.isTicketValid(it) }, "markAllInvalidated invalida todos los tickets")
 
-        // floorMod con hash negativo: el índice de stripe sigue en rango (Java: "polygenelubricants".hashCode() == Int.MIN_VALUE).
+        // floorMod con hash negativo: §6.3 fija stripeIndexOf = Math.floorMod(31 * cacheName.hashCode() + encodedKey.hashCode(), N).
+        // "polygenelubricants".hashCode() == Int.MIN_VALUE, así que el % de Kotlin daría un índice negativo.
         val negative = tracker.issueTicket("a", "polygenelubricants")
-        assertTrue(negative.stripeIndex in 0 until SmartCacheDefaults.TRACKER_STRIPE_COUNT, "hash negativo: $negative")
+        val expectedNegative = Math.floorMod(31 * "a".hashCode() + "polygenelubricants".hashCode(), SmartCacheDefaults.TRACKER_STRIPE_COUNT)
+        assertEquals(expectedNegative, negative.stripeIndex, "hash negativo: $negative")
     }
 }

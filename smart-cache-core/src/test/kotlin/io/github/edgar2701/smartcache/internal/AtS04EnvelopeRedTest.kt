@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.internal
 
+import io.github.edgar2701.smartcache.api.Compressor
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -53,11 +54,17 @@ class AtS04EnvelopeRedTest {
             maxValueBytes,
             "bit 1 (ABSENT) es válido y da Negative",
         )
-        // El bit 0 (COMPRESSED) es válido: un sobre con ese bit nunca es Unsupported. Con compressorWireId 0 la forma es
-        // inconsistente, así que el resultado esperado es Corrupt; la prueba exige solo que no sea Unsupported.
-        val compressedFlag =
-            Envelope.read(envelope(flags = SmartCacheDefaults.ENVELOPE_FLAG_COMPRESSED), 0, maxValueBytes, emptyMap())
-        assertTrue(compressedFlag !is EnvelopeReadResult.Unsupported, "bit 0 (COMPRESSED) no debe ser Unsupported: $compressedFlag")
+        // El bit 0 (COMPRESSED) es válido con un compresor registrado (§6.7.2: payload = uvarint(tamaño) + comprimido,
+        // compressorWireId = wireId del compresor). El compresor de prueba es la identidad: 0x03 es uvarint(3).
+        val compressedPayload = byteArrayOf(0x03, 1, 2, 3)
+        val compressed = envelope(flags = SmartCacheDefaults.ENVELOPE_FLAG_COMPRESSED, compressorWireId = 1, payload = compressedPayload)
+        val compressedResult = Envelope.read(compressed, 0, maxValueBytes, mapOf(1 to identityCompressor(1)))
+        assertTrue(
+            compressedResult is EnvelopeReadResult.Valid &&
+                (compressedResult.flags and SmartCacheDefaults.ENVELOPE_FLAG_COMPRESSED) != 0 &&
+                compressedResult.compressorWireId == 1,
+            "bit 0 con compresor 1 registrado debe dar Valid con el bit activo: $compressedResult",
+        )
 
         // JSON (§7.2, forma exacta): {"f":<formatId>,"e":<expiresAt>,"v":<payload>}
         assertClass(EnvelopeReadResult.Valid::class.java, jsonEnvelope("1", "0", "42"), 1, maxValueBytes, "control: JSON válido")
@@ -113,6 +120,19 @@ class AtS04EnvelopeRedTest {
         header.put(formatId.toByte())
         return header.array() + payload
     }
+
+    /** Compresor de prueba de identidad: comprimir y descomprimir devuelven los mismos bytes. */
+    private fun identityCompressor(id: Int): Compressor =
+        object : Compressor {
+            override val wireId: Int = id
+
+            override fun compress(input: ByteArray): ByteArray = input
+
+            override fun decompress(
+                input: ByteArray,
+                originalSize: Int,
+            ): ByteArray = input
+        }
 
     private fun jsonEnvelope(
         f: String,
