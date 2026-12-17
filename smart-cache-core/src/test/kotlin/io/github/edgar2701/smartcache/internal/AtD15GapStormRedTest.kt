@@ -35,8 +35,8 @@ class AtD15GapStormRedTest {
     fun AT_D15_gapStorm_degradesAfterConfiguredEpisodes() =
         runTest {
             // Tres episodios de hueco separados más de gapEpisodeWindow, dentro de gapWindow: GAP_STORM con gapEpisodesBeforeDegrading = 3.
-            val hub = InMemoryBusHub()
-            val three = CoordinatorHarness(backgroundScope, hub, gapEpisodesBeforeDegrading = 3, gapWindow = 60.seconds)
+            // Cada harness tiene su propio hub: así los mensajes que publica uno no llegan a los coordinadores de los otros.
+            val three = CoordinatorHarness(backgroundScope, InMemoryBusHub(), gapEpisodesBeforeDegrading = 3, gapWindow = 60.seconds)
             three.coordinator.start()
             deliver(three, peer(three, 1))
             deliver(three, peer(three, 3))
@@ -55,7 +55,7 @@ class AtD15GapStormRedTest {
             // Decisión: antes se exige que los tres huecos se detecten (si no, un coordinador que ignore los huecos pasaría) y
             // solo después se afirma la ausencia de GAP_STORM. Esta prueba no emite latidos propios, así que el watchdog puede
             // degradar por SILENCE en heartbeatTimeout + WATCHDOG_PERIOD (AT-D06); eso es correcto y no es lo que AT-D15 mide.
-            val spread = CoordinatorHarness(backgroundScope, hub, gapEpisodesBeforeDegrading = 3, gapWindow = 60.seconds)
+            val spread = CoordinatorHarness(backgroundScope, InMemoryBusHub(), gapEpisodesBeforeDegrading = 3, gapWindow = 60.seconds)
             spread.coordinator.start()
             deliver(spread, peer(spread, 1))
             deliver(spread, peer(spread, 3))
@@ -70,7 +70,7 @@ class AtD15GapStormRedTest {
             )
 
             // Con gapEpisodesBeforeDegrading = 1, el primer episodio degrada.
-            val one = CoordinatorHarness(backgroundScope, hub, gapEpisodesBeforeDegrading = 1, gapWindow = 60.seconds)
+            val one = CoordinatorHarness(backgroundScope, InMemoryBusHub(), gapEpisodesBeforeDegrading = 1, gapWindow = 60.seconds)
             one.coordinator.start()
             deliver(one, peer(one, 1))
             deliver(one, peer(one, 3))

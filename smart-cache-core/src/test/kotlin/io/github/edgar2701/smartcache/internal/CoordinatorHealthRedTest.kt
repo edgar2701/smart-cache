@@ -89,8 +89,8 @@ class CoordinatorHealthRedTest {
     @Test
     fun AT_D08_startupWithoutBus_startsDegraded() =
         runTest {
-            val hub = InMemoryBusHub()
-            val soft = CoordinatorHarness(backgroundScope, hub, 3, 60.seconds, coordinatorBus = NoLoopbackBus())
+            // Cada harness tiene su propio hub: lo que publica `soft` no llega al coordinador de `strict`.
+            val soft = CoordinatorHarness(backgroundScope, InMemoryBusHub(), 3, 60.seconds, coordinatorBus = NoLoopbackBus())
             soft.coordinator.start() // failOnBusUnavailable = false: espera startTimeout y arranca degradado
             assertEquals(ManagerHealth.Degraded(DegradedReason.STARTUP_UNCONFIRMED), soft.coordinator.health)
             assertTrue(soft.sink.events.contains(Degraded(DegradedReason.STARTUP_UNCONFIRMED)))
@@ -106,7 +106,14 @@ class CoordinatorHealthRedTest {
             )
 
             val strict =
-                CoordinatorHarness(backgroundScope, hub, 3, 60.seconds, coordinatorBus = NoLoopbackBus(), failOnBusUnavailable = true)
+                CoordinatorHarness(
+                    backgroundScope,
+                    InMemoryBusHub(),
+                    3,
+                    60.seconds,
+                    coordinatorBus = NoLoopbackBus(),
+                    failOnBusUnavailable = true,
+                )
             val thrown =
                 try {
                     strict.coordinator.start()
