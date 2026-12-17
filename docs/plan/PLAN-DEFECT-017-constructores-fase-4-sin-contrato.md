@@ -49,6 +49,10 @@ A. El Anexo ya fija firmas con dependencias explícitas para otras clases del mi
 `FaultyBus(delegate: InvalidationBus)`. Dar la misma forma a las clases de la Fase 4 deja a cada tarea dueña saber qué implementar.
 B oculta el contrato a quien implementa. C queda descartada por la cadena de dependencias.
 
-## Estado
+## Resolución de la decisión (T-R.2b, 2026-12-17)
 
-Pendiente de decisión. Las 19 pruebas no se escriben hasta fijar la firma.
+**Decisión del mantenedor: opción A**, constructores con dependencias explícitas. Las firmas concretas (una fila por clase en el
+Anexo A y, si hace falta, tipos de configuración nuevos) **no están fijadas**: se proponen antes de tocar el Anexo, porque cambian
+contrato. Pendiente: visto bueno de la propuesta de firmas.
+
+Las 19 pruebas siguen sin escribirse hasta fijar esas firmas.

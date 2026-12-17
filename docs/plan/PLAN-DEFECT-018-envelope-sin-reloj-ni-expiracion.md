@@ -39,6 +39,12 @@ C. **Dejar la expiración fuera de `Envelope`** (la decide la L1/L2 de T-5.2a). 
 A. Es la firma mínima que hace comprobables las dos cláusulas sin cambiar ACCEPTANCE. B es válida, pero el `Long` es lo que el
 sobre ya guarda. C reduce el contrato, pero requiere cambiar dos filas de ACCEPTANCE.
 
-## Estado
+## Resolución (T-R.2b, 2026-12-17)
 
-Pendiente de decisión. UT-ENVELOPE y UT-FUZZ-ENVELOPE no se escriben hasta fijar la firma.
+**Decisión del mantenedor: opción A.** `Envelope.read(bytes, codecFormatId, maxValueBytes, compressors, nowEpochMillis: Long)`;
+`EnvelopeReadResult.Valid` añade `remainingTime: Duration` (`Duration.INFINITE` si `expiresAt` = 0); `Expired` se decide con
+`nowEpochMillis`. Aplicado en `InternalApi.kt`, en la fila `Envelope` del Anexo A (PLAN.md:1273) y en `readL2OrMiss` (PLAN.md:590).
+
+Pruebas escritas en rojo: UT-ENVELOPE (`UtEnvelopeRedTest`, con round-trip binario y JSON, expiración y daños) y UT-FUZZ-ENVELOPE
+(`UtFuzzEnvelopeRedTest`, con los seis resultados garantizados por entradas concretas y el resto por mutación). `EnvelopeFixtures`
+construye los sobres byte a byte.
