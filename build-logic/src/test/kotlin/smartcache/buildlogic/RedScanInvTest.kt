@@ -2,12 +2,10 @@
 package smartcache.buildlogic
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 // Las filas de invariantes (INV-I*) de ACCEPTANCE-TESTS.md tienen dueño y sus pruebas RED deben contarse en verifyRedIsRed.
 // Sin el prefijo INV, la fila no tiene dueño y el método RED queda «sin ID».
-@Tag("UT-RED-TAG")
 class RedScanInvTest {
     @Test
     fun acceptanceOwners_readsInvariantRows() {
