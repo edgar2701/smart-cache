@@ -3,8 +3,13 @@ package io.github.edgar2701.smartcache.internal
 
 import io.github.edgar2701.smartcache.VirtualClock
 import io.github.edgar2701.smartcache.api.CacheEvent
+import io.github.edgar2701.smartcache.spi.BusListener
+import io.github.edgar2701.smartcache.spi.InvalidationBus
 import io.github.edgar2701.smartcache.testkit.InMemoryBusHub
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import java.util.Collections
 import java.util.UUID
 import kotlin.time.Duration
@@ -61,28 +66,104 @@ internal class CoordinatorHarness(
     hub: InMemoryBusHub,
     gapEpisodesBeforeDegrading: Int,
     gapWindow: Duration,
+    coordinatorBus: InvalidationBus? = null,
+    failOnBusUnavailable: Boolean = false,
+    val logger: RecordingLogger = RecordingLogger(),
 ) {
     val clock = VirtualClock()
     val l1 = RecordingLocalCache()
+    val l1Billing = RecordingLocalCache()
     val sink = RecordingSink()
-    val tracker: InvalidationTracker = InvalidationTracker().also { it.registerCache("orders") }
+    val tracker: InvalidationTracker =
+        InvalidationTracker().also {
+            it.registerCache("orders")
+            it.registerCache("billing")
+        }
     val publisher: InvalidationPublisher =
         InvalidationPublisher(scope = scope, bus = hub.newBus(), originId = OWN_ORIGIN, wallClock = clock, monotonicClock = clock)
     val coordinator: InvalidationCoordinator =
         InvalidationCoordinator(
             scope = scope,
             originId = OWN_ORIGIN,
-            bus = hub.newBus(),
+            bus = coordinatorBus ?: hub.newBus(),
             wallClock = clock,
             monotonicClock = clock,
             tracker = tracker,
             publisher = publisher,
-            localCaches = mapOf("orders" to l1),
+            localCaches = mapOf("orders" to l1, "billing" to l1Billing),
             gapEpisodesBeforeDegrading = gapEpisodesBeforeDegrading,
             gapWindow = gapWindow,
+            failOnBusUnavailable = failOnBusUnavailable,
             eventSink = sink,
+            logger = logger,
         )
 }
+
+/** Registro de logger que guarda los mensajes INFO. */
+internal class RecordingLogger : SmartCacheLogger {
+    val infos: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+    override fun info(message: String) {
+        infos += message
+    }
+
+    override fun warn(message: String) = Unit
+
+    override fun debug(message: String) = Unit
+}
+
+/** Bus que acepta la suscripción y las publicaciones pero nunca devuelve nada: no hay *loopback* (AT-D08). */
+internal class NoLoopbackBus : InvalidationBus {
+    override suspend fun start(listener: BusListener) = Unit
+
+    override suspend fun publish(payload: ByteArray) = Unit
+
+    override fun close() = Unit
+}
+
+/** Entrega [bytes] al coordinador y deja correr al actor. */
+internal fun TestScope.deliverAndRun(
+    harness: CoordinatorHarness,
+    bytes: ByteArray,
+) {
+    harness.coordinator.onBusMessage(bytes)
+    runCurrent()
+}
+
+/** Avanza a la vez el reloj virtual del harness y el tiempo virtual de la prueba. */
+internal fun TestScope.advanceBoth(
+    harness: CoordinatorHarness,
+    duration: Duration,
+) {
+    harness.clock.advance(duration)
+    advanceTimeBy(duration)
+    runCurrent()
+}
+
+/** Mensaje de [origin] con `sentAt` = ahora, salvo que se indique otro; la forma respeta la gramática de §7.3 por tipo. */
+internal fun peerBytes(
+    harness: CoordinatorHarness,
+    sequence: Long,
+    origin: java.util.UUID = PEER_ORIGIN,
+    type: String = "INVALIDATE",
+    sentAtEpochMillis: Long = harness.clock.nowEpochMillis(),
+    cacheName: String? = null,
+    keys: List<String>? = null,
+): ByteArray {
+    val global = type == "HEARTBEAT" || (type == "INVALIDATE_ALL" && cacheName == "*")
+    return wireBytes(
+        type,
+        origin,
+        sequence,
+        sentAtEpochMillis,
+        cacheName ?: if (type == "HEARTBEAT") "*" else "orders",
+        if (global) "" else VERSION_1,
+        keys ?: if (type == "INVALIDATE") listOf(encodedKey(1)) else emptyList(),
+    )
+}
+
+/** Origen ajeno distinto por índice. */
+internal fun originOf(index: Int): java.util.UUID = java.util.UUID(1L, index.toLong())
 
 /** Mensaje de bus codificado con el códec real (§7.3). */
 internal fun wireBytes(

@@ -29,7 +29,7 @@ class AtD15GapStormRedTest {
         runTest {
             // Tres episodios de hueco separados más de gapEpisodeWindow, dentro de gapWindow: GAP_STORM con gapEpisodesBeforeDegrading = 3.
             val hub = InMemoryBusHub()
-            val three = CoordinatorHarness(this, hub, gapEpisodesBeforeDegrading = 3, gapWindow = 60.seconds)
+            val three = CoordinatorHarness(backgroundScope, hub, gapEpisodesBeforeDegrading = 3, gapWindow = 60.seconds)
             three.coordinator.start()
             deliver(three, peer(three, 1))
             deliver(three, peer(three, 3))
@@ -45,7 +45,7 @@ class AtD15GapStormRedTest {
             assertTrue(three.l1.flushes > 0, "cada hueco vacía L1")
 
             // Episodios fuera de gapWindow no suman: tres huecos separados 61 s no llegan a tres dentro de 60 s.
-            val spread = CoordinatorHarness(this, hub, gapEpisodesBeforeDegrading = 3, gapWindow = 60.seconds)
+            val spread = CoordinatorHarness(backgroundScope, hub, gapEpisodesBeforeDegrading = 3, gapWindow = 60.seconds)
             spread.coordinator.start()
             deliver(spread, peer(spread, 1))
             deliver(spread, peer(spread, 3))
@@ -56,7 +56,7 @@ class AtD15GapStormRedTest {
             assertTrue(spread.sink.events.none { it is Degraded }, "episodios fuera de ventana no degradan")
 
             // Con gapEpisodesBeforeDegrading = 1, el primer episodio degrada.
-            val one = CoordinatorHarness(this, hub, gapEpisodesBeforeDegrading = 1, gapWindow = 60.seconds)
+            val one = CoordinatorHarness(backgroundScope, hub, gapEpisodesBeforeDegrading = 1, gapWindow = 60.seconds)
             one.coordinator.start()
             deliver(one, peer(one, 1))
             deliver(one, peer(one, 3))
