@@ -209,11 +209,13 @@ internal sealed interface EnvelopeWrite {
 
 /** Resultado de leer un sobre (PLAN §7.2). */
 internal sealed interface EnvelopeReadResult {
+    /** `remainingTime` = `expiresAt` − `nowEpochMillis`; `Duration.INFINITE` si `expiresAt` = 0 (PLAN-DEFECT-018). */
     data class Valid(
         val payload: ByteArray,
         val remaining: ByteArray,
         val flags: Int,
         val compressorWireId: Int,
+        val remainingTime: Duration,
     ) : EnvelopeReadResult
 
     data class Negative(
@@ -259,11 +261,13 @@ internal object Envelope {
         absent: Boolean,
     ): EnvelopeWrite = TODO("T-4.3")
 
+    /** `nowEpochMillis` decide `Expired` (PLAN-DEFECT-018). `bytes = null` ⇒ `Absent`. */
     fun read(
         bytes: ByteArray?,
         codecFormatId: Int,
         maxValueBytes: Int,
         compressors: Map<Int, Compressor>,
+        nowEpochMillis: Long,
     ): EnvelopeReadResult = TODO("T-4.3")
 }
 
@@ -307,11 +311,22 @@ internal sealed interface PublishResult {
 
 /** Ticket de publicación (T-4.4). */
 internal class PublishTicket {
-    fun awaitUpTo(timeout: Duration): PublishResult = TODO("T-4.4")
+    suspend fun awaitUpTo(timeout: Duration): PublishResult = TODO("T-4.4")
 }
 
-/** Publicador de invalidaciones (T-4.4): cola, emisor único y agrupación. */
-internal class InvalidationPublisher {
+/** Publicador de invalidaciones (T-4.4): cola, emisor único y agrupación. Firma según PLAN-DEFECT-017 (aprobada). */
+@OptIn(InternalSmartCacheApi::class)
+internal class InvalidationPublisher(
+    scope: CoroutineScope,
+    bus: io.github.edgar2701.smartcache.spi.InvalidationBus,
+    originId: UUID,
+    wallClock: WallClock,
+    monotonicClock: MonotonicClock,
+    queueCapacity: Int = SmartCacheDefaults.PUBLISH_QUEUE_CAPACITY,
+    publishTimeout: Duration = SmartCacheDefaults.DEFAULT_PUBLISH_TIMEOUT,
+    eventSink: CacheEventSink = CacheEventSink { },
+) {
+    /** Clave mayor que MAX_KEY_BYTES ⇒ `IllegalArgumentException` antes de encolar, igual que put y get (PLAN-DEFECT-020). */
     fun enqueue(
         cacheName: String,
         effectiveSchemaVersion: String,
@@ -323,24 +338,83 @@ internal class InvalidationPublisher {
         effectiveSchemaVersion: String,
     ): PublishTicket = TODO("T-4.4")
 
+    /** HEARTBEAT por la misma cola y con la misma sequence que las invalidaciones (PLAN-DEFECT-020). */
+    fun enqueueHeartbeat(): PublishTicket = TODO("T-4.4")
+
     fun lastAssignedSequence(): Long = TODO("T-4.4")
+
+    /**
+     * Contador de desbordamientos de la cola de publicación (`invalidationPublishOverflows`, PLAN-DEFECT-020). Su unidad (episodio de
+     * desbordamiento o solicitud descartada) NO está fijada: pendiente de decisión del mantenedor. AT-D10 exige 1 tras una ráfaga de
+     * 10.000 solicitudes con capacidad 2.
+     */
+    fun overflowCount(): Long = TODO("T-4.4")
 }
 
-/** Emisor de latidos (T-4.5). */
-internal class HeartbeatEmitter {
+/** Emisor de latidos (T-4.5). Firma según PLAN-DEFECT-017 (aprobada). */
+@OptIn(InternalSmartCacheApi::class)
+internal class HeartbeatEmitter(
+    scope: CoroutineScope,
+    publisher: InvalidationPublisher,
+    randomSource: RandomSource,
+    heartbeatInterval: Duration = SmartCacheDefaults.DEFAULT_HEARTBEAT_INTERVAL,
+) {
     fun start(): Unit = TODO("T-4.5")
 
     fun close(): Unit = TODO("T-4.5")
 }
 
-/** Coordinador de invalidaciones (T-4.6a actor y huecos; T-4.6b salud). */
-internal class InvalidationCoordinator {
-    fun start(): Unit = TODO("T-4.6a")
+/** Coordinador de invalidaciones (T-4.6a actor y huecos; T-4.6b salud). Firma según PLAN-DEFECT-017 (aprobada). */
+@OptIn(InternalSmartCacheApi::class)
+internal class InvalidationCoordinator(
+    scope: CoroutineScope,
+    originId: UUID,
+    bus: io.github.edgar2701.smartcache.spi.InvalidationBus,
+    wallClock: WallClock,
+    monotonicClock: MonotonicClock,
+    tracker: InvalidationTracker,
+    publisher: InvalidationPublisher,
+    localCaches: Map<String, LocalCache>,
+    gapEpisodesBeforeDegrading: Int = SmartCacheDefaults.DEFAULT_GAP_EPISODES_BEFORE_DEGRADING,
+    gapWindow: Duration = SmartCacheDefaults.DEFAULT_GAP_WINDOW,
+    heartbeatInterval: Duration = SmartCacheDefaults.DEFAULT_HEARTBEAT_INTERVAL,
+    heartbeatTimeout: Duration = SmartCacheDefaults.DEFAULT_HEARTBEAT_TIMEOUT,
+    failOnBusUnavailable: Boolean = false,
+    startTimeout: Duration = SmartCacheDefaults.DEFAULT_START_TIMEOUT,
+    eventSink: CacheEventSink = CacheEventSink { },
+    logger: SmartCacheLogger = SmartCacheLogger.NOOP,
+) {
+    /**
+     * Arranque (§6.3): suscribe, encola un latido con `publisher.enqueueHeartbeat()` y espera su *loopback* hasta `startTimeout`
+     * (PLAN-DEFECT-021, PLAN-DEFECT-022).
+     */
+    suspend fun start(): Unit = TODO("T-4.6a")
 
     fun onBusMessage(bytes: ByteArray): Unit = TODO("T-4.6a")
 
     fun close(): Unit = TODO("T-4.6a")
+
+    /** Salud del canal (PLAN §5.6, PLAN-DEFECT-020). Lectura; la transición la hace T-4.6b. */
+    val health: io.github.edgar2701.smartcache.api.ManagerHealth get() = TODO("T-4.6b")
+
+    /** Estado del canal para los lectores (§6.3, PLAN-DEFECT-022). */
+    val isChannelDegraded: Boolean get() = TODO("T-4.6a")
+
+    val degradedReason: io.github.edgar2701.smartcache.api.DegradedReason? get() = TODO("T-4.6a")
+
+    /** Contadores del coordinador (PLAN-DEFECT-022). */
+    val stats: CoordinatorStats get() = TODO("T-4.6a")
 }
+
+/** Contadores que mantiene el coordinador; subconjunto de `ManagerStats` (PLAN-DEFECT-022). */
+internal data class CoordinatorStats(
+    val sequenceGaps: Long,
+    val gapEpisodes: Long,
+    val silenceDetections: Long,
+    val degradedTransitions: Long,
+    val messagesIgnored: Long,
+    val messagesIgnoredByReason: Map<String, Long>,
+)
 
 /** Pasarela de L2 con su *timeout* (T-5.2a). */
 internal class L2Gateway {

@@ -17,3 +17,6 @@ spikes/build/
 
 # Claude Code: configuración y artefactos locales, no se versionan
 .claude/
+
+# Copias locales de referencias externas (artículos, documentación de terceros), no se versionan
+docs/referencias/

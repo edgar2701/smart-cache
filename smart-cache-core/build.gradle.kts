@@ -15,4 +15,6 @@ dependencies {
 
     // Solo test: tiempo virtual con runTest (DM-2, ADR-009). No entra en runtimeClasspath (AT-M01).
     testImplementation(libs.kotlinx.coroutines.test)
+    // Las pruebas de core usan InMemoryBusHub de testkit (AT-D09, INV-I5; decisión de PLAN-DEFECT-020); FaultyBus solo lo usa testkit.
+    testImplementation(project(":smart-cache-testkit"))
 }
