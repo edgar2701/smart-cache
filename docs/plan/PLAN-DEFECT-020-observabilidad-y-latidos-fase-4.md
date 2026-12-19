@@ -35,7 +35,7 @@ UT-PUBLISHER, AT-D10 y AT-D09 (T-4.4, T-4.5); el resto de pruebas del coordinado
 
 ## Estado
 
-Resuelto y aplicado (T-R.2b, 2026-12-17). Salvo el punto abierto de abajo, no queda nada pendiente de esta propuesta.
+Resuelto y aplicado (T-R.2b, 2026-12-17). La semántica de `overflowCount()` quedó decidida el 2026-12-19 (ver «Decisión»). No queda nada pendiente de esta propuesta.
 
 ## Aplicado
 
@@ -49,16 +49,15 @@ Resuelto y aplicado (T-R.2b, 2026-12-17). Salvo el punto abierto de abajo, no qu
 - Pruebas escritas en rojo que dependen de estas firmas: UT-PUBLISHER, AT-D09, AT-D10 e INV-I5 (publicador) y las del coordinador,
   que usan `eventSink`, `publisher` y `health`.
 
-## Punto pendiente: semántica de `overflowCount()`
+## Decisión: semántica de `overflowCount()`
 
-Este punto no está resuelto y no cambia el estado de arriba. La decisión es del mantenedor.
+El mantenedor decidió el 2026-12-19 la **Lectura A, por episodio**: `overflowCount()` cuenta episodios de desbordamiento
+(un vaciado de la cola por desbordamiento = +1), con independencia de cuántas solicitudes se descarten en ese episodio.
+Se descarta la Lectura B (contar cada solicitud rechazada por cola llena).
 
-- **Lectura A, por episodio:** `overflowCount()` cuenta episodios de desbordamiento (un vaciado de la cola por desbordamiento = +1),
-  con independencia de cuántas solicitudes se descarten en ese episodio.
-- **Lectura B, por solicitud descartada:** `overflowCount()` cuenta cada solicitud rechazada por cola llena.
 - **Lo que fija AT-D10** (`AtD10QueueOverflowRedTest.kt`): una ráfaga de `TEST_OPERATION_COUNT` = 10.000 solicitudes con
   `queueCapacity = 2` y el bus bloqueado, y tras liberarlo exige `overflowCount() == 1` y exactamente dos `INVALIDATE_ALL`
-  (uno de `"a"` y otro de `"b"`). Con la lectura B, 10.000 solicitudes con capacidad 2 darían muchos más de 1. Con la lectura A,
-  1 es coherente, pero la prueba no define qué es un episodio, así que no basta para fijar la semántica.
-- **Redacción pendiente en la fila `InvalidationPublisher` del Anexo A y en el KDoc de `overflowCount()`** (`InternalApi.kt`): dicen
-  que la unidad NO está fijada. Cuando el mantenedor decida, se cambian ambas y la aserción de AT-D10 no cambia.
+  (uno de `"a"` y otro de `"b"`). Con la Lectura A, el valor 1 es el esperado. La aserción de AT-D10 no cambia.
+- **Qué se aplicó (solo texto):** el KDoc de `overflowCount()` en `InternalApi.kt`, la fila `InvalidationPublisher` del Anexo A
+  y el párrafo de `InvalidationPublisher` en §6.3 de `PLAN.md` dicen que cada desbordamiento es un episodio y suma 1 a
+  `invalidationPublishOverflows`. Ningún código ejecutable ni prueba cambia.

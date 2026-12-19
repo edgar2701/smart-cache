@@ -344,9 +344,9 @@ internal class InvalidationPublisher(
     fun lastAssignedSequence(): Long = TODO("T-4.4")
 
     /**
-     * Contador de desbordamientos de la cola de publicación (`invalidationPublishOverflows`, PLAN-DEFECT-020). Su unidad (episodio de
-     * desbordamiento o solicitud descartada) NO está fijada: pendiente de decisión del mantenedor. AT-D10 exige 1 tras una ráfaga de
-     * 10.000 solicitudes con capacidad 2.
+     * Contador de desbordamientos de la cola de publicación (`invalidationPublishOverflows`, PLAN-DEFECT-020). Cuenta episodios de
+     * desbordamiento: un vaciado de la cola por desbordamiento suma 1, con independencia de cuántas solicitudes se descarten en él.
+     * AT-D10 exige 1 tras una ráfaga de 10.000 solicitudes con capacidad 2.
      */
     fun overflowCount(): Long = TODO("T-4.4")
 }
