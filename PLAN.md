@@ -24,9 +24,9 @@ Los valores se guardan en Valkey como protobuf. Quien usa la librería no escrib
 val caches = SmartCaches.tiered(ValkeyConfig(host = "valkey.internal", password = secret), prefix = "my-app")
 // SmartCaches.local()   ·   SmartCaches.remote(config, prefix)
 
-val users = caches.cache<Long, User>("users") { ttl = 10.minutes }
+val users = caches.cache<Long, User>("users", source = { id -> repository.find(id) }) { ttl = 10.minutes }
 
-val user = users.get(42) { id -> repository.find(id) }   // lee o carga
+val user = users.get(42)   // L1 → L2 → fuente de la verdad
 users.put(42, changed)
 users.invalidate(42)
 caches.close()
@@ -35,8 +35,9 @@ caches.close()
 ```java
 SmartCachesAsync caches = SmartCaches.local().asAsync();
 SmartCacheAsync<Long, User> users =
-    caches.cache("users", Long.class, User.class, CacheOptions.ttl(Duration.ofMinutes(10)));
-CompletableFuture<User> user = users.get(42L, id -> repository.findAsync(id));
+    caches.cache("users", Long.class, User.class, id -> repository.findAsync(id),
+        CacheOptions.ttl(Duration.ofMinutes(10)));
+CompletableFuture<User> user = users.get(42L);
 ```
 
 | Opción | Por defecto | Regla |
@@ -46,8 +47,10 @@ CompletableFuture<User> user = users.get(42L, id -> repository.findAsync(id));
 | `maxEntries` | 10 000 | > 0. Entradas en memoria |
 | `loadTimeout` | 30 s | > 0. Evita que una carga colgada bloquee su clave |
 
-- **Operaciones:** `get(key)`, `get(key, loader)`, `put(key, value)`, `invalidate(key)`. Nada más.
-- **`null` del *loader*:** se devuelve y no se guarda.
+- **Fuente de la verdad (`source`):** obligatoria al crear la caché, en los tres modos. Es una función del consumidor que recibe la clave y devuelve el valor. Todo `get` que no encuentra el dato en la caché acude a ella; no hay lectura que se quede solo en la caché.
+- **Operaciones:** `get(key)`, `put(key, value)`, `invalidate(key)`. Nada más.
+- **`put`:** escribe solo en la caché. Quien lo llama guarda antes en la fuente (decisión E).
+- **`null` de la fuente:** se devuelve y no se guarda; el siguiente `get` vuelve a consultarla.
 - **Claves:** `String`, `Int`, `Long` y `UUID`, escritas con `toString()`. Otro tipo se rechaza al crear la caché.
 - **Nombres de caché y `prefix`:** `[A-Za-z0-9_.-]{1,64}`. Un nombre repetido se rechaza.
 - **`ValkeyConfig`:** `host`, `port` = 6379, `username`, `password`, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. `toString()` no muestra la contraseña.
@@ -73,12 +76,12 @@ Clave en Valkey: `{prefix}:{cache}:{key}`. Canal: `{prefix}:inv`. Mensaje UTF-8:
 `marks` son 256 contadores por caché; cada clave cae en uno. `drop(key)` incrementa su contador, retira la carga en curso y borra la entrada de L1, en ese orden.
 
 ```
-get(key, loader):
+get(key):
   si está en L1 → devolver
   una sola carga por clave e instancia; los demás llamadores esperan el mismo resultado:
     mark = marks[key]
     leer L2 → si hay valor legible: guardarEnL1(mark) y devolver
-    value = loader(key) con loadTimeout;  null → devolver null
+    value = source(key) con loadTimeout;  null → devolver null
     si marks[key] cambió → devolver value sin guardar
     SET en L2 con NX (sin NX si lo que había era ilegible)
     si NX encontró otro valor → devolver value sin guardar en L1
@@ -91,7 +94,6 @@ invalidate(key):    drop(key); DEL en L2; siempre: drop(key) y publicar aviso
 aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 ```
 
-- `get(key)` hace lo mismo sin la parte del *loader*.
 - `local`: sin L2 ni avisos; `put` guarda directamente en L1.
 - `remote`: sin L1 ni avisos; se mantiene la carga única por clave.
 - `put` en `tiered` no escribe en L1: la siguiente lectura trae el valor de L2. Evita que dos `put` simultáneos dejen en L1 el perdedor.
@@ -101,12 +103,12 @@ aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 
 | Fallo | Resultado |
 |---|---|
-| Valkey no responde al leer | Se usa el *loader*; con `get(key)`, `null`. Aviso en el log |
+| Valkey no responde al leer | Se consulta la fuente. Aviso en el log |
 | Valkey no responde tras cargar | Se devuelve el valor; en `tiered` queda en L1 |
 | Valkey no responde en `put` o `invalidate` | `SmartCacheException` |
 | No se puede publicar el aviso | Aviso en el log; la operación termina bien |
 | Bytes ilegibles en L2 | Se trata como ausente y se sobrescribe |
-| El *loader* lanza o vence | La excepción llega a todos los que esperan; no se guarda nada |
+| La fuente lanza o vence `loadTimeout` | La excepción llega a todos los que esperan; no se guarda nada |
 
 Log con `System.Logger` (sin dependencias). Nunca incluye claves, valores ni contraseñas.
 
@@ -138,6 +140,8 @@ Se elegiría `serverAssisted` si importara más detectar cambios externos que la
 
 **D. Verificación de dependencias.** Recomendación: conservar las sumas SHA-256 y quitar las firmas PGP, su llavero y sus scripts hasta preparar la publicación.
 
+**E. ¿`put` escribe también en la fuente de la verdad?** Recomendación: **no**. El consumidor guarda en su base de datos, dentro de su transacción, y después llama a `put` o `invalidate`. Si `put` escribiera en ambas, la librería tendría que recibir también una función de escritura y definir qué pasa cuando una escritura funciona y la otra no. El plan anterior también lo dejaba fuera.
+
 ## 5. Tareas
 
 Una tarea = una rama desde `develop` y un PR. Las pruebas se escriben dentro de su tarea, antes del código; desaparecen la fase de pruebas en rojo, `verifyRedIsRed` y la trazabilidad. Está terminada cuando sus pruebas y `./gradlew build` pasan, el volcado ABI está al día y los commits llevan `Signed-off-by`. Si falta un dato, se corrige este archivo en el mismo PR.
@@ -147,11 +151,11 @@ Tamaño nominal: S = 0,5 días-persona, M = 1, L = 2,5.
 | # | Tarea | Depende | Tamaño | Terminada cuando |
 |---|---|---|---|---|
 | 1 | **Limpieza** según §6: un módulo `smart-cache`, CI reducido, fuera el código y los documentos del plan anterior | — | M | `./gradlew build` y el CI pasan; ningún archivo de «Se elimina» existe; no queda ningún `TODO("T-` |
-| 2 | **API y modo `local`**: interfaces, opciones, Caffeine, carga única, `marks` | 1 | M | Pasan: carga una vez; 1 000 lecturas simultáneas, una carga; `null` y excepción no se guardan; vence `loadTimeout`; cancelar a uno no cancela al resto; expira por `ttl`; respeta `maxEntries`; un `invalidate` durante la carga impide guardar; tras `invalidate`, una lectura nueva no se une a la carga vieja; opciones y nombres inválidos se rechazan |
+| 2 | **API y modo `local`**: interfaces, opciones, Caffeine, carga única, `marks` | 1 | M | Pasan: un `get` sin dato consulta la fuente y el siguiente no; crear una caché sin fuente no compila; 1 000 lecturas simultáneas, una carga; `null` y excepción no se guardan; vence `loadTimeout`; cancelar a uno no cancela al resto; expira por `ttl`; respeta `maxEntries`; un `invalidate` durante la carga impide guardar; tras `invalidate`, una lectura nueva no se une a la carga vieja; opciones y nombres inválidos se rechazan |
 | 3 | **Protobuf automático** (§2.1) | 1 | S | Ida y vuelta de cada tipo de la tabla y de `List<User>`; un campo nuevo con valor por defecto se lee en ambos sentidos; un tipo no admitido se rechaza al crear la caché |
 | 4 | **Modo `remote`**: puerto `L2Store`, adaptador GLIDE, `ValkeyConfig` | 2, 3 | M | Con L2 en memoria: cada fila de §3.1 que no habla de avisos. Con Valkey real: escribe, lee, `NX`, TTL y borra, en *standalone* y cluster; contraseña errónea falla al arrancar sin mostrarla |
 | 5 | **Modo `tiered`**: publicación, suscripción y avisos (decisión A) | 4 | L | Con bus en memoria: un cambio en A borra la L1 de B; aviso propio, mal formado o de caché desconocida se ignora; un aviso durante la carga impide guardar en L1; un aviso perdido caduca en `localTtl`; si falla el aviso, `put` termina bien. Con Valkey real: dos instancias, y siguen recibiendo avisos tras un corte de la suscripción |
-| 6 | **Fachada Java** con `CompletableFuture` | 2, 3 | S | Prueba escrita en Java con los ejemplos de §2; la excepción del *loader* llega como causa; cancelar el futuro no cancela la carga |
+| 6 | **Fachada Java** con `CompletableFuture` | 2, 3 | S | Prueba escrita en Java con los ejemplos de §2; la excepción de la fuente llega como causa; cancelar el futuro no cancela la carga |
 | 7 | **README y ejemplos** en inglés: tres modos, Kotlin y Java, garantías de §3.2, comparación con JetCache y Redisson | 5, 6 | S | Los ejemplos compilan en el CI; cada dato de la comparación enlaza a su documentación |
 | 8 | **Publicación 0.1.0** en Maven Central: POM, firma, repositorio público con `main` protegida, versión de GLIDE revisada | 7 | L | Un proyecto externo limpio, en Kotlin y en Java, usa la versión publicada en los tres modos |
 
