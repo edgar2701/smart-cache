@@ -16,7 +16,7 @@ Una librería de caché para Kotlin y Java con una sola API y tres modos:
 
 Los valores se guardan en Valkey como protobuf. Quien usa la librería no escribe ningún códec.
 
-**Fuera de la primera versión:** degradación del canal, detección de huecos y latidos, cortacircuitos, compresión, métricas y eventos, otros formatos (JSON, Jackson), perfiles, caché de ausencias, `invalidateAll`, TTL por entrada, límite por peso, archivo de configuración, BOM y testkit publicado. Una idea nueva se anota en un issue; no entra en este plan.
+**Fuera de la primera versión:** degradación del canal, detección de huecos y latidos, cortacircuitos configurable (§3.2 usa una regla fija), compresión, métricas y eventos, otros formatos (JSON, Jackson), perfiles, caché de ausencias, `invalidateAll`, TTL por entrada, límite por peso, archivo de configuración, BOM y testkit publicado. Una idea nueva se anota en un issue; no entra en este plan.
 
 ## 2. API
 
@@ -44,6 +44,7 @@ CompletableFuture<User> user = users.get(42L);
 |---|---|---|
 | `ttl` | obligatoria | > 0. Vida del dato en L2; en `local`, en memoria |
 | `localTtl` | el menor de `ttl` y 1 minuto | > 0 y ≤ `ttl`. Solo se admite en `tiered` |
+| `outageTtl` | en `tiered`, igual que `localTtl`; en `remote`, sin valor | > 0 y ≤ `ttl`. Vida en memoria de lo que se guarda con Valkey caído (§3.2). No se admite en `local` |
 | `maxEntries` | 10 000 | > 0. Entradas en memoria |
 | `loadTimeout` | 30 s | > 0. Evita que una carga colgada bloquee su clave |
 
@@ -54,7 +55,7 @@ CompletableFuture<User> user = users.get(42L);
 - **Claves:** `String`, `Int`, `Long` y `UUID`, escritas con `toString()`. Otro tipo se rechaza al crear la caché.
 - **Nombres de caché y `prefix`:** `[A-Za-z0-9_.-]{1,64}`. Un nombre repetido se rechaza.
 - **`ValkeyConfig`:** `host`, `port` = 6379, `username`, `password`, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. `toString()` no muestra la contraseña.
-- **Arranque:** `remote` y `tiered` bloquean hasta conectar (y suscribirse, en `tiered`) y lanzan si no pueden.
+- **Arranque:** `remote` y `tiered` bloquean hasta conectar (y suscribirse, en `tiered`). Si Valkey no está disponible, arrancan en modo caído (§3.2). Una configuración o contraseña errónea lanza.
 - **Valores en memoria:** se comparte el mismo objeto; deben ser inmutables.
 
 ### 2.1 Tipos de valor
@@ -103,18 +104,39 @@ aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 
 | Fallo | Resultado |
 |---|---|
-| Valkey no responde al leer | Se consulta la fuente. Aviso en el log |
-| Valkey no responde tras cargar | Se devuelve el valor; en `tiered` queda en L1 |
-| Valkey no responde en `put` o `invalidate` | `SmartCacheException` |
+| Valkey no responde en cualquier operación | Modo caído (§3.2). La operación termina sin error |
 | No se puede publicar el aviso | Aviso en el log; la operación termina bien |
 | Bytes ilegibles en L2 | Se trata como ausente y se sobrescribe |
 | La fuente lanza o vence `loadTimeout` | La excepción llega a todos los que esperan; no se guarda nada |
 
 Log con `System.Logger` (sin dependencias). Nunca incluye claves, valores ni contraseñas.
 
-### 3.2 Qué se garantiza
+### 3.2 Valkey caído
+
+En `tiered`, una caída de Valkey deja cada instancia funcionando como una caché L1 simple, con expiración por tiempo.
+
+**Entrada.** El primer error de conexión o `requestTimeout` en una lectura o escritura pone la instancia en modo caído. Desde ahí ninguna operación espera a Valkey; se prueba la conexión cada 5 s en segundo plano. Una sola regla, sin umbrales que configurar: el coste es que un fallo aislado también activa el modo unos segundos.
+
+| Operación | `tiered` | `remote` |
+|---|---|---|
+| `get` | L1; si no está, la fuente, y se guarda en L1 con `outageTtl` | La fuente, con una sola carga por clave. Si se fijó `outageTtl`, igual que `tiered` (decisión F) |
+| `put` | Guarda en L1 con `outageTtl` y anota la clave como pendiente | Anota la clave como pendiente; guarda en memoria solo si se fijó `outageTtl` |
+| `invalidate` | Borra de L1 y anota la clave como pendiente | Borra de memoria, si la hay, y anota la clave como pendiente |
+
+Lo que ya estaba en L1 conserva su `localTtl`. Mientras dura la caída no hay avisos: otra instancia puede servir el valor anterior hasta que venza en su memoria.
+
+**Recuperación**, en este orden:
+
+1. Borrar de L2 las claves pendientes y publicar sus avisos. Se borran, no se reescriben: otra instancia pudo cambiar el dato después, y la siguiente lectura trae el valor bueno de la fuente.
+2. Vaciar la memoria e incrementar todos los `marks`, para que una carga iniciada durante la caída no guarde nada.
+3. Volver al modo normal, solo si no han entrado claves pendientes nuevas; si las hay, repetir desde 1. Comprobar que no quedan y cambiar de modo es una sola operación bajo el mismo cerrojo que usa quien anota. Si algo falla, se sigue en modo caído y se conservan las pendientes.
+
+**Límites de las claves pendientes.** Viven en memoria, hasta 100 000 por instancia. Si la instancia se reinicia durante la caída, o supera ese número (se avisa en el log), L2 puede conservar el valor viejo hasta `ttl`.
+
+### 3.3 Qué se garantiza
 
 - **Se puede leer un dato viejo**, y siempre está acotado: hasta `localTtl` si se pierde un aviso, y hasta `ttl` + `localTtl` si una carga coincide con un `invalidate` (sobre todo de otra instancia) y vuelve a escribir el valor anterior en L2.
+- Tras un cambio hecho con Valkey caído, L2 conserva el valor viejo hasta que la instancia que hizo el cambio se recupera (unos 5 s después de volver Valkey), o hasta `ttl` si esa instancia se reinició antes.
 - La pérdida de avisos es real: en una reconexión de GLIDE se midieron unos 3 s sin entregas.
 - `invalidate` debe llamarse **después** de confirmar el cambio en la base de datos.
 - Si el dato no admite estas ventanas, esta librería no es la adecuada para él.
@@ -142,6 +164,8 @@ Se elegiría `serverAssisted` si importara más detectar cambios externos que la
 
 **E. ¿`put` escribe también en la fuente de la verdad?** Recomendación: **no**. El consumidor guarda en su base de datos, dentro de su transacción, y después llama a `put` o `invalidate`. Si `put` escribiera en ambas, la librería tendría que recibir también una función de escritura y definir qué pasa cuando una escritura funciona y la otra no. El plan anterior también lo dejaba fuera.
 
+**F. Modo `remote` con Valkey caído.** Recomendación: **ir a la fuente sin guardar en memoria**, salvo que quien implementa fije `outageTtl`. Quien elige `remote` suele hacerlo para que todas las instancias vean lo mismo. El coste: durante la caída, la fuente recibe todas las lecturas.
+
 ## 5. Tareas
 
 Una tarea = una rama desde `develop` y un PR. Las pruebas se escriben dentro de su tarea, antes del código; desaparecen la fase de pruebas en rojo, `verifyRedIsRed` y la trazabilidad. Está terminada cuando sus pruebas y `./gradlew build` pasan, el volcado ABI está al día y los commits llevan `Signed-off-by`. Si falta un dato, se corrige este archivo en el mismo PR.
@@ -153,15 +177,16 @@ Tamaño nominal: S = 0,5 días-persona, M = 1, L = 2,5.
 | 1 | **Limpieza** según §6: un módulo `smart-cache`, CI reducido, fuera el código y los documentos del plan anterior | — | M | `./gradlew build` y el CI pasan; ningún archivo de «Se elimina» existe; no queda ningún `TODO("T-` |
 | 2 | **API y modo `local`**: interfaces, opciones, Caffeine, carga única, `marks` | 1 | M | Pasan: un `get` sin dato consulta la fuente y el siguiente no; crear una caché sin fuente no compila; 1 000 lecturas simultáneas, una carga; `null` y excepción no se guardan; vence `loadTimeout`; cancelar a uno no cancela al resto; expira por `ttl`; respeta `maxEntries`; un `invalidate` durante la carga impide guardar; tras `invalidate`, una lectura nueva no se une a la carga vieja; opciones y nombres inválidos se rechazan |
 | 3 | **Protobuf automático** (§2.1) | 1 | S | Ida y vuelta de cada tipo de la tabla y de `List<User>`; un campo nuevo con valor por defecto se lee en ambos sentidos; un tipo no admitido se rechaza al crear la caché |
-| 4 | **Modo `remote`**: puerto `L2Store`, adaptador GLIDE, `ValkeyConfig` | 2, 3 | M | Con L2 en memoria: cada fila de §3.1 que no habla de avisos. Con Valkey real: escribe, lee, `NX`, TTL y borra, en *standalone* y cluster; contraseña errónea falla al arrancar sin mostrarla |
+| 4 | **Modo `remote`**: puerto `L2Store`, adaptador GLIDE, `ValkeyConfig` | 2, 3 | M | Con L2 en memoria: las filas de §3.1 sobre bytes ilegibles y fallos de la fuente. Con Valkey real: escribe, lee, `NX`, TTL y borra, en *standalone* y cluster; contraseña errónea falla al arrancar sin mostrarla |
 | 5 | **Modo `tiered`**: publicación, suscripción y avisos (decisión A) | 4 | L | Con bus en memoria: un cambio en A borra la L1 de B; aviso propio, mal formado o de caché desconocida se ignora; un aviso durante la carga impide guardar en L1; un aviso perdido caduca en `localTtl`; si falla el aviso, `put` termina bien. Con Valkey real: dos instancias, y siguen recibiendo avisos tras un corte de la suscripción |
-| 6 | **Fachada Java** con `CompletableFuture` | 2, 3 | S | Prueba escrita en Java con los ejemplos de §2; la excepción de la fuente llega como causa; cancelar el futuro no cancela la carga |
-| 7 | **README y ejemplos** en inglés: tres modos, Kotlin y Java, garantías de §3.2, comparación con JetCache y Redisson | 5, 6 | S | Los ejemplos compilan en el CI; cada dato de la comparación enlaza a su documentación |
-| 8 | **Publicación 0.1.0** en Maven Central: POM, firma, repositorio público con `main` protegida, versión de GLIDE revisada | 7 | L | Un proyecto externo limpio, en Kotlin y en Java, usa la versión publicada en los tres modos |
+| 6 | **Valkey caído** (§3.2) | 5 | L | Con dobles y tiempo virtual: `tiered` lee y escribe en memoria y vence en `outageTtl`; caído, no se llama a Valkey salvo la prueba periódica; al volver se borran las pendientes, se avisa y se vacía L1; una carga iniciada durante la caída no se guarda al volver; un `put` durante la recuperación no se pierde; si falla la recuperación, se conservan las pendientes; `remote` con y sin `outageTtl`. Con Valkey real: parar y arrancar el servidor, y arrancar la aplicación con él parado. Confirmar que GLIDE distingue una contraseña errónea de un servidor caído |
+| 7 | **Fachada Java** con `CompletableFuture` | 2, 3 | S | Prueba escrita en Java con los ejemplos de §2; la excepción de la fuente llega como causa; cancelar el futuro no cancela la carga |
+| 8 | **README y ejemplos** en inglés: tres modos, Kotlin y Java, garantías de §3.3, comparación con JetCache y Redisson | 6, 7 | S | Los ejemplos compilan en el CI; cada dato de la comparación enlaza a su documentación |
+| 9 | **Publicación 0.1.0** en Maven Central: POM, firma, repositorio público con `main` protegida, versión de GLIDE revisada | 8 | L | Un proyecto externo limpio, en Kotlin y en Java, usa la versión publicada en los tres modos |
 
-Total nominal: 9,5 días-persona. Con el factor 1,7 del plan anterior, unos 16; aquel plan calculaba 72 y 122. La estimación no está contrastada con tareas ya hechas.
+Total nominal: 12 días-persona. Con el factor 1,7 del plan anterior, unos 20; aquel plan calculaba 72 y 122. La estimación no está contrastada con tareas ya hechas.
 
-**Camino corto:** tras la tarea 2 ya hay una caché en memoria utilizable; tras la 5, los tres modos.
+**Camino corto:** tras la tarea 2 ya hay una caché en memoria utilizable; tras la 6, los tres modos completos.
 
 Las pruebas con Valkey real son una tarea de Gradle aparte, `valkeyTest`: usan un contenedor en el CI y fallan, no se omiten, si no hay servidor. Las de tiempo usan `runTest` y un `Ticker` derivado de su planificador.
 
@@ -175,7 +200,7 @@ GLIDE 2.6.0 contra Valkey 9.2.1, medido el 2026-11-28:
 - Cargar la clase `BaseClient` carga la librería nativa: el modo `local` no debe tocarla, y no se puede simular con mockk.
 - *Polling* y *callback* no se mezclan: aquí se usa *callback*, que debe ser breve y puede ejecutarse en paralelo.
 
-**Prototipo (2026-12-21, fuera del repositorio):** el algoritmo de §3 y los tipos de §2.1 funcionaron en los tres modos con L2 y bus en memoria. En 3 000 rondas que forzaban la carrera entre carga e `invalidate`, L1 nunca quedó con un valor viejo que no estuviera también en L2; L2 conservó el valor viejo en 199. Es la segunda ventana de §3.2. No cubre GLIDE real, tiempos de expiración ni `loadTimeout`.
+**Prototipo (2026-12-21, fuera del repositorio):** el algoritmo de §3 y los tipos de §2.1 funcionaron en los tres modos con L2 y bus en memoria. En 3 000 rondas que forzaban la carrera entre carga e `invalidate`, L1 nunca quedó con un valor viejo que no estuviera también en L2; L2 conservó el valor viejo en 199. Es la segunda ventana de §3.3. No cubre el modo caído, GLIDE real, tiempos de expiración ni `loadTimeout`.
 
 ## 6. Qué pasa con lo que ya existe
 
@@ -200,11 +225,11 @@ Nada se borra hasta la tarea 1. Todo seguirá en el historial de git.
 | `ci.yml` | JDK 11, 17 y 21; fuera los jobs `jackson3` y `verify`; ejecutar también al fusionar en `develop` | 1 |
 | `verification-metadata.xml` y su script | Decisión D | 1 |
 | `CONTRIBUTING.md`, `SECURITY.md`, `MAINTAINERS.md`, plantilla de PR, `feature_request.md`, `check-ci-governance.sh`, ADR 007 y 027 | Quitar referencias al proceso anterior | 1 |
-| `SmartCacheApi.kt`, `Config.kt`, `Exceptions.kt`, `AsyncApi.kt` | Reducir a §2 | 2 y 6 |
+| `SmartCacheApi.kt`, `Config.kt`, `Exceptions.kt`, `AsyncApi.kt` | Reducir a §2 | 2 y 7 |
 | `CaffeineLocalCache.kt`; `SingleFlight` e `InvalidationTracker` de `InternalApi.kt` | Implementar en su versión simple | 2 |
 | `L2Store` e `InvalidationBus` de `Spi.kt` | Pasan a internos, sin `deleteByPrefix` | 4 y 5 |
 | `ValkeyConnection.kt`, `ValkeyPort.kt` | Se reducen a `ValkeyConfig` y un adaptador | 4 |
-| `InMemoryL2Store`, `InMemoryBusHub`, `FaultyL2Store` | Dobles internos de prueba, sin módulo propio | 4 y 5 |
+| `InMemoryL2Store`, `InMemoryBusHub`, `FaultyL2Store` | Dobles internos de prueba, sin módulo propio | 4, 5 y 6 |
 | `FakeSourceOfTruth`, `VirtualClock`, `ManagerFixtures` | Un único harness con reloj derivado de `runTest` | 2 |
 
 Pruebas en rojo que se reescriben sobre la API nueva (la idea sirve; el código cambia):
@@ -213,9 +238,10 @@ Pruebas en rojo que se reescriben sobre la API nueva (la idea sirve; el código 
 |---|---|
 | 2 | AT-K01, K03, K04, K05, K06, K07, K08, K14; AT-C01, C02, C03; INV-I6; UT-LOCALCACHE, UT-SINGLEFLIGHT, UT-TRACKER |
 | 3 | AT-K11, UT-CODECS |
-| 4 | AT-K15, K17 (solo bytes ilegibles), K18; AT-D01; INV-I8; CT-L2-IM |
+| 4 | AT-K15, K17 (solo bytes ilegibles), K18; INV-I8; CT-L2-IM |
 | 5 | INV-I1b, CT-BUS-IM |
-| 6 | UT-JAVA-FACADE, AT-J05, J06, J07 |
+| 6 | AT-D01 |
+| 7 | UT-JAVA-FACADE, AT-J05, J06, J07 |
 
 De ellas, AT-K05, AT-C02 e INV-I1b tienen los defectos que encontró la auditoría: se corrigen al reescribirlas.
 
@@ -228,7 +254,7 @@ De ellas, AT-K05, AT-C02 e INV-I1b tienen los defectos que encontró la auditor�
 | Las demás pruebas en rojo y sus fixtures: coordinador, publicador, sobre, cable y su corpus, perfiles, compresión, configuración por archivo, peso, degradación, `FAIL_CLOSED` | Prueban funciones fuera de alcance |
 | En `build-logic`: reglas de varios módulos, POM, tamaño del JAR y pruebas en rojo | Vigilaban una estructura que desaparece |
 | `check-traceability.sh`, `expand-gradle-trust.sh`, `flaky-check.sh` y sus pruebas; llavero PGP | Proceso anterior; decisión D |
-| `ACCEPTANCE-TESTS.md`, `TRACEABILITY.md`, `RISKS.md`, `unsigned-dependencies.md`, plantilla `plan_defect.md` | Sustituidos por §3.2, §4 y §5 |
+| `ACCEPTANCE-TESTS.md`, `TRACEABILITY.md`, `RISKS.md`, `unsigned-dependencies.md`, plantilla `plan_defect.md` | Sustituidos por §3.3, §4 y §5 |
 | Los 35 `PLAN-DEFECT` | Ver abajo |
 
-**Defectos abiertos del plan anterior:** los nueve pendientes (003, 004, 012, 014, 015, 024, 026, 027 y los supuestos de 006) y las notas (a) a (e) del último estado se cierran sin decisión, porque desaparece lo que discutían. Solo dos dejan algo vigente: 006 queda resuelto en §2 (las claves usan `toString()`), y 012 en la tarea 6 (la fachada Java envuelve una caché ya creada).
+**Defectos abiertos del plan anterior:** los nueve pendientes (003, 004, 012, 014, 015, 024, 026, 027 y los supuestos de 006) y las notas (a) a (e) del último estado se cierran sin decisión, porque desaparece lo que discutían. Solo dos dejan algo vigente: 006 queda resuelto en §2 (las claves usan `toString()`), y 012 en la tarea 7 (la fachada Java envuelve una caché ya creada).
