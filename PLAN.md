@@ -146,13 +146,25 @@ Lo que ya estaba en L1 conserva su `localTtl`. Mientras dura la caída no hay av
 ### 3.3 Qué se garantiza
 
 - **Se puede leer un dato viejo**, y siempre está acotado: hasta `localTtl` si se pierde un aviso, y hasta `ttl` + `localTtl` si una carga coincide con un `invalidate` (sobre todo de otra instancia) y vuelve a escribir el valor anterior en L2.
+- Con Valkey caído, otra instancia puede servir el valor anterior hasta que venza en su memoria (`localTtl` u `outageTtl`).
 - Tras un cambio hecho con Valkey caído, L2 conserva el valor viejo hasta que la instancia que hizo el cambio se recupera (unos 5 s después de volver Valkey), o hasta `ttl` si esa instancia se reinició antes.
 - La pérdida de avisos es real: en una reconexión de GLIDE se midieron unos 3 s sin entregas.
 - Un cambio hecho **sin pasar por `write` ni `invalidate`** (otra aplicación, o la propia API externa) no se detecta: se ve cuando vence el TTL, como mucho `ttl` + `localTtl`. Con APIs externas, `ttl` es el retraso que el servicio acepta.
 - Si se usa `invalidate` directamente, debe llamarse **después** de confirmar el cambio en la fuente.
 - Si el dato no admite estas ventanas, esta librería no es la adecuada para él.
 
-## 4. Decisiones abiertas
+### 3.4 Riesgos aceptados
+
+Además de las ventanas de §3.3, vienen del plan anterior y siguen vigentes:
+
+- **Seguridad de Valkey:** los valores se guardan en claro, y quien pueda escribir en las claves o en el canal de este `prefix` puede falsear datos o avisos. Se limita con TLS y permisos (ACL) por servicio, a cargo de quien opera Valkey.
+- **Cambio de servidor primario en Valkey:** puede perderse el último borrado, y el valor viejo reaparece hasta `ttl`.
+- **Texto con caracteres UTF-16 sueltos:** protobuf los guarda como `?`.
+- **Sin revisión externa del código:** hay un solo mantenedor.
+
+## 4. Decisiones
+
+**Decididas por el mantenedor:** E, G y el límite de tráfico (§1). **Propuestas, pendientes de confirmar:** A, B, C, D, F y H. El resto del plan aplica la recomendación de cada una, salvo H.
 
 **A. Avisos: pub/sub propio o caché de cliente de GLIDE.** Recomendación: **pub/sub propio**.
 
@@ -275,7 +287,7 @@ De ellas, AT-K05, AT-C02 e INV-I1b tienen los defectos que encontró la auditor�
 | Las demás pruebas en rojo y sus fixtures: coordinador, publicador, sobre, cable y su corpus, perfiles, compresión, configuración por archivo, peso, degradación, `FAIL_CLOSED` | Prueban funciones fuera de alcance |
 | En `build-logic`: reglas de varios módulos, POM, tamaño del JAR y pruebas en rojo | Vigilaban una estructura que desaparece |
 | `check-traceability.sh`, `expand-gradle-trust.sh`, `flaky-check.sh` y sus pruebas; llavero PGP | Proceso anterior; decisión D |
-| `ACCEPTANCE-TESTS.md`, `TRACEABILITY.md`, `RISKS.md`, `unsigned-dependencies.md`, plantilla `plan_defect.md` | Sustituidos por §3.3, §4 y §5 |
+| `ACCEPTANCE-TESTS.md`, `TRACEABILITY.md`, `RISKS.md`, `unsigned-dependencies.md`, plantilla `plan_defect.md` | Sustituidos por §3.3, §3.4, §4 y §5 |
 | Los 35 `PLAN-DEFECT` | Ver abajo |
 
 **Defectos abiertos del plan anterior:** los nueve pendientes (003, 004, 012, 014, 015, 024, 026, 027 y los supuestos de 006) y las notas (a) a (e) del último estado se cierran sin decisión, porque desaparece lo que discutían. Solo dos dejan algo vigente: 006 queda resuelto en §2 (las claves usan `toString()`), y 012 en la tarea 7 (la fachada Java envuelve una caché ya creada).
