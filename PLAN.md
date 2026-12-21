@@ -28,8 +28,8 @@ val users = caches.cache<Long, User>("users", source = { id -> repository.find(i
 
 val user = users.get(42)   // L1 → L2 → fuente de la verdad
 
-repository.save(changed)   // POST a la API o escritura en la base: la hace el servicio
-users.invalidate(42)       // borra L1 y L2 y avisa a las demás instancias
+users.write(42) { repository.save(changed) }   // escribe en la fuente; después borra L1 y L2 y avisa
+users.invalidate(42)                           // el dato cambió por otra vía
 caches.close()
 ```
 
@@ -39,6 +39,7 @@ SmartCacheAsync<Long, User> users =
     caches.cache("users", Long.class, User.class, id -> repository.findAsync(id),
         CacheOptions.ttl(Duration.ofMinutes(10)));
 CompletableFuture<User> user = users.get(42L);
+CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(changed));
 ```
 
 | Opción | Por defecto | Regla |
@@ -49,9 +50,13 @@ CompletableFuture<User> user = users.get(42L);
 | `maxEntries` | 10 000 | > 0. Entradas en memoria |
 | `loadTimeout` | 30 s | > 0. Evita que una carga colgada bloquee su clave |
 
-- **Fuente de la verdad (`source`):** obligatoria al crear la caché, en los tres modos. Es una función del consumidor, solo de lectura, que recibe la clave y devuelve el valor: un `GET` a una API externa o una consulta a la base de datos. La librería nunca escribe en ella. Todo `get` que no encuentra el dato en la caché acude a ella; no hay lectura que se quede solo en la caché.
-- **Operaciones:** `get(key)`, `put(key, value)`, `invalidate(key)`. Nada más.
-- **Tras un cambio (`POST` a una API o escritura en la base):** el servicio llama a `invalidate(key)` cuando el cambio está confirmado. Se borra de L1 y L2, y en `tiered` se avisa por pub/sub. Si el cambio afecta a varias claves, se llama una vez por cada una: la librería no puede deducirlas.
+- **Fuente de la verdad (`source`):** obligatoria al crear la caché, en los tres modos. Es una función del consumidor, solo de lectura, que recibe la clave y devuelve el valor: un `GET` a una API externa o una consulta a la base de datos. La librería no escribe en ella por su cuenta: solo ejecuta la función que recibe `write`. Todo `get` que no encuentra el dato en la caché acude a ella; no hay lectura que se quede solo en la caché.
+- **Operaciones:** `get(key)`, `write(key) { … }`, `invalidate(key)`, `put(key, value)`. Nada más.
+- **`write`:** la vía normal para cambiar un dato (`POST` a una API o escritura en la base). Así la librería sabe que la fuente cambió y no espera al TTL.
+  - Ejecuta la escritura una sola vez, sin reintentos, y después hace lo mismo que `invalidate(key)`. Devuelve el resultado de la escritura y no lo guarda en caché. Admite varias claves, porque la librería no puede deducir a cuáles afecta el cambio.
+  - Invalida también si la escritura falla, vence o se cancela: un `POST` sin respuesta puede haberse aplicado. El error original llega a quien llama.
+  - La transacción debe confirmarse **dentro** del bloque. Dentro de una transacción ya abierta se invalidaría antes de confirmar, y otra lectura podría volver a guardar el valor viejo: en ese caso se usa `invalidate` después de confirmar.
+- **`invalidate`:** para ese caso y para cambios de los que el servicio se entera por otra vía (un *webhook*, un evento). Borra de L1 y L2 y, en `tiered`, avisa por pub/sub.
 - **`put`:** opcional, para quien ya tiene el valor nuevo completo. Escribe solo en la caché, nunca en la fuente, y también avisa.
 - **`null` de la fuente:** se devuelve y no se guarda; el siguiente `get` vuelve a consultarla.
 - **Claves:** `String`, `Int`, `Long` y `UUID`, escritas con `toString()`. Otro tipo se rechaza al crear la caché.
@@ -94,6 +99,7 @@ guardarEnL1(mark): si marks[key] cambió, no guardar; guardar; si cambió mientr
 
 put(key, value):    drop(key); SET en L2; siempre: drop(key) y publicar aviso
 invalidate(key):    drop(key); DEL en L2; siempre: drop(key) y publicar aviso
+write(key, block):  ejecutar block; siempre, aunque falle o se cancele: invalidate(key); devolver o relanzar
 aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 ```
 
@@ -123,7 +129,7 @@ En `tiered`, una caída de Valkey deja cada instancia funcionando como una cach�
 |---|---|---|
 | `get` | L1; si no está, la fuente, y se guarda en L1 con `outageTtl` | La fuente, con una sola carga por clave. Si se fijó `outageTtl`, igual que `tiered` (decisión F) |
 | `put` | Guarda en L1 con `outageTtl` y anota la clave como pendiente | Anota la clave como pendiente; guarda en memoria solo si se fijó `outageTtl` |
-| `invalidate` | Borra de L1 y anota la clave como pendiente | Borra de memoria, si la hay, y anota la clave como pendiente |
+| `invalidate`, y `write` tras escribir en la fuente | Borra de L1 y anota la clave como pendiente | Borra de memoria, si la hay, y anota la clave como pendiente |
 
 Lo que ya estaba en L1 conserva su `localTtl`. Mientras dura la caída no hay avisos: otra instancia puede servir el valor anterior hasta que venza en su memoria.
 
@@ -140,8 +146,8 @@ Lo que ya estaba en L1 conserva su `localTtl`. Mientras dura la caída no hay av
 - **Se puede leer un dato viejo**, y siempre está acotado: hasta `localTtl` si se pierde un aviso, y hasta `ttl` + `localTtl` si una carga coincide con un `invalidate` (sobre todo de otra instancia) y vuelve a escribir el valor anterior en L2.
 - Tras un cambio hecho con Valkey caído, L2 conserva el valor viejo hasta que la instancia que hizo el cambio se recupera (unos 5 s después de volver Valkey), o hasta `ttl` si esa instancia se reinició antes.
 - La pérdida de avisos es real: en una reconexión de GLIDE se midieron unos 3 s sin entregas.
-- Un cambio hecho **fuera del servicio** (otra aplicación, o la propia API externa) no se detecta: se ve cuando vence el TTL, como mucho `ttl` + `localTtl`. Con APIs externas, `ttl` es el retraso que el servicio acepta.
-- `invalidate` debe llamarse **después** de confirmar el cambio en la fuente.
+- Un cambio hecho **sin pasar por `write` ni `invalidate`** (otra aplicación, o la propia API externa) no se detecta: se ve cuando vence el TTL, como mucho `ttl` + `localTtl`. Con APIs externas, `ttl` es el retraso que el servicio acepta.
+- Si se usa `invalidate` directamente, debe llamarse **después** de confirmar el cambio en la fuente.
 - Si el dato no admite estas ventanas, esta librería no es la adecuada para él.
 
 ## 4. Decisiones abiertas
@@ -165,23 +171,19 @@ Se elegiría `serverAssisted` si importara más detectar cambios externos que la
 
 **D. Verificación de dependencias.** Recomendación: conservar las sumas SHA-256 y quitar las firmas PGP, su llavero y sus scripts hasta preparar la publicación.
 
-**E. Escritura en la fuente de la verdad: decidida por el mantenedor (2026-12-21).** La fuente es solo de lectura para la librería. Quien escribe es el servicio, que después invalida L1 y L2 con aviso por pub/sub.
+**E. Escritura en la fuente de la verdad: decidida por el mantenedor (2026-12-21).** `put` no escribe en la fuente. Quien define la escritura es el servicio, y después se invalidan L1 y L2 con aviso por pub/sub (decisión G).
 
 **F. Modo `remote` con Valkey caído.** Recomendación: **ir a la fuente sin guardar en memoria**, salvo que quien implementa fije `outageTtl`. Quien elige `remote` suele hacerlo para que todas las instancias vean lo mismo. El coste: durante la caída, la fuente recibe todas las lecturas; si es una API externa con límite de peticiones, conviene fijar `outageTtl`.
 
-**G. Operación `write`: propuesta, pendiente de confirmar.** Responde a que la librería debe encaminar tanto la lectura como la escritura. Recomendación: **añadirla** como vía normal de escritura.
+**G. Operación `write`: decidida por el mantenedor (2026-12-21).** La librería debe conocer las escrituras para invalidar antes de que venza el TTL. Su comportamiento está en §2.
+
+**H. Claves compuestas: propuesta, pendiente de confirmar.** Recomendación: `String`, `Int`, `Long` y `UUID` se convierten solos; para cualquier otro tipo, quien crea la caché debe dar una función `key`.
 
 ```kotlin
-val saved = users.write(42) { api.updateUser(changed) }   // ejecuta la escritura y después invalida
+caches.cache<UserKey, User>("users", key = { "${it.tenant}:${it.id}" }, source = { … }) { ttl = 10.minutes }
 ```
 
-- Ejecuta la escritura del servicio, devuelve su resultado y después hace lo mismo que `invalidate(key)`. Admite varias claves.
-- Invalida también si la escritura falla, vence o se cancela: un `POST` sin respuesta puede haberse aplicado. El error original llega a quien llama.
-- La librería ejecuta la función una sola vez y no la reintenta. No guarda en caché lo que devuelve.
-- La transacción debe confirmarse **dentro** del bloque. Si `write` se llama dentro de una transacción abierta, se invalida antes de confirmar y otra lectura puede volver a guardar el valor viejo; en ese caso se usa `invalidate` después de confirmar.
-- `invalidate` queda para ese caso y para cambios de los que el servicio se entera por otra vía.
-
-Si se confirma, pasa a §2 y se prueba en las tareas 2 (contrato), 5 (avisos), 6 (Valkey caído) y 7 (Java). Mientras tanto, §2 describe solo `invalidate`.
+Sin esa función, la caché no se crea. No se usa `toString()` de una clase propia, porque puede cambiar al editarla o incluir datos personales, ni sus bytes protobuf, porque la codificación no está garantizada como estable. Dos claves distintas deben dar textos distintos. Si no se confirma, vale lo que dice §2: otro tipo se rechaza.
 
 ## 5. Tareas
 
@@ -192,11 +194,11 @@ Tamaño nominal: S = 0,5 días-persona, M = 1, L = 2,5.
 | # | Tarea | Depende | Tamaño | Terminada cuando |
 |---|---|---|---|---|
 | 1 | **Limpieza** según §6: un módulo `smart-cache`, CI reducido, fuera el código y los documentos del plan anterior | — | M | `./gradlew build` y el CI pasan; ningún archivo de «Se elimina» existe; no queda ningún `TODO("T-` |
-| 2 | **API y modo `local`**: interfaces, opciones, Caffeine, carga única, `marks` | 1 | M | Pasan: un `get` sin dato consulta la fuente y el siguiente no; crear una caché sin fuente no compila; 1 000 lecturas simultáneas, una carga; `null` y excepción no se guardan; vence `loadTimeout`; cancelar a uno no cancela al resto; expira por `ttl`; respeta `maxEntries`; un `invalidate` durante la carga impide guardar; tras `invalidate`, una lectura nueva no se une a la carga vieja; opciones y nombres inválidos se rechazan |
+| 2 | **API y modo `local`**: interfaces, opciones, Caffeine, carga única, `marks` | 1 | M | Pasan: un `get` sin dato consulta la fuente y el siguiente no; crear una caché sin fuente no compila; 1 000 lecturas simultáneas, una carga; `null` y excepción no se guardan; vence `loadTimeout`; cancelar a uno no cancela al resto; expira por `ttl`; respeta `maxEntries`; un `invalidate` durante la carga impide guardar; tras `invalidate`, una lectura nueva no se une a la carga vieja; `write` ejecuta la escritura una vez e invalida todas sus claves si termina bien, falla o se cancela, y conserva el error original; opciones y nombres inválidos se rechazan |
 | 3 | **Protobuf automático** (§2.1) | 1 | S | Ida y vuelta de cada tipo de la tabla y de `List<User>`; un campo nuevo con valor por defecto se lee en ambos sentidos; un tipo no admitido se rechaza al crear la caché |
 | 4 | **Modo `remote`**: puerto `L2Store`, adaptador GLIDE, `ValkeyConfig` | 2, 3 | M | Con L2 en memoria: las filas de §3.1 sobre bytes ilegibles y fallos de la fuente. Con Valkey real: escribe, lee, `NX`, TTL y borra, en *standalone* y cluster; contraseña errónea falla al arrancar sin mostrarla |
-| 5 | **Modo `tiered`**: publicación, suscripción y avisos (decisión A) | 4 | L | Con bus en memoria: un `invalidate` en A borra L2 y la L1 de A y de B, y el siguiente `get` en B consulta la fuente; aviso propio, mal formado o de caché desconocida se ignora; un aviso durante la carga impide guardar en L1; un aviso perdido caduca en `localTtl`; si falla el aviso, `put` termina bien. Con Valkey real: dos instancias, y siguen recibiendo avisos tras un corte de la suscripción |
-| 6 | **Valkey caído** (§3.2) | 5 | L | Con dobles y tiempo virtual: `tiered` lee y escribe en memoria y vence en `outageTtl`; caído, no se llama a Valkey salvo la prueba periódica; al volver se borran las pendientes, se avisa y se vacía L1; una carga iniciada durante la caída no se guarda al volver; un `put` durante la recuperación no se pierde; si falla la recuperación, se conservan las pendientes; `remote` con y sin `outageTtl`. Con Valkey real: parar y arrancar el servidor, y arrancar la aplicación con él parado. Confirmar que GLIDE distingue una contraseña errónea de un servidor caído |
+| 5 | **Modo `tiered`**: publicación, suscripción y avisos (decisión A) | 4 | L | Con bus en memoria: un `write` o `invalidate` en A borra L2 y la L1 de A y de B, y el siguiente `get` en B consulta la fuente; aviso propio, mal formado o de caché desconocida se ignora; un aviso durante la carga impide guardar en L1; un aviso perdido caduca en `localTtl`; si falla el aviso, `put` termina bien. Con Valkey real: dos instancias, y siguen recibiendo avisos tras un corte de la suscripción |
+| 6 | **Valkey caído** (§3.2) | 5 | L | Con dobles y tiempo virtual: `tiered` lee y escribe en memoria y vence en `outageTtl`; caído, no se llama a Valkey salvo la prueba periódica; al volver se borran las pendientes, se avisa y se vacía L1; una carga iniciada durante la caída no se guarda al volver; un `write` hecho caído deja su clave pendiente; un `put` durante la recuperación no se pierde; si falla la recuperación, se conservan las pendientes; `remote` con y sin `outageTtl`. Con Valkey real: parar y arrancar el servidor, y arrancar la aplicación con él parado. Confirmar que GLIDE distingue una contraseña errónea de un servidor caído |
 | 7 | **Fachada Java** con `CompletableFuture` | 2, 3 | S | Prueba escrita en Java con los ejemplos de §2; la excepción de la fuente llega como causa; cancelar el futuro no cancela la carga |
 | 8 | **README y ejemplos** en inglés: tres modos, Kotlin y Java, garantías de §3.3, comparación con JetCache y Redisson | 6, 7 | S | Los ejemplos compilan en el CI; cada dato de la comparación enlaza a su documentación |
 | 9 | **Publicación 0.1.0** en Maven Central: POM, firma, repositorio público con `main` protegida, versión de GLIDE revisada | 8 | L | Un proyecto externo limpio, en Kotlin y en Java, usa la versión publicada en los tres modos |
