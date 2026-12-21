@@ -101,7 +101,7 @@ class UtFaultyRedTest {
 
             // Pause / Resume: con Pause no hay entregas; al reanudar llegan los retenidos.
             val paused = CopyOnWriteArrayList<Byte>()
-            val pauseBus = bus(FaultRule.Pause)
+            val pauseBus = bus(FaultRule.Pause())
             pauseBus.start { paused.add(it[0]) }
             pauseBus.publish(byteArrayOf(1))
             delay(100)

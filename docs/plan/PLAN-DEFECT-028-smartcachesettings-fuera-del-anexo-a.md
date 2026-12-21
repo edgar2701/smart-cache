@@ -55,5 +55,16 @@ entorno del CI.
 
 ## Estado
 
-Pendiente de decisión del mantenedor. Ninguna opción se ha aplicado. Las tres pruebas no se han escrito; no se ha añadido ningún stub
-de `SmartCacheSettings` al esqueleto.
+Resuelto (opción A) por el mantenedor, 2026-12-20.
+
+Aplicado:
+- PLAN.md §11.2 (Anexo A): fila `SmartCacheSettings` con `load()` (camino feliz, §5.5) y la sobrecarga `@InternalSmartCacheApi`
+  `load(path: Path, environment: (String) -> String? = System::getenv, logger: SmartCacheLogger = SmartCacheLogger.NOOP)`, con
+  cuerpo `TODO("T-5.1")`. Fila `SmartCacheLogger`: pasa a `@InternalSmartCacheApi` (público con opt-in). Un parámetro `logger` de
+  una función pública no puede tener un tipo `internal`, y la opción pide que el logger esté marcado.
+- Esqueleto: `SmartCacheSettings` en `smart-cache-core/src/main/kotlin/io/github/edgar2701/smartcache/api/Config.kt`;
+  `SmartCacheLogger` en `.../internal/InternalApi.kt`.
+- Forma concreta: `path` es obligatorio en la sobrecarga de pruebas, así que no hay expresión por defecto para la ruta. El
+  camino feliz sin argumentos es `load()`. Qué ocurre si `SMARTCACHE_CONFIG` no está definida: PLAN-DEFECT-033.
+
+Pendiente: escribir AT-CFG01 a AT-CFG03 con esta firma (T-R.2c1; no se escriben en este cambio).

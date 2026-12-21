@@ -11,8 +11,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 // INV-I7 (ACCEPTANCE-TESTS.md, dueña T-5.1; PLAN §6.2 «close() es idempotente y libera solo lo que la librería creó», REQ-024/025).
-// Prueba en rojo, de nivel I (integrationTest). La primera llamada que falla es `ManagerHarness()` (TODO("T-3.2"), el L2 en memoria),
-// fuera de toda aserción; si el harness existiera, `newManager` fallaría con TODO("T-5.1").
+// Prueba en rojo, de nivel I (integrationTest). La primera llamada que falla es `ManagerHarness(this)` (stub de T-3.2, el L2 en memoria),
+// fuera de toda aserción; si el harness existiera, `newManager` fallaría con stub de T-5.1.
 // Desviación de la fila: el manager se inicia antes de cerrarse (la fila no lo dice). Se elige porque el cierre de un manager en marcha
 // es el caso que el invariante protege; el cierre sin iniciar queda sin prueba propia. El recurso propio es el de `onClose`, que la
 // fila llama «propio»; L2 y bus son los aportados y no se cierran.
@@ -23,8 +23,8 @@ class InvI7CloseOwnershipRedTest {
     @Test
     fun INV_I7_closeReleasesOnlyOwnedResources() =
         runTest(timeout = SmartCacheDefaults.RED_TEST_TIMEOUT_SECONDS.seconds) {
-            // Primera llamada: TODO("T-3.2") del L2 en memoria, fuera de cualquier aserción.
-            val harness = ManagerHarness()
+            // Primera llamada: stub de T-3.2 del L2 en memoria, fuera de cualquier aserción.
+            val harness = ManagerHarness(this)
             val l2Closes = AtomicInteger()
             val busCloses = AtomicInteger()
             val ownedCloses = AtomicInteger()

@@ -43,5 +43,11 @@ mantenedor quiere distinguir fallos por operación.
 
 ## Estado
 
-Pendiente de decisión del mantenedor. Ninguna opción se ha aplicado. AT-D01, AT-D12 e INV-I8 no se han escrito; no se ha tocado
-`FaultRule` ni el Anexo A.
+Resuelto (opción A) por el mantenedor, 2026-12-20. `Fail(message)` aplica a toda operación de `L2Store` (`get`, `set`, `delete`,
+`deleteByPrefix`): la operación lanza `IOException(message)` y no tiene efecto.
+
+Esto modifica lo dicho por PLAN-DEFECT-004 (su tabla fijaba el resultado solo para `set`); el archivo 004 no se reescribe. La
+ampliación consta en PLAN.md §11.2 (fila `FaultyL2Store`, `FaultyBus`, `FaultRule`) y en el KDoc de `FaultRule.Fail` en
+`smart-cache-testkit/src/main/kotlin/io/github/edgar2701/smartcache/testkit/TestkitApi.kt`. La firma de `Fail` no cambia.
+
+Pendiente: escribir AT-D01, AT-D12 e INV-I8 con esta regla (T-R.2c1 y T-5.2a; no se escriben en este cambio).

@@ -15,10 +15,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 // AT-K18 (ACCEPTANCE-TESTS.md, dueña T-5.2a; PLAN §6.3 `writeL2` (`NOT_APPLIED` ⇒ `PopulateSkipped(NOT_APPLIED)`), §6.4, SPI `L2Store.set`).
-// Prueba en rojo, de nivel A (source set acceptanceTest). Primera llamada que falla: `ManagerHarness()` (TODO("T-3.2"), L2 en memoria).
+// Prueba en rojo, de nivel A (source set acceptanceTest). Primera llamada que falla: `ManagerHarness(this)` (stub de T-3.2, L2 en memoria).
 // El L2 es un `FaultyL2Store` con `FaultRule.ReturnNotApplied` (PLAN-DEFECT-004, Anexo A): `set` con `IF_ABSENT` devuelve `false`
 // sin escribir, como si otro escritor hubiera ganado. La clave está ausente, así que la escritura de la carga usa `IF_ABSENT`.
-// Desviaciones: sin `FakeSourceOfTruth` (TODO("T-5.2b")); el loader es una lambda con contador. La segunda lectura comprueba que L1
+// Desviaciones: sin `FakeSourceOfTruth` (stub de T-5.2b); el loader es una lambda con contador. La segunda lectura comprueba que L1
 // no se pobló: vuelve a cargar y no hay acierto de L1. La codificación de clave es `IdentityStringKeyCodec` (ManagerFixtures.kt).
 @Suppress("ktlint:standard:function-naming")
 class AtK18SetNotAppliedRedTest {
@@ -27,8 +27,8 @@ class AtK18SetNotAppliedRedTest {
     @Test
     fun AT_K18_setNotApplied_doesNotPopulateL1() =
         runTest(timeout = SmartCacheDefaults.RED_TEST_TIMEOUT_SECONDS.seconds) {
-            // Primera llamada: TODO("T-3.2") del L2 en memoria, fuera de cualquier aserción.
-            val harness = ManagerHarness()
+            // Primera llamada: stub de T-3.2 del L2 en memoria, fuera de cualquier aserción.
+            val harness = ManagerHarness(this)
             val faultyL2 = FaultyL2Store(harness.l2Store)
             faultyL2.addRule(FaultRule.ReturnNotApplied)
             val events = CopyOnWriteArrayList<CacheEvent>()

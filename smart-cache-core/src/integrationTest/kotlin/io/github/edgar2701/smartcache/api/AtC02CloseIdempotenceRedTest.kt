@@ -15,8 +15,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 // AT-C02 (ACCEPTANCE-TESTS.md, dueña T-5.1; PLAN §11 T-5.1, INV-I7 y §5.2). Prueba en rojo, de nivel I (source set integrationTest).
-// La primera llamada que falla es `ManagerHarness()`: construye `InMemoryL2Store` (TODO("T-3.2")), fuera de toda aserción. Si el
-// harness existiera, `newManager` fallaría con TODO("T-5.1"). El manager se inicia con dos cachés y una carga en vuelo.
+// La primera llamada que falla es `ManagerHarness(this)`: construye `InMemoryL2Store` (stub de T-3.2), fuera de toda aserción. Si el
+// harness existiera, `newManager` fallaría con stub de T-5.1. El manager se inicia con dos cachés y una carga en vuelo.
 // Desviaciones: ninguna respecto a la fila; la carga en vuelo se marca con un contador para comprobar que empezó antes de `close()`.
 @Suppress("ktlint:standard:function-naming")
 class AtC02CloseIdempotenceRedTest {
@@ -25,8 +25,8 @@ class AtC02CloseIdempotenceRedTest {
     @Test
     fun AT_C02_closeIsIdempotent_andOperationsAfterCloseFail() =
         runTest(timeout = SmartCacheDefaults.RED_TEST_TIMEOUT_SECONDS.seconds) {
-            // Primera llamada: TODO("T-3.2") del L2 en memoria, fuera de cualquier aserción.
-            val harness = ManagerHarness()
+            // Primera llamada: stub de T-3.2 del L2 en memoria, fuera de cualquier aserción.
+            val harness = ManagerHarness(this)
             val l2Closes = AtomicInteger()
             val busCloses = AtomicInteger()
             val manager =

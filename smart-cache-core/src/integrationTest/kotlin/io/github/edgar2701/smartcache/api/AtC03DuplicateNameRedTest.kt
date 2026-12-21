@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 
 // AT-C03 (ACCEPTANCE-TESTS.md, dueña T-5.1; PLAN §11 T-5.1 «nombre duplicado», REQ-025). Prueba en rojo, de nivel I (integrationTest).
-// La primera llamada que falla es `ManagerHarness()` (TODO("T-3.2"), el L2 en memoria), fuera de toda aserción; si el harness
-// existiera, `newManager` fallaría con TODO("T-5.1"). El manager queda en NEW: no se llama a `start()`.
+// La primera llamada que falla es `ManagerHarness(this)` (stub de T-3.2, el L2 en memoria), fuera de toda aserción; si el harness
+// existiera, `newManager` fallaría con stub de T-5.1. El manager queda en NEW: no se llama a `start()`.
 @Suppress("ktlint:standard:function-naming")
 class AtC03DuplicateNameRedTest {
     @Tag("AT-C03")
@@ -19,8 +19,8 @@ class AtC03DuplicateNameRedTest {
     @Test
     fun AT_C03_duplicateNameAndNotStarted_areRejected() =
         runTest(timeout = SmartCacheDefaults.RED_TEST_TIMEOUT_SECONDS.seconds) {
-            // Primera llamada: TODO("T-3.2") del L2 en memoria, fuera de cualquier aserción.
-            val harness = ManagerHarness()
+            // Primera llamada: stub de T-3.2 del L2 en memoria, fuera de cualquier aserción.
+            val harness = ManagerHarness(this)
             val manager = harness.newManager()
             val users = manager.cache("users", KeyCodecs.string(), StringCodec())
 

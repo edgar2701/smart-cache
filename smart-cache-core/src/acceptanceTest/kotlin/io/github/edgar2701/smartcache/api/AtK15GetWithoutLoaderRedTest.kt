@@ -11,9 +11,9 @@ import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 
 // AT-K15 (ACCEPTANCE-TESTS.md, dueña T-5.2a; PLAN §6.3 «Lectura get(key) sin loader», §11 T-5.2a). Prueba en rojo, de nivel A
-// (source set acceptanceTest). Sin `FakeSourceOfTruth`: su cuerpo es TODO("T-5.2b") y la prueba no puede depender de él; el loader
+// (source set acceptanceTest). Sin `FakeSourceOfTruth`: su cuerpo es stub de T-5.2b y la prueba no puede depender de él; el loader
 // no existe en `get(key)`, así que «ningún loader invocado» se afirma con los contadores de carga de `stats()`.
-// Primera llamada que falla: `ManagerHarness()`, que construye el L2 en memoria (TODO("T-3.2")) fuera de toda aserción.
+// Primera llamada que falla: `ManagerHarness(this)`, que construye el L2 en memoria (stub de T-3.2) fuera de toda aserción.
 // Desviaciones: el L2 se siembra con un sobre válido (PLAN §7.2) escrito directamente, porque `put` es de T-5.3 y no está en el
 // cierre de `Depende` de T-5.2a. La codificación de clave es `IdentityStringKeyCodec` (ver ManagerFixtures.kt).
 @Suppress("ktlint:standard:function-naming")
@@ -23,8 +23,8 @@ class AtK15GetWithoutLoaderRedTest {
     @Test
     fun AT_K15_getWithoutLoader_readsL1ThenL2_andNeverCallsLoader() =
         runTest(timeout = SmartCacheDefaults.RED_TEST_TIMEOUT_SECONDS.seconds) {
-            // Primera llamada: TODO("T-3.2") del L2 en memoria, fuera de cualquier aserción.
-            val harness = ManagerHarness()
+            // Primera llamada: stub de T-3.2 del L2 en memoria, fuera de cualquier aserción.
+            val harness = ManagerHarness(this)
             val manager = harness.newManager()
             try {
                 manager.start()

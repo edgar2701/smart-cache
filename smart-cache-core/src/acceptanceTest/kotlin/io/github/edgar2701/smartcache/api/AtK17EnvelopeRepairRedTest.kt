@@ -16,11 +16,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 
 // AT-K17 (ACCEPTANCE-TESTS.md, dueña T-5.2a; PLAN §7.2 «Resultados de lectura», §6.3 `writeMode`, §6.4 `CodecException` al decodificar).
-// Prueba en rojo, de nivel A (source set acceptanceTest). Primera llamada que falla: `ManagerHarness()` (TODO("T-3.2"), L2 en memoria).
+// Prueba en rojo, de nivel A (source set acceptanceTest). Primera llamada que falla: `ManagerHarness(this)` (stub de T-3.2, L2 en memoria).
 // Tres claves sembradas con sobres de PLAN §7.2: magic erróneo (Corrupt), `expiresAt` vencido (Expired) y versión 2 (Unsupported).
 // Corrupto y vencido: se cargan y el sobre de L2 se reescribe (ALWAYS); el nuevo sobre lleva el valor cargado y un `expiresAt` futuro.
 // Versión futura: se carga, el sobre de L2 queda intacto (IF_ABSENT) y no se puebla L1 (PopulateSkipped(NOT_APPLIED)).
-// Desviaciones: sin `FakeSourceOfTruth` (su cuerpo es TODO("T-5.2b")); los loaders son lambdas con contador. La codificación de
+// Desviaciones: sin `FakeSourceOfTruth` (su cuerpo es stub de T-5.2b); los loaders son lambdas con contador. La codificación de
 // clave es `IdentityStringKeyCodec` (ver ManagerFixtures.kt). Los sobres se escriben con `envelopeBytes` (PLAN §7.2) y no con `put`.
 @Suppress("ktlint:standard:function-naming")
 class AtK17EnvelopeRepairRedTest {
@@ -29,8 +29,8 @@ class AtK17EnvelopeRepairRedTest {
     @Test
     fun AT_K17_envelopeRepair_corruptAndExpiredAreOverwritten_unsupportedIsLeftAlone() =
         runTest(timeout = SmartCacheDefaults.RED_TEST_TIMEOUT_SECONDS.seconds) {
-            // Primera llamada: TODO("T-3.2") del L2 en memoria, fuera de cualquier aserción.
-            val harness = ManagerHarness()
+            // Primera llamada: stub de T-3.2 del L2 en memoria, fuera de cualquier aserción.
+            val harness = ManagerHarness(this)
             val events = CopyOnWriteArrayList<CacheEvent>()
             val manager =
                 harness.newManager(

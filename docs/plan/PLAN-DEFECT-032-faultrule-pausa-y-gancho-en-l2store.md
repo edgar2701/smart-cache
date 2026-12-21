@@ -51,4 +51,22 @@ Recomendación: A y C (o D, si se prefiere un solo mecanismo), con la misma defi
 
 ## Estado
 
-Pendiente de decisión del mantenedor. Ninguna opción se ha aplicado. AT-K19, INV-I1, INV-I1b e INV-I4b no se han escrito; no se han añadido ganchos ni símbolos al esqueleto ni al Anexo A, y `FaultyL2Store` sigue con sus cuerpos en `TODO("T-3.3")`.
+Resuelto (opciones A y C) por el mantenedor, 2026-12-20, con estos matices:
+
+- **A (gancho sobre `set`)**: `FaultRule.Hook(operation: L2Operation? = null, action: () -> Unit)`. En `FaultyL2Store` se ejecuta
+  antes de aplicar la operación que coincide con `operation` (`null` = todas); con `set`, después del `isTicketValid` inicial y
+  antes del `SET`. **Pendiente**: si la acción puede suspender, que el archivo 032 indicaba que había que fijar. El Anexo fija
+  `() -> Unit` y no se ha cambiado. Ver PLAN-DEFECT-033.
+- **C (pausa)**: `FaultRule.Pause(operation: L2Operation? = null, key: String? = null)`. Suspende como corrutina, hasta `Resume`,
+  las operaciones de L2 que coinciden con los filtros. La clave es necesaria para AT-K19 (pausar la lectura de B para `"42"`).
+  En el bus, `Pause` no filtra (sin cambio respecto a PLAN-DEFECT-004).
+- **Cambio de firma**: `FaultRule.Pause` pasa de objeto a clase con parámetros por defecto. `UtFaultyRedTest` (testkit) se ajusta a
+  `FaultRule.Pause()`; es solo el cambio que pide la compilación.
+- Anexo A (PLAN.md §11.2), KDoc de `FaultRule` y esqueleto en `smart-cache-testkit/src/main/kotlin/io/github/edgar2701/smartcache/testkit/TestkitApi.kt`.
+
+**INV-I4b pendiente.** La degradación del canal (E: secuencia de mensajes del bus; F: sonda en `internalOverrides`) no la ha
+decidido el mantenedor. INV-I4b no se escribe ni se desbloquea en este cambio.
+
+Pendiente de escritura (T-R.2c1 y T-5.2b): AT-K19 e INV-I1 quedan desbloqueadas por 030 y 032, y se escriben en su tarea.
+INV-I1b depende además de PLAN-DEFECT-033 (suspensión de `Hook`). AT-D13 y AT-D21 (T-R.2c2) pueden usar `Hook` y `Pause` con
+el mismo filtro.

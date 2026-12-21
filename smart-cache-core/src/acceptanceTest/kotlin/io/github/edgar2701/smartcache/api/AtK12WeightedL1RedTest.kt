@@ -13,7 +13,7 @@ import kotlin.time.Duration.Companion.seconds
 
 // AT-K12 (ACCEPTANCE-TESTS.md, dueña T-5.2b; PLAN §5.6 («maximumEntries … excluyente con maximumWeight»; `maximumWeight` +
 // `weigher`), §6.3 (`populateIfStillValid`: peso con `weigher`), §11 T-5.2b). Prueba en rojo, de nivel A (source set acceptanceTest).
-// Primera llamada que falla: `ManagerHarness()`, que construye el bus en memoria (TODO("T-3.2")) fuera de toda aserción.
+// Primera llamada que falla: `ManagerHarness(this)`, que construye el bus en memoria (stub de T-3.2) fuera de toda aserción.
 // Desviaciones y decisiones:
 //   - El error de configuración se afirma como `IllegalArgumentException`: es el tipo que fija AT-C01 para la misma exclusión
 //     («`maximumEntries` y `maximumWeight` a la vez» ⇒ `IllegalArgumentException`). El momento se deja abierto: el bloque entero
@@ -21,7 +21,7 @@ import kotlin.time.Duration.Companion.seconds
 //   - Las dos partes van en un único método: la regla 6 de check-traceability.sh exige un solo `@Tag` por ID y módulo.
 //   - El peso lo fija `weigher` = longitud del valor, y el límite es 100; dos valores de peso 60 no caben a la vez.
 //   - El control de sondas: L1 debe tener exactamente una de las dos entradas; si L1 estuviera vacía, la prueba fallaría.
-//   - La caché usa el *dispatcher* por defecto (PLAN-DEFECT-030); la prueba no depende del orden de ejecución.
+//   - El manager usa el *dispatcher* de `runTest` (PLAN §9.4, PLAN-DEFECT-030); la prueba no depende del orden de ejecución.
 @OptIn(InternalSmartCacheApi::class)
 @Suppress("ktlint:standard:function-naming")
 class AtK12WeightedL1RedTest {
@@ -30,8 +30,8 @@ class AtK12WeightedL1RedTest {
     @Test
     fun AT_K12_weightedL1_keepsExactlyOneOfTwoHeavyEntries() =
         runTest(timeout = SmartCacheDefaults.RED_TEST_TIMEOUT_SECONDS.seconds) {
-            // Primera llamada: TODO("T-3.2") del bus en memoria, fuera de cualquier aserción.
-            val harness = ManagerHarness()
+            // Primera llamada: stub de T-3.2 del bus en memoria, fuera de cualquier aserción.
+            val harness = ManagerHarness(this)
             val manager = harness.newManager()
             try {
                 manager.start()

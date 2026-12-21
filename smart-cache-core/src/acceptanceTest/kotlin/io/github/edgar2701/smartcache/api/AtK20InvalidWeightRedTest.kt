@@ -15,7 +15,7 @@ import kotlin.time.Duration.Companion.seconds
 
 // AT-K20 (ACCEPTANCE-TESTS.md, dueña T-5.2b; PLAN §6.3 `populateIfStillValid` (`weight < 0` o excepción ⇒ `PopulateSkipped(INVALID_WEIGHT)`),
 // §6.6 (`INVALID_WEIGHT_SENTINEL` = -1), §6.4, §11 T-5.2b). Prueba en rojo, de nivel A (source set acceptanceTest).
-// Primera llamada que falla: `ManagerHarness()`, que construye el bus en memoria (TODO("T-3.2")) fuera de toda aserción.
+// Primera llamada que falla: `ManagerHarness(this)`, que construye el bus en memoria (stub de T-3.2) fuera de toda aserción.
 // Desviaciones y decisiones:
 //   - El `weigher` devuelve `INVALID_WEIGHT_SENTINEL` para "a" y lanza para "b", como pide la fila. Para cualquier otra clave devuelve
 //     un peso válido (1), que solo sirve de control.
@@ -23,7 +23,7 @@ import kotlin.time.Duration.Companion.seconds
 //     en vacío.
 //   - Los eventos se recogen con un `CacheListener` del manager (`addListener`, Anexo A) y se cuentan los de `PopulateSkipped`
 //     con motivo `INVALID_WEIGHT` para la caché de la prueba.
-//   - La caché usa el *dispatcher* por defecto (PLAN-DEFECT-030); la prueba no depende del orden de ejecución.
+//   - El manager usa el *dispatcher* de `runTest` (PLAN §9.4, PLAN-DEFECT-030); la prueba no depende del orden de ejecución.
 @OptIn(InternalSmartCacheApi::class)
 @Suppress("ktlint:standard:function-naming")
 class AtK20InvalidWeightRedTest {
@@ -32,8 +32,8 @@ class AtK20InvalidWeightRedTest {
     @Test
     fun AT_K20_invalidWeight_skipsPopulate() =
         runTest(timeout = SmartCacheDefaults.RED_TEST_TIMEOUT_SECONDS.seconds) {
-            // Primera llamada: TODO("T-3.2") del bus en memoria, fuera de cualquier aserción.
-            val harness = ManagerHarness()
+            // Primera llamada: stub de T-3.2 del bus en memoria, fuera de cualquier aserción.
+            val harness = ManagerHarness(this)
             val events = CopyOnWriteArrayList<CacheEvent>()
             val manager =
                 harness.newManager(

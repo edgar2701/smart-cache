@@ -43,5 +43,9 @@ que las dos filas de core se mantengan en core sin códec adicional. Si el mante
 
 ## Estado
 
-Pendiente de decisión del mantenedor. Ninguna opción se ha aplicado. AT-K01 y AT-K04 no se han escrito; no se ha añadido ningún códec
-al testFixtures ni al Anexo A.
+Resuelto (opción A) por el mantenedor, 2026-12-20. En ACCEPTANCE-TESTS.md, AT-K01 y AT-K04 pasan a `String` con `StringCodec()`
+(fragmento `snippet` de §5.5): AT-K01 devuelve `"42"` en ambas lecturas; AT-K04 devuelve `"42"` en la segunda. El resultado esperado
+no cambia. No se añade códec de `UserDto` a core ni al testFixtures, y el Anexo A no cambia. `UserDto` sigue en el testFixtures
+para las pruebas de otros módulos.
+
+Pendiente: escribir AT-K01 y AT-K04 con este contenido (T-R.2c1; no se escriben en este cambio).

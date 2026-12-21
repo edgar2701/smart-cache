@@ -13,11 +13,10 @@ import kotlin.time.Duration.Companion.seconds
 
 // AT-K03 (ACCEPTANCE-TESTS.md, dueña T-5.2b; PLAN §5.1 «Devuelve null: sin negativeCacheTtl no se cachea», §6.3 `get(key, loader)`,
 // §11 T-5.2b). Prueba en rojo, de nivel A (source set acceptanceTest).
-// Primera llamada que falla: `ManagerHarness()`, que construye el bus en memoria (TODO("T-3.2")) fuera de toda aserción.
+// Primera llamada que falla: `ManagerHarness(this)`, que construye el bus en memoria (stub de T-3.2) fuera de toda aserción.
 // Desviaciones: la fuente es un *loader* lambda con contador, como en AT-K15/AT-K18, y no `FakeSourceOfTruth`: su semántica de
 // respuestas sucesivas no está fijada (PLAN-DEFECT-010). Se añade un control (una carga no nula sí se escribe en L2) para que la
-// comprobación de «L2 sin clave» no pase en vacío. La caché usa el *dispatcher* por defecto: PLAN-DEFECT-030 explica por qué la
-// prueba no puede fijarlo todavía; el resultado no depende del orden de ejecución.
+// comprobación de «L2 sin clave» no pase en vacío. El manager usa el *dispatcher* de `runTest` (PLAN §9.4, PLAN-DEFECT-030); el resultado no depende del orden de ejecución.
 @Suppress("ktlint:standard:function-naming")
 class AtK03LoaderNullRedTest {
     @Tag("AT-K03")
@@ -25,8 +24,8 @@ class AtK03LoaderNullRedTest {
     @Test
     fun AT_K03_loaderNull_isNotCached() =
         runTest(timeout = SmartCacheDefaults.RED_TEST_TIMEOUT_SECONDS.seconds) {
-            // Primera llamada: TODO("T-3.2") del bus en memoria, fuera de cualquier aserción.
-            val harness = ManagerHarness()
+            // Primera llamada: stub de T-3.2 del bus en memoria, fuera de cualquier aserción.
+            val harness = ManagerHarness(this)
             val manager = harness.newManager()
             try {
                 manager.start()
