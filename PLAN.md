@@ -396,6 +396,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - `loadTimeout` se convierte en `LoadTimeoutException` antes de llegar a quien espera: `TimeoutCancellationException` parecería una cancelación suya.
 - `write` invalida dentro de `NonCancellable`. Si la escritura falla y la invalidación también, el segundo error se añade con `addSuppressed`.
 - `localTtl` y `outageTtl` se rechazan en `local`.
+- `SmartCacheException` no tiene hoy un constructor de un argumento que Java pueda usar (falta `@JvmOverloads`). Se corrige al reducir la API a §2.2; la tarea 7 lo comprueba desde Java.
 
 **Pruebas**
 - Un `get` sin dato consulta la fuente y el siguiente no. 1 000 lecturas simultáneas de una clave hacen una sola carga.
@@ -444,6 +445,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Un tipo no admitido por §2.1 se rechaza al crear la caché.
 - `valkeyTest`: tarea de Gradle con su propio *source set*, fuera de `check`. Las pruebas arrancan y paran procesos `valkey-server` en puertos libres de `127.0.0.1` y directorios temporales: uno solo y un cluster de tres primarios (con `valkey-cli --cluster create`). El ejecutable sale del `PATH` o de `VALKEY_SERVER`. Se cierran siempre, también si la prueba falla.
 - CI: job `valkey` con JDK 21 y Valkey 9.2.1, obtenido de la imagen oficial fijada por *digest*. Se añade a `needs` del job `ci`.
+- En `ci.yml`, el job `ci` ejecuta `./gradlew classes` antes de las pruebas de `build-logic` porque AT-M09 lee el bytecode compilado: una dependencia de orden que no se ve. Al editar el archivo, se hace explícita (que la prueba compile lo que lee) o se quita.
 
 **Pruebas**
 - Con dobles: carga una vez y la segunda lectura sale de L2; `NX` que encuentra otro valor devuelve lo cargado y no lo pisa; bytes ilegibles se recargan y se sobrescriben; un valor que no se puede codificar se devuelve sin guardarse; formato exacto de la clave en Valkey.
@@ -512,6 +514,8 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Envuelve `SmartCaches` y no repite lógica. Los `Class<K>` y `Class<V>` se convierten en `KType`.
 - El error llega como causa de `CompletionException`, sin `CancellationException` inventadas.
 - Los `Duration` de Kotlin y los constructores que Java no puede usar quedan ocultos con `@JvmSynthetic`.
+- Las pruebas con JDK 11 y 17 no se han ejecutado nunca en local (la tarea 1 solo pudo probar el 21): se confirman en CI.
+- Se comprueba desde Java que `SmartCacheException` se puede construir con un solo argumento (ver la tarea 2).
 
 **Pruebas** (escritas en Java, en `src/test/java`)
 - Los ejemplos Java de §2, en los tres modos con dobles.
@@ -540,6 +544,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 **Preparación por el agente, en la rama**
 - `maven-publish` y `signing` con las credenciales fuera del repositorio. POM con licencia, SCM y desarrollador con dirección *noreply*. JAR de fuentes y de documentación.
 - Revisar las versiones de GLIDE, Kotlin y kotlinx, y proponer cambios si hay arreglos relevantes.
+- Revisar también la versión del plugin de Kover: el actual provoca el aviso de Gradle `Configuration.setVisible(boolean)`, que se elimina en Gradle 11. Buscar una versión que lo arregle.
 - Contrastar la identidad de los firmantes de las dependencias de ejecución, pendiente desde el ADR-032.
 - Publicar en un repositorio local y usarlo desde un proyecto externo limpio, en Kotlin y en Java, en los tres modos.
 - `CHANGELOG.md` y una lista de pasos manuales para Edgar: repositorio público, protección de `main` y comprobaciones pendientes del ADR-031, claves, publicación y etiqueta.

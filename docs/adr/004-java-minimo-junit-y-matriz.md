@@ -28,6 +28,6 @@ Entorno: macOS, `curl` del sistema.
 - Fuentes citadas en el Método: `docs.junit.org` está en la lista de AT-OS10 para `.md` desde el 2026-12-11 (decisión del mantenedor, nota de AT-OS10).
 
 ## Decisión y consecuencias (secciones de PLAN.md afectadas)
-1. JUnit Jupiter 5.14.x (DM-4). La matriz de CI es JDK 11, 17 y 21, con jackson3 solo en 17 y 21 (AT-OS08, DM-4).
-2. Java 11 para el bytecode de `smart-cache-jackson2` (DM-5), la misma cadena de toolchain y CI que el núcleo.
+1. JUnit Jupiter 5.14.x (DM-4). La matriz de CI es JDK 11, 17 y 21, para el único módulo `smart-cache` (AT-OS08, DM-4).
+2. Java 11 para el bytecode de `smart-cache`, el único módulo (AT-M09, DM-5); las pruebas corren en JDK 11, 17 y 21.
 3. Aceptado el 2026-12-11, con el Método completo y reproducible.
