@@ -1,8 +1,6 @@
 # smart-cache — Plan
 
 > Plan único, sin versiones. El plan anterior (77 tareas) queda en el historial: `git show 71f5797:PLAN.md`.
-> Hasta cerrar la tarea 1, los anexos de `docs/plan/` y `RISKS.md` describen ese plan anterior y **no están vigentes**.
-> Por lo mismo, `verifyRedIsRed` y `check-traceability.sh` fallan con este plan: leen la tabla de tareas anterior. El job `verify` del CI quedaría en rojo, así que este cambio y la tarea 1 van en el mismo PR.
 
 ## 1. Qué es
 
@@ -229,9 +227,9 @@ Además de las ventanas de §3.3, vienen del plan anterior y siguen vigentes:
 
 ## 4. Decisiones
 
-**Decididas por el mantenedor:** E, G y el límite de tráfico (§1). **Propuestas, pendientes de confirmar:** A, B, C, D, F y H. El plan aplica la recomendación de cada una. Edgar las confirma al lanzar la tarea 1; entonces se marcan aquí como decididas.
+**Decididas por el mantenedor:** A, B, C, D, E, F, G y H, y el límite de tráfico (§1). A, B, C, D, F y H se confirmaron el 2026-12-21, al lanzar la tarea 1; E y G, el mismo día. No hay decisiones pendientes.
 
-**A. Avisos: pub/sub propio o caché de cliente de GLIDE.** Recomendación: **pub/sub propio**.
+**A. Avisos: pub/sub propio o caché de cliente de GLIDE: decidida por el mantenedor (2026-12-21).** Decisión: **pub/sub propio**.
 
 | | Pub/sub propio | GLIDE `serverAssisted` |
 |---|---|---|
@@ -242,21 +240,21 @@ Además de las ventanas de §3.3, vienen del plan anterior y siguen vigentes:
 | Corte de conexión | Dato viejo hasta `localTtl` | Vacía la caché desde 2.7.0 ([PR 7493](https://github.com/valkey-io/valkey-glide/pull/7493)) |
 | Código nuestro | Tarea 5 | Menos código |
 
-Se elegiría `serverAssisted` si importara más detectar cambios externos que la velocidad de lectura. Exige GLIDE 2.7.0 y RESP3. Se decide antes de la tarea 5; las anteriores no cambian.
+Se elegiría `serverAssisted` si importara más detectar cambios externos que la velocidad de lectura. Exige GLIDE 2.7.0 y RESP3.
 
-**B. Clases Java corrientes en L2.** Recomendación: **no en la primera versión**. En Java se usan clases generadas por `protoc`. Admitir cualquier POJO exigiría otra librería por reflexión (`protostuff-runtime`, última versión de 2022), con números de campo ligados al orden de declaración.
+**B. Clases Java corrientes en L2: decidida por el mantenedor (2026-12-21).** Decisión: **no en la primera versión**. En Java se usan clases generadas por `protoc`. Admitir cualquier POJO exigiría otra librería por reflexión (`protostuff-runtime`, última versión de 2022), con números de campo ligados al orden de declaración.
 
-**C. Un solo módulo.** Recomendación: **sí**. El coste: el JAR de GLIDE ocupa 44 MB y también lo arrastra quien solo use `local`. Si molesta, se separa después sin cambiar la API.
+**C. Un solo módulo: decidida por el mantenedor (2026-12-21).** Decisión: **sí**. El coste: el JAR de GLIDE ocupa 44 MB y también lo arrastra quien solo use `local`. Si molesta, se separa después sin cambiar la API.
 
-**D. Verificación de dependencias.** Recomendación: conservar las sumas SHA-256 y quitar las firmas PGP, su llavero y sus scripts hasta preparar la publicación.
+**D. Verificación de dependencias: decidida por el mantenedor (2026-12-21).** Decisión: conservar las sumas SHA-256 y quitar las firmas PGP, su llavero y sus scripts hasta preparar la publicación.
 
 **E. Escritura en la fuente de la verdad: decidida por el mantenedor (2026-12-21).** `put` no escribe en la fuente. Quien define la escritura es el servicio, y después se invalidan L1 y L2 con aviso por pub/sub (decisión G).
 
-**F. Modo `remote` con Valkey caído.** Recomendación: **ir a la fuente sin guardar en memoria**, salvo que quien implementa fije `outageTtl`. Quien elige `remote` suele hacerlo para que todas las instancias vean lo mismo. El coste: durante la caída, la fuente recibe todas las lecturas; si es una API externa con límite de peticiones, conviene fijar `outageTtl`.
+**F. Modo `remote` con Valkey caído: decidida por el mantenedor (2026-12-21).** Decisión: **ir a la fuente sin guardar en memoria**, salvo que quien implementa fije `outageTtl`. Quien elige `remote` suele hacerlo para que todas las instancias vean lo mismo. El coste: durante la caída, la fuente recibe todas las lecturas; si es una API externa con límite de peticiones, conviene fijar `outageTtl`.
 
 **G. Operación `write`: decidida por el mantenedor (2026-12-21).** La librería debe conocer las escrituras para invalidar antes de que venza el TTL. Su comportamiento está en §2.
 
-**H. Claves compuestas.** Recomendación: `String`, `Int`, `Long` y `UUID` se convierten solos; para cualquier otro tipo, quien crea la caché debe dar una función `key`.
+**H. Claves compuestas: decidida por el mantenedor (2026-12-21).** Decisión: `String`, `Int`, `Long` y `UUID` se convierten solos; para cualquier otro tipo, quien crea la caché debe dar una función `key`.
 
 ```kotlin
 caches.cache<UserKey, User>("users", key = { "${it.tenant}:${it.id}" }, source = { … }) { ttl = 10.minutes }
@@ -357,7 +355,7 @@ De ellas, AT-K05, AT-C02 e INV-I1b tienen los defectos que encontró la auditor�
 | `ACCEPTANCE-TESTS.md`, `TRACEABILITY.md`, `RISKS.md`, `unsigned-dependencies.md`, plantilla `plan_defect.md` | Sustituidos por §3.3, §3.4, §4 y §5 |
 | Los 35 `PLAN-DEFECT` | Ver abajo |
 
-**Defectos abiertos del plan anterior:** los nueve pendientes (003, 004, 012, 014, 015, 024, 026, 027 y los supuestos de 006) y las notas (a) a (e) del último estado se cierran sin decisión, porque desaparece lo que discutían. Solo dos dejan algo vigente: 006 queda resuelto en §2 (las claves usan `toString()`), y 012 en la tarea 7 (la fachada Java envuelve una caché ya creada).
+**Defectos abiertos del plan anterior:** los nueve pendientes (003, 004, 012, 014, 015, 024, 026, 027 y los supuestos de 006) y las notas (a) a (e) del último estado se cierran sin decisión, porque desaparece lo que discutían. Solo dos dejan algo vigente: 006 queda resuelto en §2 y decisión H (`String`, `Int`, `Long` y `UUID` usan `toString()`; los demás tipos exigen `key`), y 012 en la tarea 7 (la fachada Java envuelve una caché ya creada).
 
 ## 7. Detalle de las tareas
 

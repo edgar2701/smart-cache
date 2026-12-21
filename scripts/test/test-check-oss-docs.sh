@@ -28,11 +28,11 @@ report() { # name result
   fi
 }
 
-# Copies the repository working tree (without .git) into a fresh fixture directory.
+# Copies the files of the repository (tracked, and untracked but not ignored) into a fresh fixture directory.
 make_fixture() { # name -> prints fixture path
   local dir="$WORK/$1"
   mkdir -p "$dir"
-  (cd "$REPO" && tar --exclude=.git -cf - .) | (cd "$dir" && tar -xf -)
+  (cd "$REPO" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -) | (cd "$dir" && tar -xf -)
   printf '%s\n' "$dir"
 }
 

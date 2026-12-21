@@ -1,4 +1,4 @@
-# Hosts permitidos en enlaces https:// de los archivos *.md (AT-OS10 publicRepoHygiene; PLAN T-0.9).
+# Hosts permitidos en enlaces https:// de los archivos *.md (AT-OS10 publicRepoHygiene).
 # Fuente única: la lee build-logic (HygieneRules). La lista la fijó el mantenedor el 2026-12-11 y se amplió
 # con plugins.gradle.org el mismo día (fuentes oficiales de JUnit y Gradle para ADR-004 y ADR-010).
 # Un host por línea; las líneas que empiezan por # se ignoran.

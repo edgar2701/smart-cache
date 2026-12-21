@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Checks the open-source documents required by AT-OS01, AT-OS06, AT-OS07 and
-# AT-OS12 (docs/plan/ACCEPTANCE-TESTS.md). Exits 0 when all checks pass, and
-# exits 1 after printing each missing item.
+# AT-OS12. Exits 0 when all checks pass, and exits 1 after printing each missing item.
 #
 # Usage: scripts/check-oss-docs.sh [repository-root]
 
@@ -26,16 +25,16 @@ has_regex() {
 }
 
 # AT-OS01: required files exist.
-REQUIRED_FILES="LICENSE NOTICE README.md CONTRIBUTING.md CODE_OF_CONDUCT.md SECURITY.md MAINTAINERS.md .github/CODEOWNERS CHANGELOG.md .github/PULL_REQUEST_TEMPLATE.md .github/ISSUE_TEMPLATE/bug_report.md .github/ISSUE_TEMPLATE/feature_request.md .github/ISSUE_TEMPLATE/plan_defect.md .github/ISSUE_TEMPLATE/config.yml"
+REQUIRED_FILES="LICENSE NOTICE README.md CONTRIBUTING.md CODE_OF_CONDUCT.md SECURITY.md MAINTAINERS.md .github/CODEOWNERS CHANGELOG.md .github/PULL_REQUEST_TEMPLATE.md .github/ISSUE_TEMPLATE/bug_report.md .github/ISSUE_TEMPLATE/feature_request.md .github/ISSUE_TEMPLATE/config.yml"
 for path in $REQUIRED_FILES; do
   [ -f "$ROOT/$path" ] || fail "AT-OS01: missing file $path"
 done
 
-# AT-OS01: the PR template carries the 9-point DoD of PLAN section 0.10 and a DCO line.
+# AT-OS01: the PR template carries the 5 criteria of PLAN section 5 and a DCO line.
 PR_TEMPLATE="$ROOT/.github/PULL_REQUEST_TEMPLATE.md"
 if [ -f "$PR_TEMPLATE" ]; then
   dod_items=$(grep -c '^- \[ \]' "$PR_TEMPLATE")
-  [ "$dod_items" -eq 9 ] || fail "AT-OS01: PR template must have 9 DoD checkboxes, found $dod_items"
+  [ "$dod_items" -eq 5 ] || fail "AT-OS01: PR template must have 5 checkboxes, found $dod_items"
   has_fixed ".github/PULL_REQUEST_TEMPLATE.md" "Signed-off-by" || fail "AT-OS01: PR template has no DCO (Signed-off-by) line"
 fi
 
@@ -62,8 +61,7 @@ $(grep -E '^## \[' "$ROOT/CHANGELOG.md")
 EOF
 fi
 
-# AT-OS12: SECURITY.md has the 7 required sections of PLAN section 12, in order,
-# and the required periods and verification command.
+# AT-OS12: SECURITY.md has its 7 sections, in order, and the required periods and verification command.
 if [ -f "$ROOT/SECURITY.md" ]; then
   for number in 1 2 3 4 5 6 7; do
     has_regex "SECURITY.md" "^## $number\. " || fail "AT-OS12: SECURITY.md lacks section $number"

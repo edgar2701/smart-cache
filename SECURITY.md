@@ -21,7 +21,7 @@ Use **Private vulnerability reporting** on the GitHub repository (the *Security*
 
 ## 5. Verifying releases
 
-Release artifacts are signed with the project GPG key, whose fingerprint is `<huella-PGP>`. This placeholder is replaced when the signing key is published (task T-11.1).
+Release artifacts are signed with the project GPG key, whose fingerprint is `<huella-PGP>`. This placeholder is replaced when the signing key is published (PLAN.md, Task 9).
 
 Each release also has a build provenance attestation. Verify it with:
 
@@ -33,8 +33,8 @@ Check the GPG signature of the artifact against the fingerprint above.
 
 ## 6. Scope
 
-Security reports are assessed against the threat model in [PLAN.md](PLAN.md), section 7.4. The library does not protect against everything. For example, an authorized service that writes to L2 is outside the library's protection, so poisoning values that such a service writes is not a vulnerability of the library. The operator's controls listed in that section apply to those cases.
+Security reports are assessed against the accepted risks in [PLAN.md](PLAN.md), section 3.4. The library does not protect against everything. For example, whoever can write to the keys or the channel of a `prefix` can forge values or invalidation messages, so that is not a vulnerability of the library. The operator's controls listed in that section (TLS and per-service ACLs) apply to those cases.
 
 ## 7. Review of the code
 
-The maintainer's code has no external review. There is one maintainer and no required approvals on the protected branch (decision DM-1, risk R-8). Treat this as a known limitation, and report anything you find.
+The maintainer's code has no external review. There is one maintainer and no required approvals on the protected branch (PLAN.md, section 3.4). Treat this as a known limitation, and report anything you find.
