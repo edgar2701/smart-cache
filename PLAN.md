@@ -61,7 +61,9 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 - **`invalidate`:** para ese caso y para cambios de los que el servicio se entera por otra vía (un *webhook*, un evento). Borra de L1 y L2 y, en `tiered`, avisa por pub/sub.
 - **`put`:** opcional, para quien ya tiene el valor nuevo completo. Escribe solo en la caché, nunca en la fuente, y también avisa.
 - **`null` de la fuente:** se devuelve y no se guarda; el siguiente `get` vuelve a consultarla.
-- **Claves:** `String`, `Int`, `Long` y `UUID`, escritas con `toString()`. Otro tipo se rechaza al crear la caché.
+- **Claves:** `String`, `Int`, `Long` y `UUID` se escriben con `toString()`. Cualquier otro tipo exige una función `key` al crear la caché; sin ella, se rechaza (decisión H). Una clave vacía lanza `IllegalArgumentException`.
+- **Cierre:** `close()` se puede repetir. Después, cualquier operación lanza `IllegalStateException`, y `write` no ejecuta la escritura.
+- **Errores propios:** `SmartCacheException` y su subclase `LoadTimeoutException`. Los de la fuente y los de `write` llegan sin envolver.
 - **Nombres de caché y `prefix`:** `[A-Za-z0-9_.-]{1,64}`. Un nombre repetido se rechaza.
 - **`ValkeyConfig`:** `host`, `port` = 6379, `username`, `password`, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. `toString()` no muestra la contraseña.
 - **Arranque:** `remote` y `tiered` bloquean hasta conectar (y suscribirse, en `tiered`). Si Valkey no está disponible, arrancan en modo caído (§3.2). Una configuración o contraseña errónea lanza.
@@ -78,6 +80,68 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 Cualquier otro tipo se rechaza al crear la caché en `remote` y `tiered`, con un mensaje que explica las dos opciones. En `local` no se codifica nada, así que vale cualquier clase.
 
 Para evolucionar una clase `@Serializable`: numerar los campos con `@ProtoNumber` y dar valor por defecto a los nuevos. Límites conocidos de este formato: no admite `null` dentro de una lista, y una lista nulable vacía se lee como `null`.
+
+### 2.2 Firmas públicas
+
+Paquete `io.github.edgar2701.smartcache`. Lo que no está aquí es `internal`.
+
+```kotlin
+public class SmartCaches : AutoCloseable {                       // constructor internal
+    public inline fun <reified K : Any, reified V : Any> cache(
+        name: String,
+        noinline key: ((K) -> String)? = null,
+        noinline source: suspend (K) -> V?,
+        noinline options: CacheOptionsBuilder.() -> Unit,
+    ): SmartCache<K, V>
+    public fun asAsync(): SmartCachesAsync                       // tarea 7
+    override fun close()
+
+    public companion object {                                    // las tres con @JvmStatic
+        public fun local(): SmartCaches
+        public fun remote(config: ValkeyConfig, prefix: String): SmartCaches   // tarea 4
+        public fun tiered(config: ValkeyConfig, prefix: String): SmartCaches   // tarea 5
+    }
+}
+
+public interface SmartCache<K : Any, V : Any> {
+    public suspend fun get(key: K): V?
+    public suspend fun <R> write(key: K, vararg otherKeys: K, block: suspend () -> R): R
+    public suspend fun invalidate(key: K)
+    public suspend fun put(key: K, value: V)
+}
+
+public class CacheOptionsBuilder {                               // kotlin.time.Duration
+    public var ttl: Duration?; public var localTtl: Duration?; public var outageTtl: Duration?
+    public var maxEntries: Long; public var loadTimeout: Duration
+}
+
+public class ValkeyConfig @JvmOverloads constructor(             // java.time.Duration, para que sirva desde Java
+    host: String, port: Int = 6379, username: String? = null, password: String? = null,
+    tls: Boolean = true, cluster: Boolean = false, requestTimeout: java.time.Duration = 1 s,
+)
+```
+
+Para Java (tarea 7), con `CompletableFuture`:
+
+```kotlin
+public interface SmartCachesAsync : AutoCloseable {
+    public fun <K : Any, V : Any> cache(name: String, keyType: Class<K>, valueType: Class<V>,
+        source: Function<K, CompletionStage<V?>>, options: CacheOptions): SmartCacheAsync<K, V>
+    // y una sobrecarga con `key: Function<K, String>` después de `valueType`
+}
+
+public interface SmartCacheAsync<K : Any, V : Any> {
+    public fun get(key: K): CompletableFuture<V?>
+    public fun <R> write(key: K, block: Supplier<CompletionStage<R>>): CompletableFuture<R>
+    public fun <R> writeAll(keys: Collection<K>, block: Supplier<CompletionStage<R>>): CompletableFuture<R>
+    public fun invalidate(key: K): CompletableFuture<Void>
+    public fun put(key: K, value: V): CompletableFuture<Void>
+}
+
+public class CacheOptions {                                      // inmutable, java.time.Duration
+    // CacheOptions.ttl(d).withLocalTtl(d).withOutageTtl(d).withMaxEntries(n).withLoadTimeout(d)
+}
+```
 
 ## 3. Cómo funciona
 
@@ -116,8 +180,9 @@ aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 |---|---|
 | Valkey no responde en cualquier operación | Modo caído (§3.2). La operación termina sin error |
 | No se puede publicar el aviso | Aviso en el log; la operación termina bien |
+| El valor no se puede codificar | Tras una carga: se devuelve sin guardarlo, con aviso en el log. En `put`: `SmartCacheException` |
 | Bytes ilegibles en L2 | Se trata como ausente y se sobrescribe |
-| La fuente lanza o vence `loadTimeout` | La excepción llega a todos los que esperan; no se guarda nada |
+| La fuente lanza o vence `loadTimeout` | La excepción (`LoadTimeoutException` si venció) llega a todos los que esperan; no se guarda nada |
 
 Log con `System.Logger` (sin dependencias). Nunca incluye claves, valores ni contraseñas.
 
@@ -164,7 +229,7 @@ Además de las ventanas de §3.3, vienen del plan anterior y siguen vigentes:
 
 ## 4. Decisiones
 
-**Decididas por el mantenedor:** E, G y el límite de tráfico (§1). **Propuestas, pendientes de confirmar:** A, B, C, D, F y H. El resto del plan aplica la recomendación de cada una, salvo H.
+**Decididas por el mantenedor:** E, G y el límite de tráfico (§1). **Propuestas, pendientes de confirmar:** A, B, C, D, F y H. El plan aplica la recomendación de cada una. Edgar las confirma al lanzar la tarea 1; entonces se marcan aquí como decididas.
 
 **A. Avisos: pub/sub propio o caché de cliente de GLIDE.** Recomendación: **pub/sub propio**.
 
@@ -191,13 +256,13 @@ Se elegiría `serverAssisted` si importara más detectar cambios externos que la
 
 **G. Operación `write`: decidida por el mantenedor (2026-12-21).** La librería debe conocer las escrituras para invalidar antes de que venza el TTL. Su comportamiento está en §2.
 
-**H. Claves compuestas: propuesta, pendiente de confirmar.** Recomendación: `String`, `Int`, `Long` y `UUID` se convierten solos; para cualquier otro tipo, quien crea la caché debe dar una función `key`.
+**H. Claves compuestas.** Recomendación: `String`, `Int`, `Long` y `UUID` se convierten solos; para cualquier otro tipo, quien crea la caché debe dar una función `key`.
 
 ```kotlin
 caches.cache<UserKey, User>("users", key = { "${it.tenant}:${it.id}" }, source = { … }) { ttl = 10.minutes }
 ```
 
-Sin esa función, la caché no se crea. No se usa `toString()` de una clase propia, porque puede cambiar al editarla o incluir datos personales, ni sus bytes protobuf, porque la codificación no está garantizada como estable. Dos claves distintas deben dar textos distintos. Si no se confirma, vale lo que dice §2: otro tipo se rechaza.
+Sin esa función, la caché no se crea. No se usa `toString()` de una clase propia, porque puede cambiar al editarla o incluir datos personales, ni sus bytes protobuf, porque la codificación no está garantizada como estable. Dos claves distintas deben dar textos distintos.
 
 ## 5. Tareas
 
@@ -205,23 +270,25 @@ Una tarea = una rama desde `develop` y un PR. Las pruebas se escriben dentro de 
 
 Tamaño nominal: S = 0,5 días-persona, M = 1, L = 2,5.
 
-| # | Tarea | Depende | Tamaño | Terminada cuando |
-|---|---|---|---|---|
-| 1 | **Limpieza** según §6: un módulo `smart-cache`, CI reducido, fuera el código y los documentos del plan anterior | — | M | `./gradlew build` y el CI pasan; ningún archivo de «Se elimina» existe; no queda ningún `TODO("T-` |
-| 2 | **API y modo `local`**: interfaces, opciones, Caffeine, carga única, `marks` | 1 | M | Pasan: un `get` sin dato consulta la fuente y el siguiente no; crear una caché sin fuente no compila; 1 000 lecturas simultáneas, una carga; `null` y excepción no se guardan; vence `loadTimeout`; cancelar a uno no cancela al resto; expira por `ttl`; respeta `maxEntries`; un `invalidate` durante la carga impide guardar; tras `invalidate`, una lectura nueva no se une a la carga vieja; `write` ejecuta la escritura una vez e invalida todas sus claves si termina bien, falla o se cancela, y conserva el error original; opciones y nombres inválidos se rechazan |
-| 3 | **Protobuf automático** (§2.1) | 1 | S | Ida y vuelta de cada tipo de la tabla y de `List<User>`; un campo nuevo con valor por defecto se lee en ambos sentidos; un tipo no admitido se rechaza al crear la caché |
-| 4 | **Modo `remote`**: puerto `L2Store`, adaptador GLIDE, `ValkeyConfig` | 2, 3 | M | Con L2 en memoria: las filas de §3.1 sobre bytes ilegibles y fallos de la fuente. Con Valkey real: escribe, lee, `NX`, TTL y borra, en *standalone* y cluster; contraseña errónea falla al arrancar sin mostrarla |
-| 5 | **Modo `tiered`**: publicación, suscripción y avisos (decisión A) | 4 | L | Con bus en memoria: un `write` o `invalidate` en A borra L2 y la L1 de A y de B, y el siguiente `get` en B consulta la fuente; aviso propio, mal formado o de caché desconocida se ignora; un aviso durante la carga impide guardar en L1; un aviso perdido caduca en `localTtl`; si falla el aviso, `put` termina bien. Con Valkey real: dos instancias, y siguen recibiendo avisos tras un corte de la suscripción |
-| 6 | **Valkey caído** (§3.2) | 5 | L | Con dobles y tiempo virtual: `tiered` lee y escribe en memoria y vence en `outageTtl`; caído, no se llama a Valkey salvo la prueba periódica; al volver se borran las pendientes, se avisa y se vacía L1; una carga iniciada durante la caída no se guarda al volver; un `write` hecho caído deja su clave pendiente; un `put` durante la recuperación no se pierde; si falla la recuperación, se conservan las pendientes; `remote` con y sin `outageTtl`. Con Valkey real: parar y arrancar el servidor, y arrancar la aplicación con él parado. Confirmar que GLIDE distingue una contraseña errónea de un servidor caído |
-| 7 | **Fachada Java** con `CompletableFuture` | 2, 3 | S | Prueba escrita en Java con los ejemplos de §2; la excepción de la fuente llega como causa; cancelar el futuro no cancela la carga |
-| 8 | **README y ejemplos** en inglés: tres modos, Kotlin y Java, garantías de §3.3, comparación con JetCache y Redisson | 6, 7 | S | Los ejemplos compilan en el CI; cada dato de la comparación enlaza a su documentación |
-| 9 | **Publicación 0.1.0** en Maven Central: POM, firma, repositorio público con `main` protegida, versión de GLIDE revisada | 8 | L | Un proyecto externo limpio, en Kotlin y en Java, usa la versión publicada en los tres modos |
+| # | Tarea | Depende | Tamaño |
+|---|---|---|---|
+| 1 | Limpieza | — | M |
+| 2 | API y modo `local` | 1 | M |
+| 3 | Protobuf automático | 1 | S |
+| 4 | Modo `remote` | 2, 3 | M |
+| 5 | Modo `tiered` con pub/sub | 4 | L |
+| 6 | Valkey caído | 5 | L |
+| 7 | Fachada Java | 2, 3 | S |
+| 8 | README y ejemplos | 6, 7 | S |
+| 9 | Publicación 0.1.0 | 8 | L |
+
+Se ejecutan en orden, de una en una. El detalle y los criterios de cada una están en §7.
 
 Total nominal: 12 días-persona. Con el factor 1,7 del plan anterior, unos 20; aquel plan calculaba 72 y 122. La estimación no está contrastada con tareas ya hechas.
 
 **Camino corto:** tras la tarea 2 ya hay una caché en memoria utilizable; tras la 6, los tres modos completos.
 
-Las pruebas con Valkey real son una tarea de Gradle aparte, `valkeyTest`: usan un contenedor en el CI y fallan, no se omiten, si no hay servidor. Las de tiempo usan `runTest` y un `Ticker` derivado de su planificador.
+Las pruebas con Valkey real son una tarea de Gradle aparte, `valkeyTest`, que arranca su propio `valkey-server` y falla, no se omite, si no lo encuentra (§7, tarea 4). Las de tiempo usan `runTest` y un `Ticker` derivado de su planificador.
 
 ### 5.1 Datos ya medidos que ahorran trabajo
 
@@ -245,7 +312,7 @@ Nada se borra hasta la tarea 1. Todo seguirá en el historial de git.
 |---|---|
 | Proyecto abierto | `LICENSE`, `NOTICE`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `bug_report.md`, `config.yml`, `CODEOWNERS`, `dependabot.yml` |
 | Base de Gradle | *Wrapper*, `gradle.properties`, Spotless, Kover, validación de ABI |
-| Reglas útiles | En `build-logic`: cabecera SPDX, higiene de datos personales y seguridad de *workflows*, con sus pruebas y su lista `allowed-doc-hosts.txt`; `scripts/check-oss-docs.sh` y su prueba |
+| Reglas útiles | En `build-logic`: cabecera SPDX, higiene de datos personales, seguridad y matriz de *workflows* y bytecode de Java 11, con sus pruebas y su lista `allowed-doc-hosts.txt` |
 | Decisiones | ADR 000, 004, 009, 010, 014, 031 y 032 |
 | Utilidades de prueba | `assertThrowsSuspend`, `UserDto` |
 
@@ -253,11 +320,11 @@ Nada se borra hasta la tarea 1. Todo seguirá en el historial de git.
 
 | Qué | Cambio | Tarea |
 |---|---|---|
-| `smart-cache-core` | Pasa a ser el único módulo, `smart-cache` | 1 |
+| `smart-cache-core` | Se renombra a `smart-cache`, el único módulo. La tarea 1 retira también los esqueletos de esta tabla: cada tarea los consulta con `git show 71f5797:<ruta>` y escribe la versión simple | 1 |
 | Catálogo de versiones, `settings.gradle.kts`, `build.gradle.kts`, convención de Kotlin, `.gitignore` | Solo lo que usa un módulo; añadir Caffeine, protobuf y `.kotlin/` | 1 |
 | `ci.yml` | JDK 11, 17 y 21; fuera los jobs `jackson3` y `verify`; ejecutar también al fusionar en `develop` | 1 |
 | `verification-metadata.xml` y su script | Decisión D | 1 |
-| `CONTRIBUTING.md`, `SECURITY.md`, `MAINTAINERS.md`, plantilla de PR, `feature_request.md`, `check-ci-governance.sh`, ADR 007 y 027 | Quitar referencias al proceso anterior | 1 |
+| `CONTRIBUTING.md`, `SECURITY.md`, `MAINTAINERS.md`, plantilla de PR, `feature_request.md`, `check-ci-governance.sh`, `check-oss-docs.sh` y su prueba, ADR 007 y 027 | Quitar referencias al proceso anterior | 1 |
 | `SmartCacheApi.kt`, `Config.kt`, `Exceptions.kt`, `AsyncApi.kt` | Reducir a §2 | 2 y 7 |
 | `CaffeineLocalCache.kt`; `SingleFlight` e `InvalidationTracker` de `InternalApi.kt` | Implementar en su versión simple | 2 |
 | `L2Store` e `InvalidationBus` de `Spi.kt` | Pasan a internos, sin `deleteByPrefix` | 4 y 5 |
@@ -291,3 +358,192 @@ De ellas, AT-K05, AT-C02 e INV-I1b tienen los defectos que encontró la auditor�
 | Los 35 `PLAN-DEFECT` | Ver abajo |
 
 **Defectos abiertos del plan anterior:** los nueve pendientes (003, 004, 012, 014, 015, 024, 026, 027 y los supuestos de 006) y las notas (a) a (e) del último estado se cierran sin decisión, porque desaparece lo que discutían. Solo dos dejan algo vigente: 006 queda resuelto en §2 (las claves usan `toString()`), y 012 en la tarea 7 (la fachada Java envuelve una caché ya creada).
+
+## 7. Detalle de las tareas
+
+Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita para extraer cada apartado. **Antes de empezar cualquiera, leer §1 a §4 de `PLAN.md` y `CLAUDE.md`**: el contrato está allí y aquí no se repite.
+
+### Task 1: Limpieza
+
+**Objetivo:** dejar un único módulo que compila y sin restos del plan anterior. No implementa ninguna función de la caché.
+
+**Pasos**
+1. En §4, marcar A, B, C, D, F y H como decididas por el mantenedor, con la fecha del día.
+2. Renombrar `smart-cache-core` a `smart-cache` con `git mv`. Quitar los demás módulos de `settings.gradle.kts` y del disco.
+3. Borrar lo listado en §6, «Se elimina», y los esqueletos de «Se adapta». En el módulo quedan `SmartCacheException` y `LoadTimeoutException` como código, y `assertThrowsSuspend` y `UserDto` en `src/test`, con una prueba mínima de cada utilidad que quede.
+4. Dependencias, en el catálogo: Caffeine 3.3.1, `kotlinx-serialization-protobuf` 1.11.0, `protobuf-java` 4.36.2, `kotlinx-coroutines-core-jvm` 1.11.0 y GLIDE 2.6.0, más las de pruebas. Caffeine, kotlinx y GLIDE van como `implementation`; `protobuf-java`, como `compileOnly` y `testImplementation`. El plugin de serialización de Kotlin se aplica solo para compilar pruebas.
+5. Verificación de dependencias (decisión D), en la raíz y en `build-logic`: regenerar con `--write-verification-metadata sha256`, `verify-signatures` en `false`, sin claves ni llaveros. Adaptar `check-gradle-verification.sh`, su prueba y el ADR-027. Comprobar las sumas de las dependencias nuevas contra las que publica Maven Central.
+6. Convención de Kotlin: quitar pruebas en rojo, `testFixtures`, `integrationTest` y `acceptanceTest`. `checkKotlinAbi` pasa a formar parte de `check`.
+7. `build-logic`: conservar `AtOs02`, `AtOs08`, `AtOs09`, `AtOs10` y `AtM09`, adaptadas a un módulo, y borrar el resto con sus reglas.
+8. CI: `build` con JDK 11, 17 y 21; pruebas de `build-logic` y scripts dentro del job `ci`; ejecución en PR y en `push` a `develop`. Se mantienen `codeql` y `dependency-review`, las acciones fijadas por SHA y los permisos mínimos.
+9. Documentos: actualizar los de «Se adapta». La plantilla de PR refleja los criterios de §5. `SECURITY.md` apunta a §3.4. Añadir `.kotlin/` a `.gitignore`. Quitar la nota inicial de `PLAN.md` sobre controles en rojo.
+
+**Terminada cuando**
+- `./gradlew clean build`, `./gradlew -p build-logic cleanTest test`, `scripts/check-*.sh` y `scripts/test/*.sh` pasan.
+- `./gradlew projects` muestra un solo módulo y no existe ningún archivo de «Se elimina».
+- `git grep -nE 'TODO\("T-|PLAN-DEFECT|ACCEPTANCE-TESTS|verifyRedIsRed'` solo devuelve líneas de `PLAN.md`, `CLAUDE.md` o los ADR.
+
+**No tocar:** `.claude/`, los archivos ignorados por git y el historial.
+
+### Task 2: API y modo `local`
+
+**Objetivo:** una caché en memoria utilizable, con el contrato definitivo.
+
+**Archivos:** `SmartCaches.kt`, `SmartCache.kt`, `CacheOptions.kt` y, en `internal/`, `LocalCache.kt` (Caffeine), `SingleFlight.kt`, `Marks.kt` y `DefaultSmartCache.kt`. Se pueden unir si quedan pequeños.
+
+**Detalle**
+- Firmas de §2.2, sin `remote`, `tiered` ni `asAsync`. La función `inline` llama a otra `@PublishedApi internal` que recibe los `KType`.
+- Caffeine con expiración variable por entrada (`expireVariably`): las tareas 5 y 6 guardan con vencimientos distintos. El `Ticker`, el *dispatcher* y los puntos de control de las pruebas entran por un constructor `internal`.
+- La carga corre en un *scope* propio con `SupervisorJob`, que `close()` cancela.
+- `loadTimeout` se convierte en `LoadTimeoutException` antes de llegar a quien espera: `TimeoutCancellationException` parecería una cancelación suya.
+- `write` invalida dentro de `NonCancellable`. Si la escritura falla y la invalidación también, el segundo error se añade con `addSuppressed`.
+- `localTtl` y `outageTtl` se rechazan en `local`.
+
+**Pruebas**
+- Un `get` sin dato consulta la fuente y el siguiente no. 1 000 lecturas simultáneas de una clave hacen una sola carga.
+- `null` y excepción de la fuente no se guardan, y el siguiente `get` vuelve a consultarla.
+- Vence `loadTimeout`: todos reciben `LoadTimeoutException` y la clave queda libre.
+- Cancelar a uno de los que esperan no afecta al resto ni a la carga.
+- Expira al cumplirse `ttl` y no antes. Se respeta `maxEntries`.
+- Un `invalidate` durante la carga impide guardar. Una lectura posterior al `invalidate` no se une a la carga anterior.
+- `write` ejecuta la escritura una vez, devuelve su resultado e invalida todas sus claves si termina bien, falla o se cancela. Conserva el error original.
+- `put` durante una carga gana a la carga.
+- Claves: los cuatro tipos directos, una compuesta con `key`, y rechazo sin ella.
+- Se rechazan opciones, nombres y nombres repetidos inválidos. `close()` repetido y uso posterior.
+
+**Terminada cuando** pasan las pruebas y `./gradlew build`, y el volcado ABI coincide con §2.2.
+
+### Task 3: Protobuf automático
+
+**Objetivo:** convertir valores a bytes y al revés sin que el usuario escriba un códec (§2.1).
+
+**Archivos:** `internal/ValueCodec.kt`.
+
+**Detalle**
+- Una función `internal` recibe el `KType` y devuelve el códec, o lanza `IllegalArgumentException` con las dos opciones válidas y el nombre del tipo.
+- Orden: `String` y `ByteArray`; clase de `protoc` (`MessageLite`, con el *parser* de `getDefaultInstance`); serializador de kotlinx.
+- `protobuf-java` puede no estar en la aplicación: se detecta sin provocar `NoClassDefFoundError`.
+- Todavía no se conecta a ninguna caché: lo hace la tarea 4. `local` nunca lo usa.
+
+**Pruebas**
+- Ida y vuelta de cada tipo de la tabla de §2.1, de `List<User>` y de una clase con propiedad nulable. Como clase de `protoc` sirve `Timestamp`, incluida en `protobuf-java`.
+- Un campo nuevo con valor por defecto se lee en ambos sentidos.
+- Se rechaza un tipo no admitido. Bytes ilegibles producen un error que no contiene los bytes.
+- Funciona sin `protobuf-java` en el *classpath*.
+
+**Terminada cuando** pasan las pruebas y `./gradlew build`.
+
+### Task 4: Modo `remote`
+
+**Objetivo:** guardar en Valkey, sin memoria local.
+
+**Archivos:** `ValkeyConfig.kt` y, en `internal/`, `L2Store.kt` (puerto), `GlideL2Store.kt` (único archivo que usa GLIDE hasta la tarea 5). En pruebas, un `L2Store` en memoria con fallos programables.
+
+**Detalle**
+- Puerto: leer, escribir con TTL y con o sin `NX`, borrar y cerrar. Todo `suspend`.
+- *Standalone* y cluster según `cluster`. TLS activo salvo `tls = false`. El cliente se crea al llamar a `remote`.
+- Comportamiento provisional hasta la tarea 6: si Valkey falla al arrancar, se lanza `SmartCacheException`; si falla al leer o al guardar una carga, se usa la fuente; si falla en `put`, `invalidate` o `write`, se lanza `SmartCacheException` después de intentarlo.
+- Un tipo no admitido por §2.1 se rechaza al crear la caché.
+- `valkeyTest`: tarea de Gradle con su propio *source set*, fuera de `check`. Las pruebas arrancan y paran procesos `valkey-server` en puertos libres de `127.0.0.1` y directorios temporales: uno solo y un cluster de tres primarios (con `valkey-cli --cluster create`). El ejecutable sale del `PATH` o de `VALKEY_SERVER`. Se cierran siempre, también si la prueba falla.
+- CI: job `valkey` con JDK 21 y Valkey 9.2.1, obtenido de la imagen oficial fijada por *digest*. Se añade a `needs` del job `ci`.
+
+**Pruebas**
+- Con dobles: carga una vez y la segunda lectura sale de L2; `NX` que encuentra otro valor devuelve lo cargado y no lo pisa; bytes ilegibles se recargan y se sobrescriben; un valor que no se puede codificar se devuelve sin guardarse; formato exacto de la clave en Valkey.
+- Con Valkey real, solo y en cluster: escribir, leer, `NX`, vencimiento y borrado. Dos instancias comparten el dato.
+- `toString()` de `ValkeyConfig`, los logs y las excepciones no muestran la contraseña, tampoco con una errónea.
+- Crear una caché `local` no carga la clase `BaseClient`.
+
+**Terminada cuando** pasan `./gradlew build` y `./gradlew valkeyTest`.
+
+### Task 5: Modo `tiered` con pub/sub
+
+**Objetivo:** L1 y L2 juntos, con aviso a las demás instancias.
+
+**Archivos:** en `internal/`, `InvalidationBus.kt` (puerto), `GlideInvalidationBus.kt` e `InvalidationMessage.kt`. En pruebas, un bus en memoria que permite perder, retrasar y duplicar mensajes.
+
+**Detalle**
+- Canal y mensaje de §3. Al leerlo se separa en tres partes como máximo: la clave puede contener saltos de línea.
+- `originId` es un UUID por cada `SmartCaches`. Un solo canal para todas sus cachés.
+- Se usa *callback*, nunca *polling*. Comprobar en GLIDE 2.6.0 si un mismo cliente puede suscribirse y enviar comandos; si no, dos clientes.
+- `tiered` no termina de arrancar hasta tener la suscripción activa.
+- Se avisa después de escribir o borrar en L2. Un fallo al avisar se registra y no hace fallar la operación.
+- L1 guarda con `localTtl`.
+
+**Pruebas**
+- Con dobles: un `write` o `invalidate` en A borra L2 y la L1 de A y de B, y el siguiente `get` en B consulta la fuente. `put` en A hace que B lea el valor nuevo.
+- Se ignora un aviso propio, mal formado o de una caché desconocida. Uno duplicado no hace daño.
+- Un aviso durante la carga impide guardar en L1, forzado con un punto de control en cada paso de §3.
+- Un aviso perdido deja el dato viejo como máximo `localTtl`.
+- Dos `put` simultáneos no dejan en L1 un valor distinto del de L2.
+- Con Valkey real, solo y en cluster: dos instancias; y siguen recibiendo avisos después de `CLIENT KILL TYPE pubsub`.
+
+**Terminada cuando** pasan `./gradlew build` y `./gradlew valkeyTest`.
+
+### Task 6: Valkey caído
+
+**Objetivo:** el comportamiento de §3.2, en `tiered` y `remote`. Sustituye al provisional de la tarea 4.
+
+**Archivos:** en `internal/`, `OutageMode.kt` (estado, claves pendientes y recuperación) y su uso en `DefaultSmartCache.kt`.
+
+**Detalle**
+- Un estado por cada `SmartCaches`, compartido por sus cachés. Las pendientes son un conjunto de (caché, clave).
+- Entran en modo caído los errores de conexión y los vencimientos. Un error de datos o de permisos no: se registra y se trata como fallo de esa operación.
+- Anotar una pendiente y pasar a modo normal usan el mismo cerrojo. No se llama a Valkey ni a la fuente con el cerrojo tomado.
+- Un `put`, `invalidate` o `write` cuya orden a L2 vence queda pendiente: pudo aplicarse o no.
+- Arranque con Valkey parado: se entra en modo caído y se sigue intentando conectar. Una contraseña o configuración errónea lanza. Comprobar que GLIDE los distingue; si no, parar y consultar a Edgar.
+- Un único aviso en el log al entrar y otro al salir.
+
+**Pruebas**
+- Con dobles y tiempo virtual: `tiered` lee y escribe en memoria, y vence en `outageTtl`. Lo que ya estaba en L1 conserva `localTtl`.
+- En modo caído no se llama a Valkey salvo la prueba cada 5 s.
+- Al volver: se borran las pendientes de L2, se avisa y se vacía L1, en ese orden. El siguiente `get` consulta la fuente.
+- Una carga iniciada durante la caída no guarda nada después. Un `write` en cada paso de la recuperación no pierde su clave.
+- Si falla la recuperación, sigue caído y conserva las pendientes. Al pasar de 100 000, avisa en el log y no crece.
+- `remote` sin `outageTtl` va siempre a la fuente con carga única; con él, se comporta como `tiered`.
+- Con Valkey real: parar y arrancar el servidor con dos instancias, y arrancar la aplicación con el servidor parado.
+
+**Terminada cuando** pasan `./gradlew build` y `./gradlew valkeyTest`, y no queda ninguna mención al comportamiento provisional.
+
+### Task 7: Fachada Java
+
+**Objetivo:** usar todo desde Java sin tipos de Kotlin.
+
+**Archivos:** `SmartCachesAsync.kt`, `SmartCacheAsync.kt` y `CacheOptions.kt`, en el mismo paquete que el resto y con las firmas de §2.2.
+
+**Detalle**
+- Envuelve `SmartCaches` y no repite lógica. Los `Class<K>` y `Class<V>` se convierten en `KType`.
+- El error llega como causa de `CompletionException`, sin `CancellationException` inventadas.
+- Los `Duration` de Kotlin y los constructores que Java no puede usar quedan ocultos con `@JvmSynthetic`.
+
+**Pruebas** (escritas en Java, en `src/test/java`)
+- Los ejemplos Java de §2, en los tres modos con dobles.
+- La excepción de la fuente llega como causa. Una fuente que lanza antes de devolver el `CompletionStage` se trata igual.
+- Cancelar el futuro de un `get` no cancela la carga compartida. Cancelar un `write` invalida igualmente.
+- Clase generada por `protoc` en `remote`. Un POJO se rechaza en `remote` y se acepta en `local`.
+
+**Terminada cuando** pasan `./gradlew build` y las pruebas con JDK 11, 17 y 21.
+
+### Task 8: README y ejemplos
+
+**Objetivo:** que alguien empiece en cinco minutos.
+
+**Detalle**
+- README en inglés: qué es, instalación, un ejemplo por modo en Kotlin y en Java, `write` frente a `invalidate`, qué ocurre con Valkey caído, garantías de §3.3 y riesgos de §3.4 en lenguaje claro, y cómo evolucionar una clase guardada.
+- Comparación breve con JetCache, Redisson y la caché de cliente de GLIDE. Cada dato se comprueba en su documentación oficial ese día y la enlaza. Los dominios nuevos se añaden a `allowed-doc-hosts.txt`.
+- Los ejemplos viven en `src/test` como pruebas; una comprobación asegura que el texto del README coincide con ellos.
+- Decir que `kotlinx-serialization-protobuf` es experimental según su documentación.
+
+**Terminada cuando** los ejemplos se ejecutan en `./gradlew build` y pasan `check-oss-docs.sh` y las pruebas de `build-logic`.
+
+### Task 9: Publicación 0.1.0
+
+**Objetivo:** dejar lista la versión. **Publicar, hacer público el repositorio y crear la etiqueta los hace Edgar.**
+
+**Preparación por el agente, en la rama**
+- `maven-publish` y `signing` con las credenciales fuera del repositorio. POM con licencia, SCM y desarrollador con dirección *noreply*. JAR de fuentes y de documentación.
+- Revisar las versiones de GLIDE, Kotlin y kotlinx, y proponer cambios si hay arreglos relevantes.
+- Contrastar la identidad de los firmantes de las dependencias de ejecución, pendiente desde el ADR-032.
+- Publicar en un repositorio local y usarlo desde un proyecto externo limpio, en Kotlin y en Java, en los tres modos.
+- `CHANGELOG.md` y una lista de pasos manuales para Edgar: repositorio público, protección de `main` y comprobaciones pendientes del ADR-031, claves, publicación y etiqueta.
+
+**Terminada cuando** el proyecto externo funciona con la versión local y Edgar tiene la lista. Después de publicar, se repite con la versión de Maven Central.
