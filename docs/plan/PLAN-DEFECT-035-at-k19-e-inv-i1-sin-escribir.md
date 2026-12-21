@@ -53,5 +53,14 @@ Escritas en T-R.2c1 mientras tanto: AT-K05, AT-K06, AT-K07, AT-K14 e INV-I6.
 
 ## Estado
 
-Pendiente de decisión del mantenedor, 2026-12-20. Ninguna opción está decidida. No se han cambiado ni PLAN.md ni ACCEPTANCE-TESTS.md por
-este defecto; las filas AT-K19 e INV-I1 quedan como están hasta que el mantenedor elija.
+Resuelto (opción A en los puntos 1 y 2) por el mantenedor, 2026-12-20.
+
+- **Punto 1 (dueña), opción A.** AT-K19 e INV-I1 pasan a T-5.3. Cambian: la columna `Pruebas` de T-5.2b (se quitan) y de T-5.3 (se
+  añaden) en PLAN §11; la dueña en ACCEPTANCE-TESTS.md; TRACEABILITY.md (§2 y §3). Como T-5.3 no tenía red propia, la prueba roja de
+  ambas (la escritura en T-R.2c1) se mueve a la fila de T-R.2c2 (regla 4 de `check-traceability.sh`: una sola fila T-R.2 por prueba).
+  La aserción no cambia. Las pruebas no se escriben en este cambio.
+- **Punto 2 (momento de `Pause`), opción A.** `FaultRule.Pause` sobre `get` suspende después de aplicar la operación; el resultado
+  queda retenido hasta `Resume`. Reflejado en PLAN §11.2, en el KDoc de `FaultRule.Pause` y en PLAN-DEFECT-032 (addendum). Para `set`,
+  `delete` y `deleteByPrefix` no hay decisión.
+
+INV-I1b e INV-I4b se tratan en PLAN-DEFECT-033 y PLAN-DEFECT-032. Este defecto no cambia nada sobre ellas.

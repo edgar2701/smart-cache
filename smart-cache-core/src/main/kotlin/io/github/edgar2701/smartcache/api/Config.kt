@@ -90,7 +90,11 @@ public class TtlOnlyManagerConfig private constructor() {
  */
 public class SmartCacheSettings private constructor() {
     public companion object {
-        /** Camino feliz (PLAN §5.5): lee la ruta de `SMARTCACHE_CONFIG` del entorno del proceso. */
+        /**
+         * Camino feliz (PLAN §5.5, DM-44): lee la ruta de `SMARTCACHE_CONFIG` del entorno del proceso (PLAN-DEFECT-033, punto 2,
+         * opción A). Si la variable no está definida, lanza `IllegalArgumentException` que nombra `SMARTCACHE_CONFIG`. Si la variable
+         * está definida pero el archivo no existe, lanza la misma `IllegalArgumentException`, sin mostrar la ruta.
+         */
         public fun load(): SmartCacheSettings = TODO("T-5.1")
 
         /**

@@ -70,3 +70,12 @@ decidido el mantenedor. INV-I4b no se escribe ni se desbloquea en este cambio.
 Pendiente de escritura (T-R.2c1 y T-5.2b): AT-K19 e INV-I1 quedan desbloqueadas por 030 y 032, y se escriben en su tarea.
 INV-I1b depende además de PLAN-DEFECT-033 (suspensión de `Hook`). AT-D13 y AT-D21 (T-R.2c2) pueden usar `Hook` y `Pause` con
 el mismo filtro.
+
+## Addendum (2026-12-20, PLAN-DEFECT-035, punto 2)
+
+Por el mantenedor (PLAN-DEFECT-035, opción A): `FaultRule.Pause` sobre `get` suspende **después** de aplicar la operación; el resultado
+de L2 queda retenido hasta `Resume`. Así la lectura de B ya tiene el valor viejo de L2 cuando queda pausada, como exigen AT-K19 e INV-I1.
+Para `set`, `delete` y `deleteByPrefix` no hay decisión. El KDoc de `FaultRule.Pause` y PLAN §11.2 lo reflejan.
+
+Addendum (PLAN-DEFECT-033, punto 1): `FaultRule.Hook` pasa a `action: suspend () -> Unit` (opción B). El gancho de INV-I1b y los de
+AT-D13 y AT-D21 pueden publicar una invalidación desde la acción.

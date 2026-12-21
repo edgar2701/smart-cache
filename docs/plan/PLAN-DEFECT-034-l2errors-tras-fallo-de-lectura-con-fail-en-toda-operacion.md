@@ -46,5 +46,7 @@ falla y quiere contar ambos eventos. En cualquier caso, la fila ACCEPTANCE-TESTS
 
 ## Estado
 
-Pendiente de decisión del mantenedor (2026-12-20). AT-D01 no se escribe hasta que se elija una opción y se refleje en la fila de
-ACCEPTANCE-TESTS.md y en PLAN-DEFECT-029 si corresponde.
+Resuelto (opción A) por el mantenedor, 2026-12-20. `Fail` se mantiene sobre toda operación de L2 (PLAN-DEFECT-029). La fila de AT-D01
+en ACCEPTANCE-TESTS.md pasa a: exactamente un `L2Error` con `operation = GET` en la lectura y `l2Errors` = 2 tras ella (GET y SET de la
+escritura posterior a la carga). AT-D01 se escribe en rojo en `smart-cache-core/src/acceptanceTest/.../AtD01FailOpenReadRedTest.kt`
+(T-R.2c1). Anotado en PLAN-DEFECT-029.

@@ -53,9 +53,9 @@ public final class io/github/edgar2701/smartcache/testkit/FaultRule$Fail : io/gi
 }
 
 public final class io/github/edgar2701/smartcache/testkit/FaultRule$Hook : io/github/edgar2701/smartcache/testkit/FaultRule {
-	public fun <init> (Lio/github/edgar2701/smartcache/api/L2Operation;Lkotlin/jvm/functions/Function0;)V
-	public synthetic fun <init> (Lio/github/edgar2701/smartcache/api/L2Operation;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun getAction ()Lkotlin/jvm/functions/Function0;
+	public fun <init> (Lio/github/edgar2701/smartcache/api/L2Operation;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lio/github/edgar2701/smartcache/api/L2Operation;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAction ()Lkotlin/jvm/functions/Function1;
 	public final fun getOperation ()Lio/github/edgar2701/smartcache/api/L2Operation;
 }
 

@@ -83,8 +83,10 @@ public sealed interface FaultRule {
 
     /**
      * Suspende la entrega (bus) o las operaciones de L2 que coinciden con los filtros, hasta [Resume]. Un filtro `null` no filtra.
-     * En `FaultyL2Store` la operación queda suspendida como corrutina, sin bloquear hilos (PLAN-DEFECT-032). En `FaultyBus` no
-     * hay filtros: pausa la entrega (PLAN-DEFECT-004).
+     * En `FaultyL2Store` la operación queda suspendida como corrutina, sin bloquear hilos (PLAN-DEFECT-032). Con `get`, la suspensión
+     * ocurre **después** de aplicar la operación: el resultado de L2 queda retenido hasta [Resume] (PLAN-DEFECT-035, punto 2, opción A).
+     * Para `set`, `delete` y `deleteByPrefix` el momento de la suspensión no está fijado. En `FaultyBus` no hay filtros: pausa la
+     * entrega (PLAN-DEFECT-004).
      */
     public data class Pause(
         public val operation: L2Operation? = null,
@@ -107,12 +109,13 @@ public sealed interface FaultRule {
 
     /**
      * `action` se ejecuta antes de entregar el mensaje (bus, PLAN-DEFECT-004). En `FaultyL2Store`, se ejecuta antes de aplicar la
-     * operación que coincide con `operation` (`null` = todas), PLAN-DEFECT-032. La acción no suspende: es la firma del Anexo A;
-     * si debe poder suspender, PLAN-DEFECT-033.
+     * operación que coincide con `operation` (`null` = todas), PLAN-DEFECT-032, dentro de la corrutina de esa operación.
+     * La acción es `suspend` (PLAN-DEFECT-033, punto 1, opción B): puede llamar a `InvalidationBus.publish` o a `manager.invalidate`
+     * para entregar una invalidación desde el gancho.
      */
     public class Hook(
         public val operation: L2Operation? = null,
-        public val action: () -> Unit,
+        public val action: suspend () -> Unit,
     ) : FaultRule
 }
 

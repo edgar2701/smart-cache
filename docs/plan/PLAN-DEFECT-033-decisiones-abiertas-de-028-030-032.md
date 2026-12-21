@@ -62,5 +62,22 @@ para no cambiar la firma normativa de §5.2.
 
 ## Estado
 
-Abierto, 2026-12-20. Ninguna opción está decidida. Lo aplicado mientras tanto: el punto 1 mantiene la firma del Anexo A (`() -> Unit`);
-el punto 2 solo tiene `TODO("T-5.1")` en el esqueleto; el punto 3 está en el builder (opción A, provisional).
+Resuelto (punto 1: opción B; punto 2: opción A; punto 3: opción A) por el mantenedor, 2026-12-20.
+
+- **Punto 1 (`Hook`): opción B.** La recomendación era condicional: A si la invalidación desde el gancho puede entregarse sin suspender,
+  y B si no. Comprobado con las firmas del Anexo A:
+  - El SPI sí tiene un punto de entrega no suspendido: `BusListener.onMessage` es `fun` («sin bloquear», PLAN §5.6), y el coordinador
+    recibe con `onBusMessage(bytes)`, que tampoco suspende.
+  - Pero el testkit no expone ese punto a una prueba. `InMemoryBusHub.newBus()` solo entrega dentro de `InvalidationBus.publish`, que es
+    `suspend`. `FaultyBus.addRule(InjectPayload)` sustituye el payload de un mensaje que ya está en tránsito; no origina una entrega. Y
+    `InvalidationPublisher.enqueue` no es accesible desde el manager ni desde `internalOverrides`.
+  - Hacer posible una entrega no suspendida exigiría un símbolo nuevo del Anexo A (un *handle* del suscriptor o un método del hub), es
+    decir, un cambio fuera de las firmas sin cambio. Por eso se aplica B.
+  - Cambios de B: `FaultRule.Hook(operation, action: suspend () -> Unit)` en PLAN §11.2 (fila `FaultyL2Store`, `FaultyBus`, `FaultRule`),
+    en `TestkitApi.kt` (KDoc y firma), en `smart-cache-testkit/api/smart-cache-testkit.api` (regenerado) y en las pruebas que lo usan:
+    `UtFaultyRedTest` (`FaultRule.Hook { ... }`, sin cambios de texto) e `InvI1bBetweenTicketAndPutRedTest` (nueva).
+- **Punto 2 (`SMARTCACHE_CONFIG`): opción A.** `SmartCacheSettings.load()` lanza `IllegalArgumentException` que nombra `SMARTCACHE_CONFIG` si
+  la variable no está definida, y la misma excepción sin mostrar la ruta si el archivo no existe. Reflejado en PLAN §11.2 (fila
+  `SmartCacheSettings`) y en el KDoc de `SmartCacheSettings.load()` (`Config.kt`). La sobrecarga con `path` no cambia.
+- **Punto 3 (entrada de `ManagerTestHooks`): opción A.** Sin cambios de código. La entrada es `PubSubManagerConfig.Builder.testHooks`, y
+  PLAN §11.2 la marca como confirmada.

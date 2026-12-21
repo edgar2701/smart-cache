@@ -51,3 +51,10 @@ ampliación consta en PLAN.md §11.2 (fila `FaultyL2Store`, `FaultyBus`, `FaultR
 `smart-cache-testkit/src/main/kotlin/io/github/edgar2701/smartcache/testkit/TestkitApi.kt`. La firma de `Fail` no cambia.
 
 Pendiente: escribir AT-D01, AT-D12 e INV-I8 con esta regla (T-R.2c1 y T-5.2a; no se escriben en este cambio).
+
+## Addendum (2026-12-20, PLAN-DEFECT-034)
+
+Con `Fail` sobre toda operación, AT-D01 provoca dos fallos de L2 en una sola lectura: el `GET` de la lectura y el `SET` de la
+escritura posterior a la carga. Por el mantenedor (PLAN-DEFECT-034, opción A), la fila de AT-D01 en ACCEPTANCE-TESTS.md pasa a
+`l2Errors` = 2 tras la lectura, con exactamente un `L2Error` con `operation = GET`. La regla `Fail` no cambia. AT-D01 se escribe en
+rojo en `AtD01FailOpenReadRedTest.kt` (T-R.2c1).
