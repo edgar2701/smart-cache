@@ -16,7 +16,9 @@ Una librería de caché para Kotlin y Java con una sola API y tres modos:
 
 Los valores se guardan en Valkey como protobuf. Quien usa la librería no escribe ningún códec.
 
-**Fuera de la primera versión:** degradación del canal, detección de huecos y latidos, cortacircuitos configurable (§3.2 usa una regla fija), compresión, métricas y eventos, otros formatos (JSON, Jackson), perfiles, caché de ausencias, `invalidateAll`, TTL por entrada, límite por peso, archivo de configuración, BOM y testkit publicado. Una idea nueva se anota en un issue; no entra en este plan.
+**Fuera de la primera versión:** degradación del canal, detección de huecos y latidos, cortacircuitos configurable (§3.2 usa una regla fija), compresión, métricas, contadores y eventos, *lock* distribuido, precarga, otros formatos (JSON, Jackson), perfiles, caché de ausencias, `invalidateAll`, TTL por entrada, límite por peso, archivo de configuración, BOM y testkit publicado. Una idea nueva se anota en un issue; no entra en este plan.
+
+**Límite de tráfico: lo pone el gateway**, no la librería (decidido por el mantenedor, 2026-12-21). La carga única por clave protege la fuente de lecturas simultáneas del mismo dato en una instancia. No la protege de muchas claves inexistentes: como `null` no se guarda, cada petición llega a la fuente.
 
 ## 2. API
 
