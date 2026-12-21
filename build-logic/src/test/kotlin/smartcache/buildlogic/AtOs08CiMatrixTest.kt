@@ -10,7 +10,20 @@ import java.io.File
 // AT-OS08 ciMatrixCoversSupportedJdks. ci.yml ejecuta el build en JDK 11, 17 y 21; el job agregador `ci` tiene `needs`
 // sobre todos los jobs requeridos, y se ejecuta en pull requests y en push a `develop`.
 
-private val CI_TRIGGERS = Regex("""(?m)^on:\n  pull_request:\n  push:\n    branches: \[develop]$""")
+/**
+ * Disparadores del workflow: pull_request y push a develop. Tolera el formato YAML: se toma el bloque `on:` (hasta la
+ * siguiente clave de primer nivel) y se normalizan espacios, comillas, corchetes, comas y guiones de lista.
+ */
+private object CI_TRIGGERS {
+    private val PUSH_TO_DEVELOP = Regex("""\bpush:?\s+branches:?(\s+[\w/*.]+)*?\s+develop\b""")
+
+    fun containsMatchIn(text: String): Boolean {
+        val lines = ("\n" + text).substringAfter("\non:", missingDelimiterValue = "").lines()
+        val block = (listOf(lines.first()) + lines.drop(1).takeWhile { it.isEmpty() || it[0].isWhitespace() }).joinToString("\n")
+        val normalized = block.replace(Regex("""['"\[\],\-]|\s+"""), " ").replace(Regex("""\s+"""), " ")
+        return normalized.contains("pull_request") && PUSH_TO_DEVELOP.containsMatchIn(normalized)
+    }
+}
 private val REQUIRED_CI_NEEDS = listOf("build", "codeql", "dependency-review")
 
 @Tag("AT-OS08")
@@ -43,6 +56,13 @@ class AtOs08CiMatrixTest {
         """.trimIndent()
         assertEquals(listOf(11, 17), WorkflowRules.matrixJdks(sinJdk21, "build"))
         assertTrue(!WorkflowRules.needsOf(sinJdk21, "ci").containsAll(REQUIRED_CI_NEEDS))
+    }
+
+    // POS: formato YAML equivalente (comillas, rama en lista de bloque, orden distinto).
+    @Test
+    fun ciMatrixCoversSupportedJdks_posFormatoAlternativo() {
+        val alternativo = "on:\n  push:\n    branches:\n      - 'develop'\n  pull_request:\npermissions:\n"
+        assertTrue(CI_TRIGGERS.containsMatchIn(alternativo))
     }
 
     // NEG: un workflow que solo se ejecuta en pull_request no cumple.
