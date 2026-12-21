@@ -21,8 +21,9 @@ import kotlin.time.Duration.Companion.seconds
 // AT-K06 (ACCEPTANCE-TESTS.md, dueña T-5.2b; PLAN §6.3 `get(key, loader)` (`inFlightLoads`, `cacheScope.async`) y §9.4, tiempo
 // virtual). Prueba en rojo, de nivel A (source set acceptanceTest).
 // Primera llamada que falla: `ManagerHarness(this)`, que construye el L2 en memoria (stub de T-3.2) fuera de toda aserción.
-// Desviaciones: el número de llamadores es `TestConstants.TEST_CALLER_COUNT`; el llamador tardío entra a mitad de la carga, con el
-// tiempo avanzado con `harness.advance`. La precondición «se une a la carga en vuelo» se comprueba con sus sondas.
+// Desviaciones: hay `TestConstants.TEST_CALLER_COUNT` llamadores tempranos más uno tardío (ACCEPTANCE-TESTS.md: «otra se une a mitad
+// de la carga»); el tardío entra a mitad de la carga, con el tiempo avanzado con `harness.advance`. La precondición «se une a la
+// carga en vuelo» se comprueba con sus sondas.
 @OptIn(InternalSmartCacheApi::class, ExperimentalCoroutinesApi::class)
 @Suppress("ktlint:standard:function-naming")
 class AtK06SingleFlightRedTest {
@@ -44,7 +45,7 @@ class AtK06SingleFlightRedTest {
                     SOURCE_VALUE
                 }
 
-                val earlyCallers = List(TestConstants.TEST_CALLER_COUNT - 1) { async { users.get(KEY, source) } }
+                val earlyCallers = List(TestConstants.TEST_CALLER_COUNT) { async { users.get(KEY, source) } }
                 runCurrent()
                 assertEquals(1, sourceCalls.get(), "el primer llamador inicia la carga")
                 assertEquals(1, manager.internalOverrides.inFlightLoadCount(), "los demás llamadores se unen a la carga en vuelo")
@@ -58,7 +59,11 @@ class AtK06SingleFlightRedTest {
                 harness.advance(SOURCE_DELAY / 2)
                 val results = (earlyCallers + lateCaller).awaitAll()
                 assertEquals(1, sourceCalls.get(), "la fuente se invoca una sola vez")
-                assertEquals(List(TestConstants.TEST_CALLER_COUNT) { SOURCE_VALUE }, results, "todos los llamadores reciben el mismo valor")
+                assertEquals(
+                    List(TestConstants.TEST_CALLER_COUNT + 1) { SOURCE_VALUE },
+                    results,
+                    "todos los llamadores (tempranos y tardío) reciben el mismo valor",
+                )
                 assertEquals(0, manager.internalOverrides.inFlightLoadCount(), "al terminar no queda entrada en single-flight")
             } finally {
                 manager.close()

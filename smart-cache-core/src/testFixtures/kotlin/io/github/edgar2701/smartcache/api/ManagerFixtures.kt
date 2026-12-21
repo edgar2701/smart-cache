@@ -34,7 +34,8 @@ import kotlin.time.Duration
 // Dobles de cierre: las pruebas envuelven el L2 y el bus con `object : L2Store by ...` para contar `close()` sin tocar la fábrica.
 // Ampliación de T-R.2c1 (grupo B, T-5.2a): `l2KeyOf`, `envelopeBytes`, `IdentityStringKeyCodec` y las constantes de sobre. Son
 // solo datos de prueba: el sobre se escribe según PLAN §7.2 y la clave de L2 según §7.1, para sembrar L2 sin usar `put` (que es de T-5.3).
-// La codificación de `KeyCodecs.string()` no está fijada en §5.4, así que las pruebas usan `IdentityStringKeyCodec` explícito.
+// Varias pruebas usan `KeyCodecs.string()` (p. ej. AT-C03 e INV-I8, que también usa `l2KeyOf`); la mayoría de las que siembran
+// sobres con `l2KeyOf` usan `IdentityStringKeyCodec` explícito, porque la codificación de `KeyCodecs.string()` no está fijada en §5.4.
 
 /** Prefijo de clave de las pruebas de manager (ACCEPTANCE-TESTS.md, convenciones: `keyPrefix = "test"`). */
 public const val MANAGER_TEST_KEY_PREFIX: String = "test"

@@ -20,7 +20,7 @@ import kotlin.time.Duration.Companion.seconds
 
 // AT-K08 (ACCEPTANCE-TESTS.md, dueña T-5.2b; PLAN §6.4 «Excepción del loader: se propaga y no se cachea», §5.1 «Lanza excepción»,
 // §11 T-5.2b). Prueba en rojo, de nivel A (source set acceptanceTest).
-// Primera llamada que falla: `ManagerHarness(this)`, que construye el bus en memoria (stub de T-3.2) fuera de toda aserción.
+// Primera llamada que falla: `ManagerHarness(this)`, que construye el L2 en memoria (stub de T-3.2) fuera de toda aserción.
 // Desviaciones: la fuente es un *loader* lambda con contador (ver AT-K03). Las comprobaciones de «0 entradas» usan las sondas
 // `internalOverrides.l1Contains` / `l1Size` (Anexo A) y la lectura directa de L2. Tras cada fallo se comprueba que las sondas
 // sí detectarían una entrada: al final, una lectura válida deja la clave en L1 y en L2. El manager usa el *dispatcher* de `runTest` (PLAN §9.4, PLAN-DEFECT-030).

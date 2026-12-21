@@ -13,7 +13,7 @@ import kotlin.time.Duration.Companion.seconds
 
 // AT-K03 (ACCEPTANCE-TESTS.md, dueña T-5.2b; PLAN §5.1 «Devuelve null: sin negativeCacheTtl no se cachea», §6.3 `get(key, loader)`,
 // §11 T-5.2b). Prueba en rojo, de nivel A (source set acceptanceTest).
-// Primera llamada que falla: `ManagerHarness(this)`, que construye el bus en memoria (stub de T-3.2) fuera de toda aserción.
+// Primera llamada que falla: `ManagerHarness(this)`, que construye el L2 en memoria (stub de T-3.2) fuera de toda aserción.
 // Desviaciones: la fuente es un *loader* lambda con contador, como en AT-K15/AT-K18, y no `FakeSourceOfTruth`: su semántica de
 // respuestas sucesivas no está fijada (PLAN-DEFECT-010). Se añade un control (una carga no nula sí se escribe en L2) para que la
 // comprobación de «L2 sin clave» no pase en vacío. El manager usa el *dispatcher* de `runTest` (PLAN §9.4, PLAN-DEFECT-030); el resultado no depende del orden de ejecución.

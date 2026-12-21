@@ -15,7 +15,7 @@ import kotlin.time.Duration.Companion.seconds
 // AT-D12 (ACCEPTANCE-TESTS.md, dueña T-5.2a; PLAN §6.4 («get: FAIL_CLOSED lanza L2UnavailableException sin invocar al loader»),
 // §6.3 `readL2OrMiss` (la pasarela relanza con FAIL_CLOSED), PLAN-DEFECT-029 (`Fail` sobre `get`)). Prueba en rojo, de nivel A
 // (source set acceptanceTest).
-// Primera llamada que falla: `ManagerHarness(this)`, que construye el bus en memoria (stub de T-3.2) fuera de toda aserción.
+// Primera llamada que falla: `ManagerHarness(this)`, que construye el L2 en memoria (stub de T-3.2) fuera de toda aserción.
 // El L2 es un `FaultyL2Store` con `FaultRule.Fail`, que lanza `IOException` en `get` sin efecto (PLAN-DEFECT-029).
 // El manager corre en el planificador de `runTest`: `ManagerHarness` inyecta `ManagerTestHooks` (PLAN-DEFECT-030).
 @Suppress("ktlint:standard:function-naming")

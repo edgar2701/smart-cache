@@ -55,8 +55,8 @@ Resuelto (opciones A y C) por el mantenedor, 2026-12-20, con estos matices:
 
 - **A (gancho sobre `set`)**: `FaultRule.Hook(operation: L2Operation? = null, action: () -> Unit)`. En `FaultyL2Store` se ejecuta
   antes de aplicar la operación que coincide con `operation` (`null` = todas); con `set`, después del `isTicketValid` inicial y
-  antes del `SET`. **Pendiente**: si la acción puede suspender, que el archivo 032 indicaba que había que fijar. El Anexo fija
-  `() -> Unit` y no se ha cambiado. Ver PLAN-DEFECT-033.
+  antes del `SET`. La acción es `suspend` desde el addendum de PLAN-DEFECT-033, punto 1 (opción B), y el Anexo A (§11.2) ya lo
+  refleja.
 - **C (pausa)**: `FaultRule.Pause(operation: L2Operation? = null, key: String? = null)`. Suspende como corrutina, hasta `Resume`,
   las operaciones de L2 que coinciden con los filtros. La clave es necesaria para AT-K19 (pausar la lectura de B para `"42"`).
   En el bus, `Pause` no filtra (sin cambio respecto a PLAN-DEFECT-004).
@@ -66,8 +66,8 @@ Resuelto (opciones A y C) por el mantenedor, 2026-12-20, con estos matices:
 
 **INV-I4b: resuelto con E** (ver el bloque siguiente).
 
-Pendiente de escritura (T-R.2c1 y T-5.2b): AT-K19 e INV-I1 quedan desbloqueadas por 030 y 032, y se escriben en su tarea.
-INV-I1b depende además de PLAN-DEFECT-033 (suspensión de `Hook`). AT-D13 y AT-D21 (T-R.2c2) pueden usar `Hook` y `Pause` con
+AT-K19 e INV-I1 se escriben en T-5.3 (T-R.2c2) por PLAN-DEFECT-035.
+INV-I1b: PLAN-DEFECT-033 punto 1 resuelto (opción B, `Hook` suspend). AT-D13 y AT-D21 (T-R.2c2) pueden usar `Hook` y `Pause` con
 el mismo filtro.
 
 Resuelto (E) por el mantenedor, 2026-12-21, para la degradación de INV-I4b (sin símbolos nuevos en el Anexo A):

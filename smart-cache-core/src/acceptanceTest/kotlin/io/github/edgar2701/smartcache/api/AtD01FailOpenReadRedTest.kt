@@ -56,6 +56,11 @@ class AtD01FailOpenReadRedTest {
                 val getErrors = events.filterIsInstance<L2Error>().filter { it.operation == L2Operation.GET }
                 assertEquals(1, getErrors.size, "la lectura fallida emite exactamente un L2Error con operation = GET")
                 assertEquals(
+                    listOf(L2Operation.GET, L2Operation.SET),
+                    events.filterIsInstance<L2Error>().map { it.operation },
+                    "el primer L2Error es GET (la lectura) y el segundo es SET (la escritura posterior a la carga)",
+                )
+                assertEquals(
                     2L,
                     users.stats().l2Errors,
                     "tras la lectura, l2Errors vale 2: el GET de la lectura y el SET de la escritura posterior a la carga",

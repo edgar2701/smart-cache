@@ -5,6 +5,7 @@ import io.github.edgar2701.smartcache.assertThrowsSuspend
 import io.github.edgar2701.smartcache.internal.SmartCacheDefaults
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
@@ -24,9 +25,11 @@ class AtC03DuplicateNameRedTest {
             val manager = harness.newManager()
             val users = manager.cache("users", KeyCodecs.string(), StringCodec())
 
-            assertThrows(IllegalStateException::class.java) {
-                manager.cache("users", KeyCodecs.string(), StringCodec())
-            }
+            val duplicate =
+                assertThrows(IllegalStateException::class.java) {
+                    manager.cache("users", KeyCodecs.string(), StringCodec())
+                }
+            assertTrue(duplicate.message.orEmpty().contains("users"), "el mensaje de nombre duplicado menciona el nombre \"users\"")
             assertThrowsSuspend<IllegalStateException> { users.get("42") }
         }
 }

@@ -48,4 +48,4 @@ Resuelto (opción A) por el mantenedor, 2026-12-20. En ACCEPTANCE-TESTS.md, AT-K
 no cambia. No se añade códec de `UserDto` a core ni al testFixtures, y el Anexo A no cambia. `UserDto` sigue en el testFixtures
 para las pruebas de otros módulos.
 
-Pendiente: escribir AT-K01 y AT-K04 con este contenido (T-R.2c1; no se escriben en este cambio).
+Escritas en el PR #31 (T-R.2c1, en rojo) con este contenido: AT-K01 y AT-K04.

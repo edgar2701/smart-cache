@@ -73,7 +73,7 @@ public class PubSubManagerConfig private constructor() {
 
         public fun failOnBusUnavailable(value: Boolean): Unit = TODO("T-4.6b")
 
-        /** Puntos de inyección de pruebas del manager (PLAN-DEFECT-030). Forma de entrada pendiente de confirmación (PLAN-DEFECT-033). */
+        /** Puntos de inyección de pruebas del manager (PLAN-DEFECT-030; forma de entrada confirmada en PLAN-DEFECT-033, punto 3). */
         @InternalSmartCacheApi
         public fun testHooks(hooks: ManagerTestHooks): Unit = TODO("T-5.1")
     }

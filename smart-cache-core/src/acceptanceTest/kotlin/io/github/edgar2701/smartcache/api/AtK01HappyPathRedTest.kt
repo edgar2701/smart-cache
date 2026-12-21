@@ -12,7 +12,7 @@ import kotlin.time.Duration.Companion.seconds
 
 // AT-K01 (ACCEPTANCE-TESTS.md, dueña T-5.2b; PLAN §5.5 «Camino feliz de core», §6.3 `get(key, loader)`, §11 T-5.2b). Prueba en rojo,
 // de nivel A (source set acceptanceTest). Valores `String` con `StringCodec()`, como el fragmento `snippet` de §5.5 (PLAN-DEFECT-031).
-// Primera llamada que falla: `ManagerHarness(this)`, que construye el bus en memoria (stub de T-3.2) fuera de toda aserción.
+// Primera llamada que falla: `ManagerHarness(this)`, que construye el L2 en memoria (stub de T-3.2) fuera de toda aserción.
 // Fuente: `FakeSourceOfTruth` con una sola respuesta (sin respuestas sucesivas ni `Delay`, cuya semántica no está fijada).
 // El manager corre en el planificador de `runTest`: `ManagerHarness` inyecta `ManagerTestHooks` (PLAN-DEFECT-030).
 @Suppress("ktlint:standard:function-naming")

@@ -12,11 +12,13 @@ import io.github.edgar2701.smartcache.testkit.InMemoryBusHub
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -39,7 +41,10 @@ import kotlin.time.Duration.Companion.seconds
 //   - `MESSAGE_MAX_AGE_MILLIS` no interviene: cada mensaje lleva su `sentAtEpochMillis` del instante en que se publica.
 //   - El tiempo avanza en el reloj virtual y en el planificador a la vez (ver `advanceClockAndScheduler`). Los latidos propios de B
 //     siguen su curso, así que el *watchdog* no degrada por silencio en esos 14 s.
-//   - Se afirma solo L1: `InternalOverrides` no tiene acceso a `isChannelDegraded` (sería una sonda nueva, PLAN-DEFECT-032 opción F).
+//   - Se afirma L1 y, además, lo observable sin sonda nueva: el evento `PopulateSkipped("users", DEGRADED)` (PLAN §6.3: la comprobación
+//     de `isChannelDegraded` precede a la del ticket, así que ese motivo distingue la degradación de un ticket anulado) y
+//     `ManagerStats.degradedTransitions` = 1 y `gapEpisodes` = 3 (PLAN §7). `InternalOverrides` no tiene acceso a `isChannelDegraded`
+//     (sería una sonda nueva, PLAN-DEFECT-032 opción F).
 // El manager es B (un solo manager); el emisor es un bus del mismo `InMemoryBusHub` con reglas de fallo.
 @OptIn(InternalSmartCacheApi::class)
 @Suppress("ktlint:standard:function-naming")
@@ -59,6 +64,7 @@ class InvI4bDegradationBetweenValidationAndPutRedTest {
             val harness = ManagerHarness(this, bus = subscriberBus)
             val faultyL2 = FaultyL2Store(harness.l2Store)
             val hookFired = AtomicBoolean(false)
+            val events = CopyOnWriteArrayList<CacheEvent>()
             faultyL2.addRule(
                 FaultRule.Hook(L2Operation.SET) {
                     hookFired.set(true)
@@ -69,7 +75,11 @@ class InvI4bDegradationBetweenValidationAndPutRedTest {
                     }
                 },
             )
-            val manager = harness.newManager(l2 = faultyL2)
+            val manager =
+                harness.newManager(
+                    l2 = faultyL2,
+                    configure = { addListener(CacheListener { event -> events.add(event) }) },
+                )
             try {
                 manager.start()
                 val users = manager.cache(CACHE_NAME, IdentityStringKeyCodec, StringCodec())
@@ -81,6 +91,12 @@ class InvI4bDegradationBetweenValidationAndPutRedTest {
                     manager.internalOverrides.l1Contains(CACHE_NAME, KEY),
                     "la degradación llegada entre la validación y el put no deja la entrada en L1",
                 )
+                assertTrue(
+                    events.contains(PopulateSkipped(CACHE_NAME, PopulateSkipReason.DEGRADED)),
+                    "la carga no se puebla porque el canal está degradado (PopulateSkipped con motivo DEGRADED)",
+                )
+                assertEquals(1L, manager.stats().degradedTransitions, "una sola transición a DEGRADED por la tormenta de huecos")
+                assertEquals(3L, manager.stats().gapEpisodes, "tres huecos aislados cuentan como tres episodios")
             } finally {
                 manager.close()
             }

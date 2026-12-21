@@ -56,7 +56,7 @@ public fun interface RandomSource {
 /**
  * Puntos de inyección de pruebas del manager (PLAN §9.4, PLAN-DEFECT-030). `dispatcher` es el del *scope* de la caché y del
  * manager (en pruebas, el `StandardTestDispatcher` de `runTest`); los dos relojes y el aleatorio son los de §6.3 y §6.5.
- * Se pasa con `PubSubManagerConfig.Builder.testHooks` (forma de entrada pendiente de confirmación, PLAN-DEFECT-033).
+ * Se pasa con `PubSubManagerConfig.Builder.testHooks` (forma de entrada confirmada en PLAN-DEFECT-033, punto 3).
  */
 @InternalSmartCacheApi
 public class ManagerTestHooks(

@@ -22,7 +22,7 @@ dependencies {
     // Aprobada por el mantenedor el 2026-12-21 (PLAN §15).
     testFixturesImplementation(project(":smart-cache-testkit"))
     // ManagerHarness recibe el TestScope de runTest para usar su dispatcher y su planificador (PLAN §9.4). testFixtures no hereda
-    // las dependencias de test; esta línea solo afecta a la compilación de testFixtures y no entra en runtimeClasspath.
+    // las dependencias de test; esta línea solo sirve para compilar testFixtures (es dependencia de pruebas).
     // Aprobada por el mantenedor el 2026-12-21 (PLAN §15).
     testFixturesImplementation(libs.kotlinx.coroutines.test)
 }

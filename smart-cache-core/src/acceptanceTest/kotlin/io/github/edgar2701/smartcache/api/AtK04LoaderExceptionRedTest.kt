@@ -15,7 +15,7 @@ import kotlin.time.Duration.Companion.seconds
 
 // AT-K04 (ACCEPTANCE-TESTS.md, dueña T-5.2b; PLAN §6.3 `loadAndStore` y `sharedLoad.await()`, §6.4, §11 T-5.2b). Prueba en rojo, de nivel A
 // (source set acceptanceTest). Valores `String` con `StringCodec()` (PLAN-DEFECT-031).
-// Primera llamada que falla: `ManagerHarness(this)`, que construye el bus en memoria (stub de T-3.2) fuera de toda aserción.
+// Primera llamada que falla: `ManagerHarness(this)`, que construye el L2 en memoria (stub de T-3.2) fuera de toda aserción.
 // Desviaciones: la fuente es un *loader* lambda con contador, como en AT-K03, porque la semántica de respuestas sucesivas de
 // `FakeSourceOfTruth` no está fijada (PLAN-DEFECT-010). La excepción se compara por tipo y mensaje.
 @Suppress("ktlint:standard:function-naming")

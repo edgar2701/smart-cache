@@ -13,7 +13,7 @@ import kotlin.time.Duration.Companion.seconds
 
 // AT-K12 (ACCEPTANCE-TESTS.md, dueña T-5.2b; PLAN §5.6 («maximumEntries … excluyente con maximumWeight»; `maximumWeight` +
 // `weigher`), §6.3 (`populateIfStillValid`: peso con `weigher`), §11 T-5.2b). Prueba en rojo, de nivel A (source set acceptanceTest).
-// Primera llamada que falla: `ManagerHarness(this)`, que construye el bus en memoria (stub de T-3.2) fuera de toda aserción.
+// Primera llamada que falla: `ManagerHarness(this)`, que construye el L2 en memoria (stub de T-3.2) fuera de toda aserción.
 // Desviaciones y decisiones:
 //   - El error de configuración se afirma como `IllegalArgumentException`: es el tipo que fija AT-C01 para la misma exclusión
 //     («`maximumEntries` y `maximumWeight` a la vez» ⇒ `IllegalArgumentException`). El momento se deja abierto: el bloque entero

@@ -74,10 +74,10 @@ Aplicado:
   RandomSource)`, `@InternalSmartCacheApi`, en `smart-cache-core/src/main/kotlin/io/github/edgar2701/smartcache/internal/InternalApi.kt`.
   Entrada: `PubSubManagerConfig.Builder.testHooks(hooks: ManagerTestHooks)` (`@InternalSmartCacheApi`, `TODO("T-5.1")`) en
   `.../api/Config.kt`. El archivo dejaba elegir entre la fábrica `smartCacheManager(...)` y el builder. Se eligió el builder para no
-  cambiar la firma normativa de §5.2. Confirmación pendiente: PLAN-DEFECT-033.
+  cambiar la firma normativa de §5.2. Confirmada: PLAN-DEFECT-033 punto 3, opción A.
 - C: sonda `internalOverrides.cacheScopeActive(cacheName: String): Boolean` (`TODO("T-2.1")`). Con `inFlightLoadCount()`, que ya
   existe, cubre INV-I6: el *scope* sigue activo y la carga sigue en vuelo.
 - Anexo A (PLAN.md §11.2): filas `ManagerTestHooks` e `internalOverrides` (`cacheScopeActive`).
 
-Pendiente: escribir AT-K05, AT-K06, AT-K07, AT-K14 e INV-I6 (T-R.2c1). `ManagerHarness` no pasa `ManagerTestHooks` todavía; eso se
-hace al escribir esas pruebas.
+Escritas en el PR #31 (T-R.2c1, en rojo): AT-K05, AT-K06, AT-K07, AT-K14 e INV-I6. `ManagerHarness` ya pasa `ManagerTestHooks`
+(`testHooks(...)` en `newManager`).

@@ -15,7 +15,7 @@ import kotlin.time.Duration.Companion.seconds
 
 // AT-K20 (ACCEPTANCE-TESTS.md, dueña T-5.2b; PLAN §6.3 `populateIfStillValid` (`weight < 0` o excepción ⇒ `PopulateSkipped(INVALID_WEIGHT)`),
 // §6.6 (`INVALID_WEIGHT_SENTINEL` = -1), §6.4, §11 T-5.2b). Prueba en rojo, de nivel A (source set acceptanceTest).
-// Primera llamada que falla: `ManagerHarness(this)`, que construye el bus en memoria (stub de T-3.2) fuera de toda aserción.
+// Primera llamada que falla: `ManagerHarness(this)`, que construye el L2 en memoria (stub de T-3.2) fuera de toda aserción.
 // Desviaciones y decisiones:
 //   - El `weigher` devuelve `INVALID_WEIGHT_SENTINEL` para "a" y lanza para "b", como pide la fila. Para cualquier otra clave devuelve
 //     un peso válido (1), que solo sirve de control.

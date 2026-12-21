@@ -50,7 +50,7 @@ Esto modifica lo dicho por PLAN-DEFECT-004 (su tabla fijaba el resultado solo pa
 ampliación consta en PLAN.md §11.2 (fila `FaultyL2Store`, `FaultyBus`, `FaultRule`) y en el KDoc de `FaultRule.Fail` en
 `smart-cache-testkit/src/main/kotlin/io/github/edgar2701/smartcache/testkit/TestkitApi.kt`. La firma de `Fail` no cambia.
 
-Pendiente: escribir AT-D01, AT-D12 e INV-I8 con esta regla (T-R.2c1 y T-5.2a; no se escriben en este cambio).
+Escritas en el PR #31 (T-R.2c1, en rojo): AT-D01, AT-D12 e INV-I8 con esta regla.
 
 ## Addendum (2026-12-20, PLAN-DEFECT-034)
 

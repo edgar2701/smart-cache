@@ -67,4 +67,4 @@ Aplicado:
 - Forma concreta: `path` es obligatorio en la sobrecarga de pruebas, así que no hay expresión por defecto para la ruta. El
   camino feliz sin argumentos es `load()`. Qué ocurre si `SMARTCACHE_CONFIG` no está definida: PLAN-DEFECT-033.
 
-Pendiente: escribir AT-CFG01 a AT-CFG03 con esta firma (T-R.2c1; no se escriben en este cambio).
+Escritas en el PR #31 (T-R.2c1, en rojo): AT-CFG01 a AT-CFG03 con esta firma.
