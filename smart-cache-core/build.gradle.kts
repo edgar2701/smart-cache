@@ -17,4 +17,7 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     // Las pruebas de core usan InMemoryBusHub de testkit (AT-D09, INV-I5; decisión de PLAN-DEFECT-020); FaultyBus solo lo usa testkit.
     testImplementation(project(":smart-cache-testkit"))
+    // El harness de manager (testFixtures, ManagerFixtures.kt; PLAN-DEFECT-028) usa InMemoryL2Store e InMemoryBusHub. Lo comparten
+    // test, integrationTest y acceptanceTest, que heredan testFixtures; por eso va en testFixtures y no en un solo source set.
+    testFixturesImplementation(project(":smart-cache-testkit"))
 }
