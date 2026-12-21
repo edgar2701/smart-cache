@@ -19,8 +19,10 @@ dependencies {
     testImplementation(project(":smart-cache-testkit"))
     // El harness de manager (testFixtures, ManagerFixtures.kt; PLAN-DEFECT-028) usa InMemoryL2Store e InMemoryBusHub. Lo comparten
     // test, integrationTest y acceptanceTest, que heredan testFixtures; por eso va en testFixtures y no en un solo source set.
+    // Aprobada por el mantenedor el 2026-12-21 (PLAN §15).
     testFixturesImplementation(project(":smart-cache-testkit"))
     // ManagerHarness recibe el TestScope de runTest para usar su dispatcher y su planificador (PLAN §9.4). testFixtures no hereda
     // las dependencias de test; esta línea solo afecta a la compilación de testFixtures y no entra en runtimeClasspath.
+    // Aprobada por el mantenedor el 2026-12-21 (PLAN §15).
     testFixturesImplementation(libs.kotlinx.coroutines.test)
 }

@@ -64,12 +64,29 @@ Resuelto (opciones A y C) por el mantenedor, 2026-12-20, con estos matices:
   `FaultRule.Pause()`; es solo el cambio que pide la compilación.
 - Anexo A (PLAN.md §11.2), KDoc de `FaultRule` y esqueleto en `smart-cache-testkit/src/main/kotlin/io/github/edgar2701/smartcache/testkit/TestkitApi.kt`.
 
-**INV-I4b pendiente.** La degradación del canal (E: secuencia de mensajes del bus; F: sonda en `internalOverrides`) no la ha
-decidido el mantenedor. INV-I4b no se escribe ni se desbloquea en este cambio.
+**INV-I4b: resuelto con E** (ver el bloque siguiente).
 
 Pendiente de escritura (T-R.2c1 y T-5.2b): AT-K19 e INV-I1 quedan desbloqueadas por 030 y 032, y se escriben en su tarea.
 INV-I1b depende además de PLAN-DEFECT-033 (suspensión de `Hook`). AT-D13 y AT-D21 (T-R.2c2) pueden usar `Hook` y `Pause` con
 el mismo filtro.
+
+Resuelto (E) por el mantenedor, 2026-12-21, para la degradación de INV-I4b (sin símbolos nuevos en el Anexo A):
+
+- **Secuencia de reglas**: el emisor publica siete mensajes de PLAN §7.3 con `sequence` 1 a 7 por un `FaultyBus` con
+  `DropNth(2)`, `DropNth(4)` y `DropNth(6)`. El coordinador de B recibe 1, 3, 5 y 7, es decir, tres huecos aislados. Antes de
+  publicar los mensajes 5 y 7 el reloj virtual avanza 7 s. Los mensajes se publican dentro del gancho `Hook(SET)` (opción A).
+- **Número de huecos**: tres episodios. Con los parámetros por defecto de T-4.6a, `gapEpisodesBeforeDegrading` = 3 y
+  `gapWindow` = 60 s; `gapEpisodeWindow` = `heartbeatInterval` × (1 + `HEARTBEAT_JITTER_RATIO`) = 5 s × 1,20 = 6 s. Los huecos van
+  separados 7 s, así que cada uno abre un episodio nuevo y los tres caben en `gapWindow`. Con dos episodios no hay `DEGRADED`
+  (AT-D15); con el tercero, `GAP_STORM`.
+- **Tiempo de mensaje**: `MESSAGE_MAX_AGE_MILLIS` no interviene, porque cada mensaje lleva el `sentAtEpochMillis` del instante
+  en que se publica.
+- **Aserción**: solo L1 (la entrada no permanece). `InternalOverrides` no da acceso a `isChannelDegraded`; una sonda para eso
+  sería la opción F, descartada.
+- **Prueba**: INV-I4b en `smart-cache-core/src/integrationTest/.../api/InvI4bDegradationBetweenValidationAndPutRedTest.kt`.
+
+Motivo de E sobre F: la degradación sale de la detección real del coordinador (D-19), sin una sonda que fije el canal como
+degradado, y no añade símbolos al Anexo A. La prueba queda atada a esa detección, como advierte la opción E.
 
 ## Addendum (2026-12-20, PLAN-DEFECT-035, punto 2)
 
