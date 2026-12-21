@@ -4,9 +4,9 @@ package smartcache.buildlogic
 import java.io.File
 
 /**
- * Higiene del repositorio público (AT-OS10 publicRepoHygiene; PLAN T-0.9). Busca en los archivos versionados rutas de
+ * Higiene del repositorio público (AT-OS10 publicRepoHygiene). Busca en los archivos versionados rutas de
  * usuario, IPs no loopback, hosts, correos fuera de noreply y literales de secretos; y en `git log`, identidades fuera
- * de noreply. Excluye el directorio docs/plan/, `PLAN.md` y `RISKS.md`, que contienen ejemplos de los propios patrones.
+ * de noreply. Excluye `PLAN.md`, que contiene ejemplos de los propios patrones.
  * Limitación: los hosts se detectan en URLs con esquema http o https y como nombres con TLD habitual; no es un análisis DNS.
  */
 object HygieneRules {
@@ -14,8 +14,7 @@ object HygieneRules {
     // Literal partido: este mismo archivo lo escanea AT-OS10 (ver AtOs10HygieneTest).
     private const val COMMITTER_NOREPLY = "noreply" + "@github.com"
     private val SCANNED_SUFFIXES = listOf(".md", ".kt", ".kts", ".java", ".sh", ".yml", ".toml")
-    private val EXCLUDED_PREFIXES = listOf("docs/plan/")
-    private val EXCLUDED_FILES = setOf("PLAN.md", "RISKS.md")
+    private val EXCLUDED_FILES = setOf("PLAN.md")
     private val USER_PATHS = listOf("/" + "Users/", "/" + "home/", "C:\\Users")
     private val IPV4 = Regex("""(?<![\d.])(?!127\.)(\d{1,3}\.){3}\d{1,3}(?![\d.])""")
     private val URL_HOST = Regex("""https?://([A-Za-z0-9.-]+)""")
@@ -28,7 +27,6 @@ object HygieneRules {
     /** Si un archivo versionado entra en el escaneo. */
     fun isScanned(path: String): Boolean =
         SCANNED_SUFFIXES.any { path.endsWith(it) } &&
-            EXCLUDED_PREFIXES.none { path.startsWith(it) } &&
             path !in EXCLUDED_FILES
 
     /** Hosts permitidos en `*.md`: una línea por host, sin comentarios. */
@@ -63,7 +61,7 @@ object HygieneRules {
 
     /**
      * Identidades de `git log --format=%ae|%ce`: el autor debe ser noreply de usuario; el committer, noreply de usuario
-     * o la identidad noreply de GitHub (la que asigna a los squash desde la web; ADR-031 punto 3e).
+     * o la identidad noreply de GitHub (la que asigna a los squash desde la web).
      */
     fun badIdentities(lines: List<String>): List<String> = lines.mapNotNull { line ->
         val (author, committer) = line.split("|").let { it[0] to it.getOrElse(1) { "" } }

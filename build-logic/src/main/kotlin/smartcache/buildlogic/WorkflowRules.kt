@@ -2,7 +2,7 @@
 package smartcache.buildlogic
 
 /**
- * Reglas sobre los workflows de `.github/workflows/` (AT-OS08, AT-OS09; PLAN T-0.9). Son comprobaciones textuales, no un parser
+ * Reglas sobre los workflows de `.github/workflows/` (AT-OS08, AT-OS09). Son comprobaciones textuales, no un parser
  * de YAML: un job es un bloque que empieza en la línea `  <id>:` bajo `jobs:` y termina en el siguiente job.
  */
 object WorkflowRules {

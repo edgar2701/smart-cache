@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test
 import java.io.File
 import java.nio.file.Files
 
-// AT-OS10 publicRepoHygiene (docs/plan/ACCEPTANCE-TESTS.md, §7; T-0.9). Los archivos versionados no contienen rutas de
+// AT-OS10 publicRepoHygiene. Los archivos versionados no contienen rutas de
 // usuario, hosts, IPs no loopback, correos fuera de noreply ni secretos literales; `git log` tiene solo identidades
 // noreply. Los fixtures NEG se generan en un directorio temporal en tiempo de ejecución.
 //
