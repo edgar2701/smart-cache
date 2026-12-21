@@ -169,6 +169,20 @@ Se elegiría `serverAssisted` si importara más detectar cambios externos que la
 
 **F. Modo `remote` con Valkey caído.** Recomendación: **ir a la fuente sin guardar en memoria**, salvo que quien implementa fije `outageTtl`. Quien elige `remote` suele hacerlo para que todas las instancias vean lo mismo. El coste: durante la caída, la fuente recibe todas las lecturas; si es una API externa con límite de peticiones, conviene fijar `outageTtl`.
 
+**G. Operación `write`: propuesta, pendiente de confirmar.** Responde a que la librería debe encaminar tanto la lectura como la escritura. Recomendación: **añadirla** como vía normal de escritura.
+
+```kotlin
+val saved = users.write(42) { api.updateUser(changed) }   // ejecuta la escritura y después invalida
+```
+
+- Ejecuta la escritura del servicio, devuelve su resultado y después hace lo mismo que `invalidate(key)`. Admite varias claves.
+- Invalida también si la escritura falla, vence o se cancela: un `POST` sin respuesta puede haberse aplicado. El error original llega a quien llama.
+- La librería ejecuta la función una sola vez y no la reintenta. No guarda en caché lo que devuelve.
+- La transacción debe confirmarse **dentro** del bloque. Si `write` se llama dentro de una transacción abierta, se invalida antes de confirmar y otra lectura puede volver a guardar el valor viejo; en ese caso se usa `invalidate` después de confirmar.
+- `invalidate` queda para ese caso y para cambios de los que el servicio se entera por otra vía.
+
+Si se confirma, pasa a §2 y se prueba en las tareas 2 (contrato), 5 (avisos), 6 (Valkey caído) y 7 (Java). Mientras tanto, §2 describe solo `invalidate`.
+
 ## 5. Tareas
 
 Una tarea = una rama desde `develop` y un PR. Las pruebas se escriben dentro de su tarea, antes del código; desaparecen la fase de pruebas en rojo, `verifyRedIsRed` y la trazabilidad. Está terminada cuando sus pruebas y `./gradlew build` pasan, el volcado ABI está al día y los commits llevan `Signed-off-by`. Si falta un dato, se corrige este archivo en el mismo PR.
