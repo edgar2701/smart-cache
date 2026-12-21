@@ -1,5 +1,5 @@
 # ADR-032: Aceptación de io.valkey:valkey-glide 2.6.0 en la verificación de dependencias
-Estado: Aceptado. Decisión del mantenedor, 2026-12-16 (opción 1 de PLAN-DEFECT-001).
+Estado: Aceptado. Decisión del mantenedor, 2026-12-16 (opción 1 de PLAN-DEFECT-001). Desde el 2026-12-21 (decisión D de PLAN.md §4, ADR-027) GLIDE se verifica solo por su suma SHA-256; la identidad de su clave sigue pendiente de contrastar antes de publicar.
 Fecha: 2026-12-16
 
 ## Contexto / pregunta
