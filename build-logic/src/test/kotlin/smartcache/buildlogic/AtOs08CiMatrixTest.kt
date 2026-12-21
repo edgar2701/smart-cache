@@ -11,17 +11,39 @@ import java.io.File
 // sobre todos los jobs requeridos, y se ejecuta en pull requests y en push a `develop`.
 
 /**
- * Disparadores del workflow: pull_request y push a develop. Tolera el formato YAML: se toma el bloque `on:` (hasta la
- * siguiente clave de primer nivel) y se normalizan espacios, comillas, corchetes, comas y guiones de lista.
+ * Disparadores del workflow: clave `pull_request` y `push` solo a la rama `develop`. Tolera el formato YAML (lista en
+ * línea o de bloque, con o sin comillas), pero no lo que cambia el significado: la lista de ramas de `push` debe ser
+ * exactamente `develop`.
  */
 private object CI_TRIGGERS {
-    private val PUSH_TO_DEVELOP = Regex("""\bpush:?\s+branches:?(\s+[\w/*.]+)*?\s+develop\b""")
+    private val PULL_REQUEST_KEY = Regex("""^\s*pull_request:""")
+    private val PUSH_KEY = Regex("""^(\s*)push:""")
+    private val BRANCHES_KEY = Regex("""^\s*branches:(.*)$""")
 
     fun containsMatchIn(text: String): Boolean {
         val lines = ("\n" + text).substringAfter("\non:", missingDelimiterValue = "").lines()
-        val block = (listOf(lines.first()) + lines.drop(1).takeWhile { it.isEmpty() || it[0].isWhitespace() }).joinToString("\n")
-        val normalized = block.replace(Regex("""['"\[\],\-]|\s+"""), " ").replace(Regex("""\s+"""), " ")
-        return normalized.contains("pull_request") && PUSH_TO_DEVELOP.containsMatchIn(normalized)
+        val block = lines.drop(1).takeWhile { it.isEmpty() || it[0].isWhitespace() }
+        return block.any { PULL_REQUEST_KEY.containsMatchIn(it) } && pushBranches(block) == listOf("develop")
+    }
+
+    /** Ramas de `push`, o null si no hay `push` o no tiene `branches`. */
+    private fun pushBranches(block: List<String>): List<String>? {
+        val start = block.indexOfFirst { PUSH_KEY.containsMatchIn(it) }
+        if (start < 0) return null
+        val indent = PUSH_KEY.find(block[start])!!.groupValues[1].length
+        val body = block.drop(start + 1).takeWhile { it.isBlank() || it.length - it.trimStart().length > indent }
+        val at = body.indexOfFirst { BRANCHES_KEY.containsMatchIn(it) }
+        if (at < 0) return null
+        val inline = BRANCHES_KEY.find(body[at])!!.groupValues[1]
+        val items =
+            if (inline.isNotBlank()) {
+                listOf(inline)
+            } else {
+                body.drop(at + 1).takeWhile { it.isBlank() || it.trimStart().startsWith("-") }
+            }
+        return items.flatMap { it.trim().removePrefix("-").split(",") }
+            .map { it.trim().trim('[', ']', ' ').trim('\'', '"') }
+            .filter { it.isNotEmpty() }
     }
 }
 private val REQUIRED_CI_NEEDS = listOf("build", "codeql", "dependency-review")
@@ -71,4 +93,36 @@ class AtOs08CiMatrixTest {
         assertTrue(!CI_TRIGGERS.containsMatchIn("on:\n  pull_request:\npermissions:\n"))
         assertTrue(!CI_TRIGGERS.containsMatchIn("on:\n  pull_request:\n  push:\n    branches: [main]\n"))
     }
+
+    // NEG: la rama de push debe ser exactamente `develop`, no una lista que la incluya ni un nombre parecido.
+    @Test
+    fun ciMatrixCoversSupportedJdks_negListaConMain() {
+        assertTrue(!CI_TRIGGERS.containsMatchIn(triggers("branches: [main, develop]")))
+    }
+
+    @Test
+    fun ciMatrixCoversSupportedJdks_negNombreParecido() {
+        assertTrue(!CI_TRIGGERS.containsMatchIn(triggers("branches: [develop-old]")))
+    }
+
+    @Test
+    fun ciMatrixCoversSupportedJdks_negPatron() {
+        assertTrue(!CI_TRIGGERS.containsMatchIn(triggers("branches: ['develop/**']")))
+    }
+
+    @Test
+    fun ciMatrixCoversSupportedJdks_negPullRequestTarget() {
+        assertTrue(!CI_TRIGGERS.containsMatchIn("on:\n  pull_request_target:\n  push:\n    branches: [develop]\n"))
+    }
+
+    // POS: formatos equivalentes de la misma regla.
+    @Test
+    fun ciMatrixCoversSupportedJdks_posFormatos() {
+        assertTrue(CI_TRIGGERS.containsMatchIn(triggers("branches: [develop]")))
+        assertTrue(CI_TRIGGERS.containsMatchIn(triggers("branches: [ 'develop' ]")))
+        assertTrue(CI_TRIGGERS.containsMatchIn(triggers("branches: \"develop\"")))
+        assertTrue(CI_TRIGGERS.containsMatchIn(triggers("branches:\n      - develop")))
+    }
+
+    private fun triggers(branches: String) = "on:\n  pull_request:\n  push:\n    $branches\npermissions:\n"
 }
