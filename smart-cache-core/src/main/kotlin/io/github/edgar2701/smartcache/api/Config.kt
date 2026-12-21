@@ -3,6 +3,9 @@ package io.github.edgar2701.smartcache.api
 
 import io.github.edgar2701.smartcache.internal.InternalSmartCacheApi
 import io.github.edgar2701.smartcache.internal.L1Limit
+import io.github.edgar2701.smartcache.internal.ManagerTestHooks
+import io.github.edgar2701.smartcache.internal.SmartCacheLogger
+import java.nio.file.Path
 import kotlin.time.Duration
 
 // Builders de configuración (PLAN §5.6). Los setters están, y `CacheConfig.Builder.build()`, las propiedades de lectura y
@@ -69,12 +72,43 @@ public class PubSubManagerConfig private constructor() {
         public fun startTimeout(timeout: java.time.Duration): Unit = TODO("T-4.6b")
 
         public fun failOnBusUnavailable(value: Boolean): Unit = TODO("T-4.6b")
+
+        /** Puntos de inyección de pruebas del manager (PLAN-DEFECT-030; forma de entrada confirmada en PLAN-DEFECT-033, punto 3). */
+        @InternalSmartCacheApi
+        public fun testHooks(hooks: ManagerTestHooks): Unit = TODO("T-5.1")
     }
 }
 
 /** Builder de `ManagerConfig` para TTL_ONLY (§6.7.4). No tiene setters de canal: usarlos no compila (AT-T03). */
 public class TtlOnlyManagerConfig private constructor() {
     public class Builder internal constructor() : ManagerConfigBuilder()
+}
+
+/**
+ * Configuración de infraestructura leída de `SMARTCACHE_CONFIG` (PLAN §5.5, DM-44). Sin propiedades públicas en esta fase: las
+ * fija T-5.1. Solo se obtiene con [load].
+ */
+public class SmartCacheSettings private constructor() {
+    public companion object {
+        /**
+         * Camino feliz (PLAN §5.5, DM-44): lee la ruta de `SMARTCACHE_CONFIG` del entorno del proceso (PLAN-DEFECT-033, punto 2,
+         * opción A). Si la variable no está definida, lanza `IllegalArgumentException` que nombra `SMARTCACHE_CONFIG`. Si la variable
+         * está definida pero el archivo no existe, lanza la misma `IllegalArgumentException`, sin mostrar la ruta.
+         */
+        public fun load(): SmartCacheSettings = TODO("T-5.1")
+
+        /**
+         * Sobrecarga para pruebas (PLAN-DEFECT-028): ruta, entorno y registro inyectables. `environment` resuelve las variables que
+         * nombra el archivo (`valkey.username.env`, `valkey.password.env`). Los errores de validación de DM-44 se lanzan como
+         * `IllegalArgumentException` que nombra la clave; con `ttl-only` confirmado, el modo se registra en INFO.
+         */
+        @InternalSmartCacheApi
+        public fun load(
+            path: Path,
+            environment: (String) -> String? = System::getenv,
+            logger: SmartCacheLogger = SmartCacheLogger.NOOP,
+        ): SmartCacheSettings = TODO("T-5.1")
+    }
 }
 
 /** Configuración de una caché (PLAN §5.6, tabla de `CacheConfig.Builder`). */

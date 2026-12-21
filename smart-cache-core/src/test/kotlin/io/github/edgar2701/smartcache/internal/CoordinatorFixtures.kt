@@ -112,7 +112,8 @@ internal class CoordinatorHarness(
         )
 }
 
-/** Registro de logger que guarda los mensajes INFO. */
+/** Registro de logger que guarda los mensajes INFO. `SmartCacheLogger` es opt-in desde PLAN-DEFECT-028. */
+@OptIn(InternalSmartCacheApi::class)
 internal class RecordingLogger : SmartCacheLogger {
     val infos: MutableList<String> = Collections.synchronizedList(mutableListOf())
 

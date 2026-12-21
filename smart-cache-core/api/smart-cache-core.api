@@ -532,6 +532,7 @@ public final class io/github/edgar2701/smartcache/api/PubSubManagerConfig$Builde
 	public final fun heartbeat (Ljava/time/Duration;Ljava/time/Duration;)V
 	public final fun publishTimeout (Ljava/time/Duration;)V
 	public final fun startTimeout (Ljava/time/Duration;)V
+	public final fun testHooks (Lio/github/edgar2701/smartcache/internal/ManagerTestHooks;)V
 }
 
 public final class io/github/edgar2701/smartcache/api/ReadFailurePolicy : java/lang/Enum {
@@ -598,6 +599,16 @@ public abstract interface class io/github/edgar2701/smartcache/api/SmartCacheMan
 
 public final class io/github/edgar2701/smartcache/api/SmartCacheManager$DefaultImpls {
 	public static synthetic fun cache$default (Lio/github/edgar2701/smartcache/api/SmartCacheManager;Ljava/lang/String;Lio/github/edgar2701/smartcache/api/KeyCodec;Lio/github/edgar2701/smartcache/api/Codec;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/SmartCache;
+}
+
+public final class io/github/edgar2701/smartcache/api/SmartCacheSettings {
+	public static final field Companion Lio/github/edgar2701/smartcache/api/SmartCacheSettings$Companion;
+}
+
+public final class io/github/edgar2701/smartcache/api/SmartCacheSettings$Companion {
+	public final fun load ()Lio/github/edgar2701/smartcache/api/SmartCacheSettings;
+	public final fun load (Ljava/nio/file/Path;Lkotlin/jvm/functions/Function1;Lio/github/edgar2701/smartcache/internal/SmartCacheLogger;)Lio/github/edgar2701/smartcache/api/SmartCacheSettings;
+	public static synthetic fun load$default (Lio/github/edgar2701/smartcache/api/SmartCacheSettings$Companion;Ljava/nio/file/Path;Lkotlin/jvm/functions/Function1;Lio/github/edgar2701/smartcache/internal/SmartCacheLogger;ILjava/lang/Object;)Lio/github/edgar2701/smartcache/api/SmartCacheSettings;
 }
 
 public final class io/github/edgar2701/smartcache/api/StringCodec : io/github/edgar2701/smartcache/api/Codec {
@@ -702,6 +713,7 @@ public final class io/github/edgar2701/smartcache/internal/InternalApiKt {
 }
 
 public final class io/github/edgar2701/smartcache/internal/InternalOverrides {
+	public final fun cacheScopeActive (Ljava/lang/String;)Z
 	public final fun clearLocalCaches ()V
 	public final fun inFlightLoadCount ()I
 	public final fun l1Contains (Ljava/lang/String;Ljava/lang/String;)Z
@@ -738,6 +750,14 @@ public final class io/github/edgar2701/smartcache/internal/L1Limit$Weight : io/g
 	public fun getMaximum ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/internal/ManagerTestHooks {
+	public fun <init> (Lkotlinx/coroutines/CoroutineDispatcher;Lio/github/edgar2701/smartcache/internal/WallClock;Lio/github/edgar2701/smartcache/internal/MonotonicClock;Lio/github/edgar2701/smartcache/internal/RandomSource;)V
+	public final fun getDispatcher ()Lkotlinx/coroutines/CoroutineDispatcher;
+	public final fun getMonotonicClock ()Lio/github/edgar2701/smartcache/internal/MonotonicClock;
+	public final fun getRandomSource ()Lio/github/edgar2701/smartcache/internal/RandomSource;
+	public final fun getWallClock ()Lio/github/edgar2701/smartcache/internal/WallClock;
 }
 
 public abstract interface class io/github/edgar2701/smartcache/internal/MonotonicClock {
@@ -826,6 +846,17 @@ public final class io/github/edgar2701/smartcache/internal/SmartCacheDefaults {
 	public final fun getDEFAULT_START_TIMEOUT-UwyO8pc ()J
 	public final fun getPOLL_ERROR_BACKOFF_INITIAL-UwyO8pc ()J
 	public final fun getPOLL_ERROR_BACKOFF_MAX-UwyO8pc ()J
+}
+
+public abstract interface class io/github/edgar2701/smartcache/internal/SmartCacheLogger {
+	public static final field Companion Lio/github/edgar2701/smartcache/internal/SmartCacheLogger$Companion;
+	public abstract fun debug (Ljava/lang/String;)V
+	public abstract fun info (Ljava/lang/String;)V
+	public abstract fun warn (Ljava/lang/String;)V
+}
+
+public final class io/github/edgar2701/smartcache/internal/SmartCacheLogger$Companion {
+	public final fun getNOOP ()Lio/github/edgar2701/smartcache/internal/SmartCacheLogger;
 }
 
 public abstract interface class io/github/edgar2701/smartcache/internal/WallClock {

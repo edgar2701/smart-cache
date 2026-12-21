@@ -4,6 +4,7 @@ package io.github.edgar2701.smartcache.internal
 import io.github.edgar2701.smartcache.api.CacheEvent
 import io.github.edgar2701.smartcache.api.Compressor
 import io.github.edgar2701.smartcache.api.SmartCacheManager
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import java.util.UUID
 import kotlin.time.Duration
@@ -52,22 +53,39 @@ public fun interface RandomSource {
     public fun nextSymmetric(ratio: Double): Double
 }
 
+/**
+ * Puntos de inyección de pruebas del manager (PLAN §9.4, PLAN-DEFECT-030). `dispatcher` es el del *scope* de la caché y del
+ * manager (en pruebas, el `StandardTestDispatcher` de `runTest`); los dos relojes y el aleatorio son los de §6.3 y §6.5.
+ * Se pasa con `PubSubManagerConfig.Builder.testHooks` (forma de entrada confirmada en PLAN-DEFECT-033, punto 3).
+ */
+@InternalSmartCacheApi
+public class ManagerTestHooks(
+    public val dispatcher: CoroutineDispatcher,
+    public val wallClock: WallClock,
+    public val monotonicClock: MonotonicClock,
+    public val randomSource: RandomSource,
+)
+
 /** Receptor de eventos de caché (T-2.1). */
 internal fun interface CacheEventSink {
     fun emit(event: CacheEvent)
 }
 
-/** Registro interno (T-2.1). La política de privacidad de los mensajes la completa T-9.1. */
-internal interface SmartCacheLogger {
-    fun info(message: String)
+/**
+ * Registro (T-2.1). Público solo con opt-in (PLAN-DEFECT-028): `SmartCacheSettings.load` lo recibe como parámetro para que las
+ * pruebas observen el INFO del modo `ttl-only`. La política de privacidad de los mensajes la completa T-9.1.
+ */
+@InternalSmartCacheApi
+public interface SmartCacheLogger {
+    public fun info(message: String)
 
-    fun warn(message: String)
+    public fun warn(message: String)
 
-    fun debug(message: String)
+    public fun debug(message: String)
 
-    companion object {
+    public companion object {
         /** Implementación por defecto: no escribe nada. */
-        val NOOP: SmartCacheLogger =
+        public val NOOP: SmartCacheLogger =
             object : SmartCacheLogger {
                 override fun info(message: String) = Unit
 
@@ -149,6 +167,12 @@ public class InternalOverrides internal constructor() {
     public fun inFlightLoadCount(): Int = TODO("T-2.1")
 
     public fun publishOverflowCount(): Long = TODO("T-2.1")
+
+    /**
+     * Sonda del *scope* de la caché (PLAN-DEFECT-030, INV-I6): `true` si el `cacheScope` de `cacheName` sigue activo, es decir,
+     * no se ha cancelado. Que la carga siga en vuelo se observa con [inFlightLoadCount].
+     */
+    public fun cacheScopeActive(cacheName: String): Boolean = TODO("T-2.1")
 }
 
 @InternalSmartCacheApi
