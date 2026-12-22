@@ -22,7 +22,7 @@ internal class FakeApi : AutoCloseable {
     private val threads: ExecutorService = Executors.newCachedThreadPool()
     private val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 256)
 
-    val url: String get() = "http://127.0.0.1:${server.address.port}"
+    val url: String get() = loopbackUrl(server.address.port)
 
     init {
         server.executor = threads

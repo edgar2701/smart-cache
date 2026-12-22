@@ -30,7 +30,7 @@ internal class Instance private constructor(
         try {
             awaitCondition("instance $id is ready or has ended", timeout = 60.seconds) { readyLine() != null || !process.isAlive }
             val ready = readyLine() ?: throw AssertionError("it ended before being ready")
-            base = "http://127.0.0.1:${ready.removePrefix(READY)}"
+            base = loopbackUrl(ready.removePrefix(READY).toInt())
         } catch (failure: Throwable) {
             process.destroyForcibly()
             throw AssertionError("instance $id did not start:\n${output.joinToString("\n")}", failure)

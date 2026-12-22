@@ -108,6 +108,9 @@ internal object InstanceApp {
     }
 }
 
+/** The base URL of a server of the test, on the loopback. */
+internal fun loopbackUrl(port: Int): String = URI("http", null, "127.0.0.1", port, null, null, null).toString()
+
 /** Sends the whole answer and closes the exchange. */
 internal fun HttpExchange.answer(
     status: Int,

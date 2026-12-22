@@ -163,6 +163,8 @@ class TwoInstancesTest {
         onlyInMemory.forEach { (instance, key) ->
             api[key] = "v1"
             assertEquals("v1", instance.read(LONG, key), "${instance.id} serves a key it never had")
+            instance.read(LONG, key)
+            assertEquals(1, api.reads(instance, key), "${instance.id} keeps it in memory")
         }
         val readsOfB = api.reads(b, expiring)
         for ((cache, key) in listOf(SHORT to expiring, LONG to lasting)) {
