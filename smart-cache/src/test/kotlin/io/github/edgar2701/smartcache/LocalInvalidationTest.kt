@@ -274,14 +274,17 @@ class LocalInvalidationTest {
             val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
             users.get(1)
             users.get(2)
-            val writing = launch { users.write(1, 2) { "written" } }
+            var result: String? = null
+            val writing = launch { result = users.write(1, 2) { "written" } }
             gate.reached.await()
             writing.cancel()
             runCurrent()
             gate.release.complete(Unit)
             advanceUntilIdle()
 
-            // The block and the invalidation have both run; the caller's coroutine still ends cancelled.
+            // The block and the invalidation have both run, so write returns the block's result; the caller's coroutine
+            // still ends cancelled, at its next suspension point.
+            assertEquals("written", result, "write returned the result of the block")
             assertTrue(writing.isCancelled, "the caller keeps its cancellation")
             users.get(1)
             users.get(2)
