@@ -549,7 +549,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 **Detalle**
 - **API falsa:** un `HttpServer` del JDK dentro de la prueba, con un valor por clave. Admite GET y POST, cuenta las lecturas por clave y puede retrasar respuestas.
 - **Instancia:** una aplicación mínima en modo `tiered`, con `get` y `write` contra la API falsa. La prueba arranca dos procesos de Java, A y B, y les habla por HTTP en `127.0.0.1`. Son procesos separados para poder matar uno de verdad.
-- **Tiempos:** `localTtl` y `outageTtl` se eligen por escenario. Donde se comprueba un aviso o la recuperación son mucho más largos que la espera máxima, para que el vencimiento no oculte un fallo.
+- **Tiempos:** `localTtl` y `outageTtl` se eligen por escenario. Donde se comprueba un aviso o la recuperación son mucho más largos que la espera máxima, para que el vencimiento no oculte un fallo. Por eso cada instancia tiene dos cachés: una con memoria de 3 s (el vencimiento del escenario 4) y otra de 20 min (todo lo demás). Los escenarios 4 y 5 son una sola prueba, porque el 5 continúa la caída del 4.
 - **Esperas:** se consulta una condición hasta un plazo máximo, con mensaje de error claro. Sin pausas fijas y sin repetir la prueba hasta que pase.
 - Cada escenario usa claves nuevas. Los procesos y contenedores se cierran siempre.
 - CI: se ejecuta en el job `valkey`, después de `valkeyTest`.

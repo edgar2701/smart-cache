@@ -57,6 +57,9 @@ jobs:
       # Valkey real, standalone y cluster, con el Docker del runner (imagen fijada por digest en el ayudante de pruebas).
       - name: valkeyTest
         run: ./gradlew valkeyTest
+      # Dos procesos que usan la librería, Valkey real y una API falsa (PLAN §7, tarea 6.1).
+      - name: functionalTest
+        run: ./gradlew functionalTest
 
   codeql:
     name: codeql
