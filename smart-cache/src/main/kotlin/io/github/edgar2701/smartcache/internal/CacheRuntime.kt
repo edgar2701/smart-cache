@@ -6,7 +6,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import java.util.concurrent.Executor
-import java.util.concurrent.Executors
 import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.ScheduledThreadPoolExecutor
 
@@ -30,7 +29,7 @@ internal class CacheRuntime(
     private val ownedTimer: ScheduledThreadPoolExecutor? = if (timerDispatcher == null) newTimerThread() else null
 
     val timerDispatcher: CoroutineDispatcher =
-        timerDispatcher ?: Executors.unconfigurableScheduledExecutorService(ownedTimer!!).asCoroutineDispatcher()
+        timerDispatcher ?: ownedTimer!!.asCoroutineDispatcher()
 
     /** Tasks waiting in the owned timer's queue, cancelled ones included. Used by tests; 0 for an injected timer. */
     fun timerQueueSize(): Int = ownedTimer?.queue?.size ?: 0
@@ -44,6 +43,12 @@ internal class CacheRuntime(
         fun newTimerThread(): ScheduledThreadPoolExecutor =
             ScheduledThreadPoolExecutor(1) { task ->
                 Thread(task, "smart-cache-timer").apply { isDaemon = true }
+            }.apply {
+                // A load that finishes cancels its timer: the cancelled task must leave the queue at once and not stay
+                // there, holding the flight, until its deadline. It has to be a ScheduledThreadPoolExecutor itself:
+                // kotlinx.coroutines does not set this policy on the wrapper that `Executors` returns.
+                removeOnCancelPolicy = true
+                executeExistingDelayedTasksAfterShutdownPolicy = false
             }
     }
 }
