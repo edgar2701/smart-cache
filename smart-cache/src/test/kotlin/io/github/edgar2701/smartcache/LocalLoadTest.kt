@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/** Brief, "Pruebas": loads, single flight, `null` and errors, `loadTimeout`, waiter cancellation, `ttl`, `maxEntries`. */
+class LocalLoadTest {
+    @Test
+    fun `get without data asks the source and the next get does not`() =
+        runTest {
+            val caches = localCaches()
+            val source = CountingSource()
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+
+            val first = users.get(1)
+            val second = users.get(1)
+
+            assertEquals(UserDto("1", "name-1"), first)
+            assertSame(first, second)
+            assertEquals(1, source.calls)
+            caches.close()
+        }
+
+    @Test
+    fun `1000 simultaneous reads of one key make a single load`() =
+        runTest {
+            val caches = localCaches()
+            val gate = CompletableDeferred<Unit>()
+            val source = CountingSource { gate.await().let { UserDto("7", "seven") } }
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+
+            val readers = List(1000) { async { users.get(7) } }
+            runCurrent()
+            gate.complete(Unit)
+            val results = readers.awaitAll()
+
+            assertEquals(1, source.calls)
+            assertEquals(1000, results.size)
+            assertTrue(results.all { it === results[0] })
+            caches.close()
+        }
+
+    @Test
+    fun `loads of different keys do not share a flight`() =
+        runTest {
+            val caches = localCaches()
+            val gate = CompletableDeferred<Unit>()
+            val source = CountingSource { gate.await().let { key -> UserDto(key.toString(), "n") } }
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+
+            val readers = listOf(async { users.get(1) }, async { users.get(2) })
+            runCurrent()
+            gate.complete(Unit)
+            readers.awaitAll()
+
+            assertEquals(2, source.calls)
+            caches.close()
+        }
+
+    @Test
+    fun `null from the source is returned and not stored`() =
+        runTest {
+            val caches = localCaches()
+            val source = CountingSource { null }
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+
+            assertNull(users.get(1))
+            assertNull(users.get(1))
+
+            assertEquals(2, source.calls)
+            assertEquals(0, caches.localEntryCount("users"))
+            caches.close()
+        }
+
+    @Test
+    fun `a source error reaches every waiter unwrapped and is not stored`() =
+        runTest {
+            val caches = localCaches()
+            val failure = IllegalStateException("source down")
+            val gate = CompletableDeferred<Unit>()
+            var failing = true
+            val source =
+                CountingSource {
+                    gate.await()
+                    if (failing) throw failure
+                    UserDto("1", "ok")
+                }
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+
+            val waiters = List(3) { async { runCatching { users.get(1) } } }
+            runCurrent()
+            gate.complete(Unit)
+            val errors = waiters.awaitAll().map { it.exceptionOrNull() }
+
+            assertTrue(errors.all { it === failure })
+            assertEquals(1, source.calls)
+
+            failing = false
+            assertEquals(UserDto("1", "ok"), users.get(1))
+            assertEquals(2, source.calls)
+            caches.close()
+        }
+
+    @Test
+    fun `loadTimeout gives every waiter a LoadTimeoutException and frees the key`() =
+        runTest {
+            val caches = localCaches()
+            var hang = true
+            val source = CountingSource { if (hang) awaitCancellation() else UserDto("1", "late") }
+            val users =
+                caches.cache<Long, UserDto>("users", source = source::invoke) {
+                    ttl = 10.minutes
+                    loadTimeout = 5.seconds
+                }
+
+            val waiters = List(3) { async { runCatching { users.get(1) } } }
+            runCurrent()
+            advanceTimeBy(4.seconds)
+            runCurrent()
+            assertTrue(waiters.none { it.isCompleted }, "nobody gets an answer before loadTimeout")
+            advanceTimeBy(1.seconds)
+            runCurrent()
+            val errors = waiters.awaitAll().map { it.exceptionOrNull() }
+
+            assertTrue(errors.all { it is LoadTimeoutException }, "got $errors")
+            assertTrue(errors.none { it is CancellationException })
+            assertEquals(1, source.calls)
+
+            hang = false
+            assertEquals(UserDto("1", "late"), users.get(1))
+            assertEquals(2, source.calls)
+            caches.close()
+        }
+
+    @Test
+    fun `cancelling one waiter affects neither the others nor the load`() =
+        runTest {
+            val caches = localCaches()
+            val gate = CompletableDeferred<Unit>()
+            val source = CountingSource { gate.await().let { UserDto("1", "one") } }
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+
+            val cancelled = async { users.get(1) }
+            val survivor = async { users.get(1) }
+            runCurrent()
+            cancelled.cancel()
+            runCurrent()
+            gate.complete(Unit)
+
+            assertEquals(UserDto("1", "one"), survivor.await())
+            assertTrue(cancelled.isCancelled)
+            assertEquals(1, source.calls)
+            caches.close()
+        }
+
+    @Test
+    fun `the load finishes and stores even when every waiter was cancelled`() =
+        runTest {
+            val caches = localCaches()
+            val gate = CompletableDeferred<Unit>()
+            val source = CountingSource { gate.await().let { UserDto("1", "one") } }
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+
+            val waiter = async { users.get(1) }
+            runCurrent()
+            waiter.cancel()
+            runCurrent()
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(UserDto("1", "one"), users.get(1))
+            assertEquals(1, source.calls)
+            caches.close()
+        }
+
+    @Test
+    fun `an entry expires when ttl is reached and not before`() =
+        runTest {
+            val caches = localCaches()
+            val source = CountingSource()
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+
+            users.get(1)
+            advanceTimeBy(10.minutes - 1.milliseconds)
+            users.get(1)
+            assertEquals(1, source.calls, "still cached one millisecond before ttl")
+
+            advanceTimeBy(1.milliseconds)
+            users.get(1)
+            assertEquals(2, source.calls, "expired exactly at ttl")
+            caches.close()
+        }
+
+    @Test
+    fun `a put entry also expires at ttl`() =
+        runTest {
+            val caches = localCaches()
+            val source = CountingSource()
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 1.minutes }
+
+            users.put(1, UserDto("1", "put"))
+            advanceTimeBy(1.minutes - 1.milliseconds)
+            assertEquals(UserDto("1", "put"), users.get(1))
+            advanceTimeBy(1.milliseconds)
+            assertEquals(UserDto("1", "name-1"), users.get(1))
+            assertEquals(1, source.calls)
+            caches.close()
+        }
+
+    @Test
+    fun `maxEntries bounds the entries in memory`() =
+        runTest {
+            val caches = localCaches()
+            val source = CountingSource()
+            val users =
+                caches.cache<Long, UserDto>("users", source = source::invoke) {
+                    ttl = 10.minutes
+                    maxEntries = 3
+                }
+
+            for (id in 1L..10L) users.get(id)
+
+            assertEquals(10, source.calls)
+            assertEquals(3, caches.localEntryCount("users"))
+            caches.close()
+        }
+
+    @Test
+    fun `the value of a hit is the same object that was stored`() =
+        runTest {
+            val caches = localCaches()
+            val value = UserDto("1", "shared")
+            val users = caches.cache<Long, UserDto>("users", source = { null }) { ttl = 1.minutes }
+
+            users.put(1, value)
+
+            assertSame(value, users.get(1))
+            assertFalse(caches.localEntryCount("users") == 0L)
+            caches.close()
+        }
+}

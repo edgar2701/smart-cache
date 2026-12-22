@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache.internal
+
+import io.github.edgar2701.smartcache.CacheOptionsBuilder
+import io.github.edgar2701.smartcache.LoadTimeoutException
+import io.github.edgar2701.smartcache.SmartCache
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.reflect.KType
+import kotlin.time.Duration
+
+/** The options of one cache after validation. `localTtl` and `outageTtl` join them in the tasks of `tiered`. */
+internal class ResolvedOptions(
+    val ttl: Duration,
+    val maxEntries: Long,
+    val loadTimeout: Duration,
+) {
+    companion object {
+        /** Validates [builder] for `local` mode. Messages never contain keys or values. */
+        fun forLocal(builder: CacheOptionsBuilder): ResolvedOptions {
+            val ttl = requireNotNull(builder.ttl) { "ttl is required" }
+            require(ttl > Duration.ZERO) { "ttl must be greater than zero" }
+            require(builder.localTtl == null) { "localTtl is not supported in local mode" }
+            require(builder.outageTtl == null) { "outageTtl is not supported in local mode" }
+            require(builder.maxEntries > 0) { "maxEntries must be greater than zero" }
+            require(builder.loadTimeout > Duration.ZERO) { "loadTimeout must be greater than zero" }
+            return ResolvedOptions(ttl, builder.maxEntries, builder.loadTimeout)
+        }
+    }
+}
+
+/** Resolves how a key becomes text (decision H). Throws [IllegalArgumentException] for a type without a default. */
+internal fun <K : Any> keyFunctionFor(
+    keyType: KType,
+    key: ((K) -> String)?,
+): (K) -> String {
+    if (key != null) return key
+    return when (keyType.classifier) {
+        String::class, Int::class, Long::class, UUID::class -> { k -> k.toString() }
+
+        else -> throw IllegalArgumentException(
+            "Keys of type $keyType need a `key` function that turns them into a unique, non-empty String. " +
+                "Only String, Int, Long and UUID are converted automatically",
+        )
+    }
+}
+
+/**
+ * The cache of `local` mode: L1 only, with one load per key (§3's `get`, without the L2 steps). Tasks 4 to 6 add L2,
+ * invalidation messages and outage mode around the same steps.
+ */
+internal class DefaultSmartCache<K : Any, V : Any>(
+    private val keyFunction: (K) -> String,
+    private val source: suspend (K) -> V?,
+    private val options: ResolvedOptions,
+    private val runtime: CacheRuntime,
+    scope: CoroutineScope,
+    private val closed: AtomicBoolean,
+) : SmartCache<K, V> {
+    private val marks = Marks()
+    private val local = LocalCache(options.maxEntries, runtime.ticker, runtime.executor)
+    private val flights = SingleFlight(scope, closedError = ::closedException)
+    private val checkpoints = runtime.checkpoints
+
+    override suspend fun get(key: K): V? {
+        val encoded = encode(key)
+        @Suppress("UNCHECKED_CAST")
+        (local.getIfPresent(encoded) as V?)?.let { return it }
+        @Suppress("UNCHECKED_CAST")
+        return flights.join(encoded) { load(encoded, key) } as V?
+    }
+
+    override suspend fun <R> write(
+        key: K,
+        vararg otherKeys: K,
+        block: suspend () -> R,
+    ): R {
+        val encoded = ArrayList<String>(1 + otherKeys.size)
+        encoded += encode(key)
+        otherKeys.mapTo(encoded) { encode(it) }
+        val result =
+            try {
+                block()
+            } catch (failure: Throwable) {
+                // The write may have been applied even if it failed or was cancelled: invalidate anyway.
+                invalidateAll(encoded)?.let { if (it !== failure) failure.addSuppressed(it) }
+                throw failure
+            }
+        invalidateAll(encoded)?.let { throw it }
+        return result
+    }
+
+    override suspend fun invalidate(key: K) {
+        val encoded = encode(key)
+        checkpoints.beforeInvalidate(encoded)
+        drop(encoded)
+    }
+
+    override suspend fun put(
+        key: K,
+        value: V,
+    ) {
+        val encoded = encode(key)
+        marks.withStripe(encoded) {
+            // `drop` and the store are one step: a load that finishes now sees the changed mark and stores nothing.
+            marks.bump(encoded)
+            flights.forget(encoded)
+            local.put(encoded, value, options.ttl)
+        }
+    }
+
+    /** Empties L1 when the [io.github.edgar2701.smartcache.SmartCaches] closes. */
+    fun clear() {
+        local.invalidateAll()
+    }
+
+    /** Entries held in memory. Used by tests. */
+    fun entryCount(): Long = local.entryCount()
+
+    /** §3's `drop`: increments the mark, detaches the load in flight and removes the entry, in that order. */
+    private fun drop(encoded: String) {
+        marks.withStripe(encoded) {
+            marks.bump(encoded)
+            flights.forget(encoded)
+            local.invalidate(encoded)
+        }
+    }
+
+    /** Invalidates every key even if `NonCancellable` code fails; returns the first failure, with the rest suppressed. */
+    private suspend fun invalidateAll(encoded: List<String>): Throwable? =
+        withContext(NonCancellable) {
+            var failure: Throwable? = null
+            for (key in encoded) {
+                try {
+                    checkpoints.beforeInvalidate(key)
+                    drop(key)
+                } catch (error: Throwable) {
+                    val first = failure
+                    if (first == null) {
+                        failure = error
+                    } else if (first !== error) {
+                        first.addSuppressed(error)
+                    }
+                }
+            }
+            failure
+        }
+
+    private suspend fun load(
+        encoded: String,
+        key: K,
+    ): V? {
+        val mark = marks.read(encoded)
+        checkpoints.afterMark(encoded)
+        val loaded =
+            withTimeoutOrNull(options.loadTimeout) {
+                try {
+                    Loaded(source(key), null)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    // Carried out as data: rethrown from here, `withTimeout` would hand out a copy with a recovered stack trace.
+                    Loaded(null, error)
+                }
+            } ?: throw LoadTimeoutException("The load did not finish within loadTimeout")
+        loaded.error?.let { throw it }
+        checkpoints.afterSource(encoded)
+        val value = loaded.value ?: return null
+        storeInLocal(encoded, value, mark)
+        return value
+    }
+
+    /**
+     * §3's `guardarEnL1(mark)`. Checking the mark and storing are one step under the lock of the mark, so the second check
+     * of the algorithm, which exists because Caffeine cannot do both at once, is not needed.
+     */
+    private suspend fun storeInLocal(
+        encoded: String,
+        value: V,
+        mark: Long,
+    ) {
+        if (marks.read(encoded) != mark) return
+        checkpoints.beforeStore(encoded)
+        marks.withStripe(encoded) {
+            if (marks.read(encoded) == mark) local.put(encoded, value, options.ttl)
+        }
+        checkpoints.afterStore(encoded)
+    }
+
+    private fun encode(key: K): String {
+        if (closed.get()) throw closedException()
+        val encoded = keyFunction(key)
+        require(encoded.isNotEmpty()) { "A key cannot be converted to an empty text" }
+        return encoded
+    }
+
+    private class Loaded<V>(
+        val value: V?,
+        val error: Throwable?,
+    )
+
+    private companion object {
+        fun closedException() = IllegalStateException("SmartCaches is closed")
+    }
+}

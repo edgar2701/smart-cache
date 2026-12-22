@@ -167,7 +167,7 @@ write(key, block):  ejecutar block; siempre, aunque falle o se cancele: invalida
 aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 ```
 
-- `local`: sin L2 ni avisos; `put` guarda directamente en L1.
+- `local`: sin L2 ni avisos; `put` guarda directamente en L1. Como `put` escribe en L1, comprobar la marca y guardar en L1 (`guardarEnL1`) es un solo paso bajo el cerrojo de esa marca, igual que `drop` y `put`: la segunda comprobación de `guardarEnL1` borraría el valor de un `put` concurrente.
 - `remote`: sin L1 ni avisos; se mantiene la carga única por clave.
 - `put` en `tiered` no escribe en L1: la siguiente lectura trae el valor de L2. Evita que dos `put` simultáneos dejen en L1 el perdedor.
 - La carga corre en un *scope* propio: cancelar a quien espera no la cancela.
@@ -387,7 +387,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 
 **Objetivo:** una caché en memoria utilizable, con el contrato definitivo.
 
-**Archivos:** `SmartCaches.kt`, `SmartCache.kt`, `CacheOptions.kt` y, en `internal/`, `LocalCache.kt` (Caffeine), `SingleFlight.kt`, `Marks.kt` y `DefaultSmartCache.kt`. Se pueden unir si quedan pequeños.
+**Archivos:** `SmartCaches.kt`, `SmartCache.kt`, `CacheOptionsBuilder.kt` (`CacheOptions.kt` queda para la clase Java de la tarea 7) y, en `internal/`, `LocalCache.kt` (Caffeine), `SingleFlight.kt`, `Marks.kt`, `CacheRuntime.kt` (reloj, *dispatcher*, *executor* y puntos de control de pruebas) y `DefaultSmartCache.kt`. Se pueden unir si quedan pequeños.
 
 **Detalle**
 - Firmas de §2.2, sin `remote`, `tiered` ni `asAsync`. La función `inline` llama a otra `@PublishedApi internal` que recibe los `KType`.
