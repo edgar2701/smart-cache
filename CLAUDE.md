@@ -33,6 +33,7 @@
 | 4 | `cache-consistency-reviewer`, `ecc:security-reviewer` |
 | 5 | `cache-consistency-reviewer`, `ecc:silent-failure-hunter` |
 | 6 | `cache-consistency-reviewer`, `ecc:silent-failure-hunter` |
+| 6.1 | `cache-consistency-reviewer`, `ecc:silent-failure-hunter` |
 | 7 | `cache-consistency-reviewer`, `ecc:java-reviewer` |
 | 8 | Ninguno |
 | 9 | `ecc:security-reviewer` |
@@ -48,7 +49,8 @@ Modelos: Sonnet para implementar y revisar; Opus para `cache-consistency-reviewe
 ./gradlew build
 ./gradlew updateKotlinAbi      # solo si cambió la API pública; revisa el diff del volcado
 ./gradlew checkKotlinAbi
-./gradlew valkeyTest           # desde la tarea 4; necesita valkey-server en el PATH
+./gradlew valkeyTest           # desde la tarea 4; necesita Docker en marcha
+./gradlew functionalTest       # desde la tarea 6.1; necesita Docker en marcha
 ./gradlew -p build-logic cleanTest test
 bash scripts/check-oss-docs.sh
 ```

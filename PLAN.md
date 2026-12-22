@@ -61,7 +61,7 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 - **`null` de la fuente:** se devuelve y no se guarda; el siguiente `get` vuelve a consultarla.
 - **Claves:** `String`, `Int`, `Long` y `UUID` se escriben con `toString()`. Cualquier otro tipo exige una función `key` al crear la caché; sin ella, se rechaza (decisión H). Una clave vacía lanza `IllegalArgumentException`.
 - **Cierre:** `close()` se puede repetir. Después, cualquier operación lanza `IllegalStateException`, y `write` no ejecuta la escritura.
-- **Errores propios:** `SmartCacheException` y su subclase `LoadTimeoutException`. Los de la fuente y los de `write` llegan sin envolver.
+- **Errores propios:** `SmartCacheException` y su subclase `LoadTimeoutException`. Los de la fuente y los de `write` llegan sin envolver, salvo una `CancellationException` de la fuente que no venga de `close()` ni de `loadTimeout` (un `withTimeout` dentro de ella o una fuente que cancela su propia carga): llega como `SmartCacheException` con la original como causa (§3.1). La de `write` no se envuelve, porque el bloque corre en la corrutina de quien llama. La cancelación de quien llama tampoco se envuelve.
 - **Nombres de caché y `prefix`:** `[A-Za-z0-9_.-]{1,64}`. Un nombre repetido se rechaza.
 - **`ValkeyConfig`:** `host`, `port` = 6379, `username`, `password`, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. `toString()` no muestra la contraseña.
 - **Arranque:** `remote` y `tiered` bloquean hasta conectar (y suscribirse, en `tiered`). Si Valkey no está disponible, arrancan en modo caído (§3.2). Una configuración o contraseña errónea lanza.
@@ -167,7 +167,7 @@ write(key, block):  ejecutar block; siempre, aunque falle o se cancele: invalida
 aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 ```
 
-- `local`: sin L2 ni avisos; `put` guarda directamente en L1.
+- `local`: sin L2 ni avisos; `put` guarda directamente en L1. Como `put` escribe en L1, comprobar la marca y guardar en L1 (`guardarEnL1`) es un solo paso bajo el cerrojo de esa marca, igual que `drop` y `put`: la segunda comprobación de `guardarEnL1` borraría el valor de un `put` concurrente.
 - `remote`: sin L1 ni avisos; se mantiene la carga única por clave.
 - `put` en `tiered` no escribe en L1: la siguiente lectura trae el valor de L2. Evita que dos `put` simultáneos dejen en L1 el perdedor.
 - La carga corre en un *scope* propio: cancelar a quien espera no la cancela.
@@ -181,6 +181,7 @@ aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 | El valor no se puede codificar | Tras una carga: se devuelve sin guardarlo, con aviso en el log. En `put`: `SmartCacheException` |
 | Bytes ilegibles en L2 | Se trata como ausente y se sobrescribe |
 | La fuente lanza o vence `loadTimeout` | La excepción (`LoadTimeoutException` si venció) llega a todos los que esperan; no se guarda nada |
+| La fuente lanza `CancellationException` que no viene de `close()` ni de `loadTimeout`, también si la fuente cancela su propia carga | Llega a todos los que esperan como una misma `SmartCacheException`, con la original como causa; no se guarda nada. Si se cancela quien espera, recibe su propia `CancellationException`, sin envolver, y la carga sigue |
 
 Log con `System.Logger` (sin dependencias). Nunca incluye claves, valores ni contraseñas.
 
@@ -201,7 +202,7 @@ Lo que ya estaba en L1 conserva su `localTtl`. Mientras dura la caída no hay av
 **Recuperación**, en este orden:
 
 1. Borrar de L2 las claves pendientes y publicar sus avisos. Se borran, no se reescriben: otra instancia pudo cambiar el dato después, y la siguiente lectura trae el valor bueno de la fuente.
-2. Vaciar la memoria e incrementar todos los `marks`, para que una carga iniciada durante la caída no guarde nada.
+2. Incrementar todos los `marks`, cada uno bajo el cerrojo de su marca, y después vaciar la memoria, para que una carga iniciada durante la caída no guarde nada.
 3. Volver al modo normal, solo si no han entrado claves pendientes nuevas; si las hay, repetir desde 1. Comprobar que no quedan y cambiar de modo es una sola operación bajo el mismo cerrojo que usa quien anota. Si algo falla, se sigue en modo caído y se conservan las pendientes.
 
 **Límites de las claves pendientes.** Viven en memoria, hasta 100 000 por instancia. Si la instancia se reinicia durante la caída, o supera ese número (se avisa en el log), L2 puede conservar el valor viejo hasta `ttl`.
@@ -276,17 +277,18 @@ Tamaño nominal: S = 0,5 días-persona, M = 1, L = 2,5.
 | 4 | Modo `remote` | 2, 3 | M |
 | 5 | Modo `tiered` con pub/sub | 4 | L |
 | 6 | Valkey caído | 5 | L |
+| 6.1 | Prueba funcional con dos instancias | 6 | M |
 | 7 | Fachada Java | 2, 3 | S |
 | 8 | README y ejemplos | 6, 7 | S |
-| 9 | Publicación 0.1.0 | 8 | L |
+| 9 | Publicación 0.1.0 | 6.1, 8 | L |
 
 Se ejecutan en orden, de una en una. El detalle y los criterios de cada una están en §7.
 
-Total nominal: 12 días-persona. Con el factor 1,7 del plan anterior, unos 20; aquel plan calculaba 72 y 122. La estimación no está contrastada con tareas ya hechas.
+Total nominal: 13 días-persona. Con el factor 1,7 del plan anterior, unos 22; aquel plan calculaba 72 y 122. La estimación no está contrastada con tareas ya hechas.
 
 **Camino corto:** tras la tarea 2 ya hay una caché en memoria utilizable; tras la 6, los tres modos completos.
 
-Las pruebas con Valkey real son una tarea de Gradle aparte, `valkeyTest`, que arranca su propio `valkey-server` y falla, no se omite, si no lo encuentra (§7, tarea 4). Las de tiempo usan `runTest` y un `Ticker` derivado de su planificador.
+Las pruebas con Valkey real usan Docker y son dos tareas de Gradle aparte: `valkeyTest` (§7, tarea 4) y `functionalTest`, con dos instancias completas (§7, tarea 6.1). Sin Docker fallan, no se omiten. La versión 0.1.0 no se publica sin las dos en verde. Las de tiempo usan `runTest` y un `Ticker` derivado de su planificador.
 
 ### 5.1 Datos ya medidos que ahorran trabajo
 
@@ -387,7 +389,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 
 **Objetivo:** una caché en memoria utilizable, con el contrato definitivo.
 
-**Archivos:** `SmartCaches.kt`, `SmartCache.kt`, `CacheOptions.kt` y, en `internal/`, `LocalCache.kt` (Caffeine), `SingleFlight.kt`, `Marks.kt` y `DefaultSmartCache.kt`. Se pueden unir si quedan pequeños.
+**Archivos:** `SmartCaches.kt`, `SmartCache.kt`, `CacheOptionsBuilder.kt` (`CacheOptions.kt` queda para la clase Java de la tarea 7) y, en `internal/`, `LocalCache.kt` (Caffeine), `SingleFlight.kt`, `Marks.kt`, `CacheRuntime.kt` (reloj, *dispatcher*, *executor* y puntos de control de pruebas) y `DefaultSmartCache.kt`. Se pueden unir si quedan pequeños.
 
 **Detalle**
 - Firmas de §2.2, sin `remote`, `tiered` ni `asAsync`. La función `inline` llama a otra `@PublishedApi internal` que recibe los `KType`.
@@ -443,8 +445,10 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - *Standalone* y cluster según `cluster`. TLS activo salvo `tls = false`. El cliente se crea al llamar a `remote`.
 - Comportamiento provisional hasta la tarea 6: si Valkey falla al arrancar, se lanza `SmartCacheException`; si falla al leer o al guardar una carga, se usa la fuente; si falla en `put`, `invalidate` o `write`, se lanza `SmartCacheException` después de intentarlo.
 - Un tipo no admitido por §2.1 se rechaza al crear la caché.
-- `valkeyTest`: tarea de Gradle con su propio *source set*, fuera de `check`. Las pruebas arrancan y paran procesos `valkey-server` en puertos libres de `127.0.0.1` y directorios temporales: uno solo y un cluster de tres primarios (con `valkey-cli --cluster create`). El ejecutable sale del `PATH` o de `VALKEY_SERVER`. Se cierran siempre, también si la prueba falla.
-- CI: job `valkey` con JDK 21 y Valkey 9.2.1, obtenido de la imagen oficial fijada por *digest*. Se añade a `needs` del job `ci`.
+- `valkeyTest`: tarea de Gradle con su propio *source set*, fuera de `check`. Usa Docker con la imagen oficial `valkey/valkey` 9.2.1, fijada por *digest*, y llama a la orden `docker` desde un ayudante de pruebas, sin dependencias nuevas.
+- El ayudante arranca un servidor solo o un cluster de tres primarios, y sabe pararlo y volver a arrancarlo con los mismos datos (`appendonly yes`), en el mismo puerto o en otro libre. Publica solo en puertos libres de `127.0.0.1`. El cluster va en un único contenedor, con los mismos puertos dentro y fuera, para que las direcciones que anuncian los nodos sirvan desde la máquina.
+- Los contenedores llevan una etiqueta propia de la ejecución y se borran siempre, también si la prueba falla. No se toca ningún otro contenedor, imagen ni volumen.
+- CI: job `valkey` con JDK 21, que ejecuta `valkeyTest` con el Docker del *runner*. Se añade a `needs` del job `ci`.
 - En `ci.yml`, el job `ci` ejecuta `./gradlew classes` antes de las pruebas de `build-logic` porque AT-M09 lee el bytecode compilado: una dependencia de orden que no se ve. Al editar el archivo, se hace explícita (que la prueba compile lo que lee) o se quita.
 
 **Pruebas**
@@ -492,6 +496,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Un `put`, `invalidate` o `write` cuya orden a L2 vence queda pendiente: pudo aplicarse o no.
 - Arranque con Valkey parado: se entra en modo caído y se sigue intentando conectar. Una contraseña o configuración errónea lanza. Comprobar que GLIDE los distingue; si no, parar y consultar a Edgar.
 - Un único aviso en el log al entrar y otro al salir.
+- Todo incremento de `marks`, también el de la recuperación, se hace bajo el cerrojo de su marca. En la recuperación: incrementar todos los `marks`, cada uno bajo el cerrojo de su marca, y después vaciar la memoria. Al revés, una carga de la caída que compruebe su marca aún sin cambiar guarda entre el vaciado y el incremento, y su valor sobrevive.
 
 **Pruebas**
 - Con dobles y tiempo virtual: `tiered` lee y escribe en memoria, y vence en `outageTtl`. Lo que ya estaba en L1 conserva `localTtl`.
@@ -503,6 +508,32 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Con Valkey real: parar y arrancar el servidor con dos instancias, y arrancar la aplicación con el servidor parado.
 
 **Terminada cuando** pasan `./gradlew build` y `./gradlew valkeyTest`, y no queda ninguna mención al comportamiento provisional.
+
+### Task 6.1: Prueba funcional con dos instancias
+
+**Objetivo:** comprobar la librería como la usaría un servicio: dos procesos, Valkey real y una API externa. Es requisito para publicar 0.1.0.
+
+**Archivos:** *source set* `functionalTest` con su tarea de Gradle, fuera de `check`. Reutiliza el ayudante de Docker de la tarea 4. No cambia el código de la librería: si aparece un fallo, se escribe la prueba que lo reproduce y se corrige en esta misma rama.
+
+**Detalle**
+- **API falsa:** un `HttpServer` del JDK dentro de la prueba, con un valor por clave. Admite GET y POST, cuenta las lecturas por clave y puede retrasar respuestas.
+- **Instancia:** una aplicación mínima en modo `tiered`, con `get` y `write` contra la API falsa. La prueba arranca dos procesos de Java, A y B, y les habla por HTTP en `127.0.0.1`. Son procesos separados para poder matar uno de verdad.
+- **Tiempos:** `localTtl` y `outageTtl` se eligen por escenario. Donde se comprueba un aviso o la recuperación son mucho más largos que la espera máxima, para que el vencimiento no oculte un fallo.
+- **Esperas:** se consulta una condición hasta un plazo máximo, con mensaje de error claro. Sin pausas fijas y sin repetir la prueba hasta que pase.
+- Cada escenario usa claves nuevas. Los procesos y contenedores se cierran siempre.
+- CI: se ejecuta en el job `valkey`, después de `valkeyTest`.
+
+**Pruebas**
+1. **Lectura fría y caliente:** la primera lectura en A consulta la API una vez. La segunda en A y la primera en B no la consultan.
+2. **Escribir en una y leer en la otra:** con el dato en la L1 de ambas, un `write` en A hace que B devuelva el valor nuevo por el aviso, antes de `localTtl`.
+3. **Ráfaga sobre una clave:** 200 lecturas simultáneas de un dato ausente, repartidas entre A y B, con la API retrasada. Todas reciben el valor y la API recibe como máximo una lectura por instancia.
+4. **Valkey apagado:** A y B siguen respondiendo. Un `write` en A llega a la API y A devuelve el valor nuevo. B puede conservar el viejo hasta que venza su memoria, y después lee el nuevo de la API.
+5. **Valkey recuperado:** antes de que A pueda reconectarse, la prueba arranca Valkey con los datos de antes de la caída en otro puerto libre, que A y B no usan, confirma que el valor viejo de la clave escrita en el escenario 4 seguía guardado y lo para; sin eso no probaría nada. Así la lectura no compite con la recuperación de A, que borra sus pendientes. Solo entonces Valkey vuelve, con esos datos, en el puerto de A y B. Después, A y B devuelven el nuevo, y un `write` posterior en B vuelve a avisar a A.
+6. **Reinicio de una instancia:** con Valkey en marcha se mata A sin cerrarla. B sigue funcionando. A arranca de nuevo, lee de L2 sin consultar la API y recibe los avisos de B.
+
+**Fuera de esta prueba:** carga, rendimiento y cluster, que ya cubre `valkeyTest`. Tampoco se comprueba matar una instancia durante la caída: perder sus claves pendientes es un límite aceptado (§3.2).
+
+**Terminada cuando** pasan `./gradlew build`, `./gradlew valkeyTest` y `./gradlew functionalTest`, también en CI.
 
 ### Task 7: Fachada Java
 
@@ -534,6 +565,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Comparación breve con JetCache, Redisson y la caché de cliente de GLIDE. Cada dato se comprueba en su documentación oficial ese día y la enlaza. Los dominios nuevos se añaden a `allowed-doc-hosts.txt`.
 - Los ejemplos viven en `src/test` como pruebas; una comprobación asegura que el texto del README coincide con ellos.
 - Decir que `kotlinx-serialization-protobuf` es experimental según su documentación.
+- Avisar de que las cargas corren por defecto en `Dispatchers.Default`: una fuente que bloquea (JDBC, un cliente HTTP bloqueante) ocupa sus hilos. Hay que envolverla en `withContext(Dispatchers.IO)` o usar un cliente no bloqueante. `loadTimeout` libera la clave igualmente, porque su temporizador corre en un hilo propio.
 
 **Terminada cuando** los ejemplos se ejecutan en `./gradlew build` y pasan `check-oss-docs.sh` y las pruebas de `build-logic`.
 
@@ -549,4 +581,4 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Publicar en un repositorio local y usarlo desde un proyecto externo limpio, en Kotlin y en Java, en los tres modos.
 - `CHANGELOG.md` y una lista de pasos manuales para Edgar: repositorio público, protección de `main` y comprobaciones pendientes del ADR-031, claves, publicación y etiqueta.
 
-**Terminada cuando** el proyecto externo funciona con la versión local y Edgar tiene la lista. Después de publicar, se repite con la versión de Maven Central.
+**Terminada cuando** `valkeyTest` y `functionalTest` pasan en el commit que se va a publicar, el proyecto externo funciona con la versión local y Edgar tiene la lista. Después de publicar, se repite con la versión de Maven Central.

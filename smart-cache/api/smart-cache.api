@@ -1,9 +1,41 @@
+public final class io/github/edgar2701/smartcache/CacheOptionsBuilder {
+	public final fun getLoadTimeout-UwyO8pc ()J
+	public final fun getLocalTtl-FghU774 ()Lkotlin/time/Duration;
+	public final fun getMaxEntries ()J
+	public final fun getOutageTtl-FghU774 ()Lkotlin/time/Duration;
+	public final fun getTtl-FghU774 ()Lkotlin/time/Duration;
+	public final fun setLoadTimeout-LRDsOJo (J)V
+	public final fun setLocalTtl-BwNAW2A (Lkotlin/time/Duration;)V
+	public final fun setMaxEntries (J)V
+	public final fun setOutageTtl-BwNAW2A (Lkotlin/time/Duration;)V
+	public final fun setTtl-BwNAW2A (Lkotlin/time/Duration;)V
+}
+
 public final class io/github/edgar2701/smartcache/LoadTimeoutException : io/github/edgar2701/smartcache/SmartCacheException {
 	public fun <init> (Ljava/lang/String;)V
 }
 
+public abstract interface class io/github/edgar2701/smartcache/SmartCache {
+	public abstract fun get (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun invalidate (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun put (Ljava/lang/Object;Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun write (Ljava/lang/Object;[Ljava/lang/Object;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public class io/github/edgar2701/smartcache/SmartCacheException : java/lang/RuntimeException {
+	public fun <init> (Ljava/lang/String;)V
 	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class io/github/edgar2701/smartcache/SmartCaches : java/lang/AutoCloseable {
+	public static final field Companion Lio/github/edgar2701/smartcache/SmartCaches$Companion;
+	public fun close ()V
+	public final fun createCache (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/reflect/KType;Lkotlin/reflect/KType;)Lio/github/edgar2701/smartcache/SmartCache;
+	public static final fun local ()Lio/github/edgar2701/smartcache/SmartCaches;
+}
+
+public final class io/github/edgar2701/smartcache/SmartCaches$Companion {
+	public final fun local ()Lio/github/edgar2701/smartcache/SmartCaches;
 }
 
