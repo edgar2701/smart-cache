@@ -74,12 +74,14 @@ Run these before you open a pull request:
 - `./gradlew build`: compiles, runs the tests, the Spotless format check and the ABI check (`checkKotlinAbi`).
 - `./gradlew updateKotlinAbi`: rewrites the API dump when the public API changed. Review the diff of the dump.
 - `./gradlew -p build-logic cleanTest test`: runs the tests of the repository checks (SPDX headers, CI workflows,
-  repository hygiene, bytecode level). Run `./gradlew classes` first: one of them reads the compiled classes.
+  repository hygiene, bytecode level). The task compiles the module first, because one of them reads its classes.
+- `./gradlew valkeyTest`: runs the tests against a real Valkey, standalone and cluster, in Docker (image pinned by
+  digest). It needs a running Docker daemon and fails without it; it is not part of `build`.
 - `for s in scripts/check-*.sh; do bash "$s"; done`: runs the governance checks.
 - `for t in scripts/test/*.sh; do bash "$t"; done`: runs the tests of those checks.
 
-CI runs `./gradlew build` on JDK 11, 17 and 21, and the build-logic tests and the scripts in the `ci` job, on pull
-requests and on pushes to `develop`.
+CI runs `./gradlew build` on JDK 11, 17 and 21, `./gradlew valkeyTest` in the `valkey` job, and the build-logic tests and
+the scripts in the `ci` job, on pull requests and on pushes to `develop`.
 
 ## Code and license
 

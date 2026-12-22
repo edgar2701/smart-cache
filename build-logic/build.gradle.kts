@@ -20,3 +20,16 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
 }
+
+// AT-M09 reads the compiled classes of the module (smart-cache/build/classes/kotlin/main). The test compiles what it reads
+// itself, so no caller has to remember to run `./gradlew classes` first. The module is a different build (this one
+// is only the build logic), hence the call to its wrapper.
+val compileModuleForBytecodeTest by tasks.registering(Exec::class) {
+    description = "Compiles the module whose bytecode level AT-M09 reads."
+    workingDir = rootDir.parentFile
+    commandLine("./gradlew", "--quiet", ":smart-cache:classes")
+}
+
+tasks.test {
+    dependsOn(compileModuleForBytecodeTest)
+}

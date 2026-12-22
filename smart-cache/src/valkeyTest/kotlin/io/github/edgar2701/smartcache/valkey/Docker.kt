@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache.valkey
+
+import io.github.edgar2701.smartcache.ValkeyConfig
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * The `docker` command, called through [ProcessBuilder] (no library). Everything this run creates carries the label
+ * [LABEL_KEY]=[runId]; [removeEverything] removes exactly that, also from a shutdown hook, and never touches any other
+ * container, image or volume.
+ */
+internal object Docker {
+    /**
+     * Official image `valkey/valkey` 9.2.1 by the digest of its multi-arch index (arm64 and amd64), so that a laptop and
+     * a CI runner run the same bytes. Obtained from the Docker Hub registry: the `docker-content-digest` header of
+     * `GET /v2/valkey/valkey/manifests/9.2.1` with an OCI index `Accept`.
+     */
+    const val IMAGE = "valkey/valkey:9.2.1@sha256:1b0f8bddc9e92cfb06880738844dcfab84133c7b6a4825f5379cfcd7b8d53c70"
+
+    /** The label key of the containers and volumes of this project's tests. Its value is the id of one test run. */
+    const val LABEL_KEY = "io.github.edgar2701.smartcache.valkeytest"
+
+    val runId: String = UUID.randomUUID().toString()
+
+    private val counter =
+        java.util.concurrent.atomic
+            .AtomicInteger()
+    private val ownContainers = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val ownVolumes = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    init {
+        Runtime.getRuntime().addShutdownHook(Thread({ runCatching { removeEverything() } }, "valkeytest-cleanup"))
+    }
+
+    class Result(
+        val exitCode: Int,
+        val output: String,
+    )
+
+    /** Runs `docker [args]` and waits at most [timeout]. */
+    fun run(
+        vararg args: String,
+        timeout: Duration = 120.seconds,
+    ): Result {
+        val process =
+            try {
+                ProcessBuilder(listOf("docker") + args).redirectErrorStream(true).start()
+            } catch (failure: java.io.IOException) {
+                throw AssertionError("The docker command cannot be run, and valkeyTest needs Docker: ${failure.message}", failure)
+            }
+        val output = StringBuilder()
+        val reader = Thread { process.inputStream.bufferedReader().forEachLine { output.appendLine(it) } }.apply { start() }
+        if (!process.waitFor(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
+            process.destroyForcibly()
+            throw AssertionError("`docker ${args.take(2).joinToString(" ")}` did not finish within $timeout")
+        }
+        reader.join()
+        return Result(process.exitValue(), output.toString().trim())
+    }
+
+    /** Like [run], but a non-zero exit fails with the output of docker. */
+    fun runOk(
+        vararg args: String,
+        timeout: Duration = 120.seconds,
+    ): String {
+        val result = run(*args, timeout = timeout)
+        check(result.exitCode == 0) { "`docker ${args.joinToString(" ")}` failed (${result.exitCode}): ${result.output}" }
+        return result.output
+    }
+
+    /** Fails with a clear message when the Docker daemon does not answer. */
+    fun requireAvailable() {
+        val result = run("version", "--format", "{{.Server.Version}}", timeout = 30.seconds)
+        if (result.exitCode != 0) throw AssertionError("Docker is not available, and valkeyTest needs it: ${result.output}")
+    }
+
+    fun newName(kind: String): String = "smartcache-valkeytest-${runId.take(8)}-$kind-${counter.incrementAndGet()}"
+
+    /** Creates a labeled volume that holds the data of one server, so that a restart can find it again. */
+    fun createVolume(): String {
+        val name = newName("data")
+        runOk("volume", "create", "--label", "$LABEL_KEY=$runId", name)
+        ownVolumes += name
+        return name
+    }
+
+    /** Starts a labeled container in the background and returns its name. [args] go after the image (or [entrypoint]). */
+    fun startContainer(
+        kind: String,
+        volume: String,
+        ports: List<Int>,
+        entrypoint: String? = null,
+        args: List<String>,
+    ): String {
+        val name = newName(kind)
+        val command =
+            buildList {
+                addAll(listOf("run", "-d", "--init", "--name", name, "--label", "$LABEL_KEY=$runId", "-v", "$volume:/data"))
+                // Published on the loopback of the machine only, with the same port inside and outside.
+                ports.forEach { addAll(listOf("-p", "127.0.0.1:$it:$it")) }
+                if (entrypoint != null) addAll(listOf("--entrypoint", entrypoint))
+                add(IMAGE)
+                addAll(args)
+            }
+        ownContainers += name
+        runOk(*command.toTypedArray(), timeout = 300.seconds)
+        return name
+    }
+
+    fun stopContainer(name: String) {
+        runOk("stop", "-t", "30", name, timeout = 60.seconds)
+    }
+
+    /** Removes the given containers (running or not) and then the given volumes. Safe to call twice. */
+    fun remove(
+        containers: List<String>,
+        volumes: List<String>,
+    ) {
+        if (containers.isNotEmpty()) run("rm", "-f", *containers.toTypedArray(), timeout = 60.seconds)
+        if (volumes.isNotEmpty()) run("volume", "rm", "-f", *volumes.toTypedArray(), timeout = 60.seconds)
+        ownContainers.removeAll(containers)
+        ownVolumes.removeAll(volumes)
+    }
+
+    /** Removes everything this run created, by label. Only the shutdown hook uses it: a leak guard. */
+    fun removeEverything() {
+        val containers = run("ps", "-a", "-q", "--filter", "label=$LABEL_KEY=$runId").output.lines().filter { it.isNotBlank() }
+        if (containers.isNotEmpty()) run("rm", "-f", *containers.toTypedArray(), timeout = 60.seconds)
+        val volumes = run("volume", "ls", "-q", "--filter", "label=$LABEL_KEY=$runId").output.lines().filter { it.isNotBlank() }
+        if (volumes.isNotEmpty()) run("volume", "rm", "-f", *volumes.toTypedArray(), timeout = 60.seconds)
+        ownContainers.clear()
+        ownVolumes.clear()
+    }
+
+    /** Containers of this run that still exist, running or not. */
+    fun containersOfThisRun(): List<String> =
+        run("ps", "-a", "--filter", "label=$LABEL_KEY=$runId", "--format", "{{.Names}}").output.lines().filter { it.isNotBlank() }
+
+    fun volumesOfThisRun(): List<String> =
+        run("volume", "ls", "--filter", "label=$LABEL_KEY=$runId", "--format", "{{.Name}}").output.lines().filter { it.isNotBlank() }
+
+    /** A port that is free on the loopback now. */
+    fun freePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+
+    /** A free port below 50000, so that the cluster bus port (port + 10000) is valid too. */
+    fun freeClusterPort(): Int {
+        repeat(200) {
+            val candidate = Random.nextInt(20_000, 50_000)
+            val free = runCatching { ServerSocket(candidate, 1, InetAddress.getByName("127.0.0.1")).use { true } }.getOrDefault(false)
+            if (free) return candidate
+        }
+        throw AssertionError("no free port found for the cluster")
+    }
+}
+
+/** Waits for [condition] with bounded polls; fails with [message] if it does not hold within [timeout]. Never a fixed pause. */
+internal fun awaitCondition(
+    message: String,
+    timeout: Duration = 30.seconds,
+    condition: () -> Boolean,
+) {
+    val deadline = System.nanoTime() + timeout.inWholeNanoseconds
+    var lastError: Throwable? = null
+    while (System.nanoTime() < deadline) {
+        try {
+            if (condition()) return
+            lastError = null
+        } catch (failure: Exception) {
+            lastError = failure
+        }
+        Thread.sleep(25)
+    }
+    throw AssertionError(
+        "Timed out after $timeout waiting for: $message" + (
+            lastError?.let {
+                " (last error: ${it.javaClass.simpleName})"
+            } ?: ""
+        ),
+    )
+}
+
+/** A Valkey that tests can reach on `127.0.0.1`. */
+internal interface ValkeyFixture : AutoCloseable {
+    /** A configuration for a client of this server (TLS off: the server speaks plain text, published on loopback only). */
+    fun config(
+        password: String? = null,
+        requestTimeout: java.time.Duration = java.time.Duration.ofSeconds(5),
+    ): ValkeyConfig
+}
+
+/**
+ * One standalone server in a container, with `appendonly yes` on a labeled volume, so that it can be stopped and started
+ * again with the same data, on the same port or on another free one ([restart]).
+ */
+internal class StandaloneValkey private constructor(
+    private val password: String?,
+    port: Int,
+) : ValkeyFixture {
+    private val volume = Docker.createVolume()
+    private val containers = mutableListOf<String>()
+    private var container: String
+    var port: Int = port
+        private set
+
+    init {
+        container =
+            try {
+                startServer(port)
+            } catch (failure: Throwable) {
+                // Nobody gets this object, so nobody would close it: remove what was started.
+                close()
+                throw failure
+            }
+    }
+
+    private fun startServer(port: Int): String {
+        val args =
+            buildList {
+                addAll(listOf("valkey-server", "--port", "$port", "--dir", "/data", "--appendonly", "yes", "--appendfsync", "always"))
+                // The published port reaches the server from the Docker bridge, which protected mode would refuse.
+                addAll(listOf("--protected-mode", "no"))
+                if (password != null) addAll(listOf("--requirepass", password))
+            }
+        val name = Docker.startContainer("standalone", volume, listOf(port), args = args)
+        containers += name
+        awaitCondition("the server on port $port answers PING") { cli(name, port, "PING") == "PONG" }
+        return name
+    }
+
+    private fun cli(
+        name: String,
+        port: Int,
+        vararg command: String,
+    ): String {
+        val auth = if (password != null) arrayOf("--no-auth-warning", "-a", password) else emptyArray()
+        val result = Docker.run("exec", name, "valkey-cli", "-p", "$port", *auth, *command, timeout = 30.seconds)
+        check(result.exitCode == 0) { "valkey-cli failed: ${result.output}" }
+        return result.output
+    }
+
+    /** Runs a command with `valkey-cli` inside the container, for example `cli("GET", "k")`. */
+    fun cli(vararg command: String): String = cli(container, port, *command)
+
+    override fun config(
+        password: String?,
+        requestTimeout: java.time.Duration,
+    ): ValkeyConfig = ValkeyConfig("127.0.0.1", port, password = password ?: this.password, tls = false, requestTimeout = requestTimeout)
+
+    /** Stops the server (a clean shutdown that keeps the data). */
+    fun stop() {
+        Docker.stopContainer(container)
+    }
+
+    /** Stops the server if it runs and starts it again with the same data, on [onPort] (the same one by default). */
+    fun restart(onPort: Int = port) {
+        stop()
+        // A new container on the same volume: the data (the append-only file) is the same, the port can change.
+        Docker.remove(listOf(container), emptyList())
+        containers -= container
+        port = onPort
+        container = startServer(onPort)
+    }
+
+    override fun close() {
+        Docker.remove(containers.toList(), listOf(volume))
+    }
+
+    companion object {
+        fun start(
+            password: String? = null,
+            port: Int = Docker.freePort(),
+        ): StandaloneValkey {
+            Docker.requireAvailable()
+            return StandaloneValkey(password, port)
+        }
+    }
+}
+
+/** A cluster of three primaries in ONE container; each node uses the same port inside and outside. */
+internal class ClusterValkey private constructor() : ValkeyFixture {
+    private val volume = Docker.createVolume()
+    private val ports = generateSequence { Docker.freeClusterPort() }.distinct().take(3).toList()
+    private lateinit var container: String
+
+    init {
+        try {
+            launch()
+        } catch (failure: Throwable) {
+            Docker.remove(listOfNotNull(if (::container.isInitialized) container else null), listOf(volume))
+            throw failure
+        }
+    }
+
+    private fun launch() {
+        val script =
+            """
+            set -e
+            for p in ${ports.joinToString(" ")}; do
+              mkdir -p /data/${'$'}p
+              valkey-server --port ${'$'}p --dir /data/${'$'}p --cluster-enabled yes --cluster-config-file nodes.conf \
+                --cluster-announce-ip 127.0.0.1 --appendonly yes --protected-mode no --daemonize yes
+            done
+            for p in ${ports.joinToString(" ")}; do
+              until [ "${'$'}(valkey-cli -p ${'$'}p ping 2>/dev/null)" = "PONG" ]; do sleep 0.1; done
+            done
+            valkey-cli --cluster create ${ports.joinToString(" ") { "127.0.0.1:$it" }} --cluster-yes
+            exec tail -f /dev/null
+            """.trimIndent()
+        container = Docker.startContainer("cluster", volume, ports, entrypoint = "sh", args = listOf("-c", script))
+        for (port in ports) {
+            awaitCondition("the cluster node on port $port is ok with all the slots assigned", timeout = 90.seconds) {
+                val info = Docker.run("exec", container, "valkey-cli", "-p", "$port", "cluster", "info", timeout = 30.seconds).output
+                "cluster_state:ok" in info && "cluster_slots_assigned:16384" in info
+            }
+        }
+    }
+
+    /** The port of the first node, from which a client discovers the others. */
+    val port: Int get() = ports.first()
+
+    /** Runs a command with `valkey-cli` on the first node, inside the container. */
+    fun cli(vararg command: String): String = Docker.runOk("exec", container, "valkey-cli", "-p", "$port", *command, timeout = 30.seconds)
+
+    override fun config(
+        password: String?,
+        requestTimeout: java.time.Duration,
+    ): ValkeyConfig =
+        ValkeyConfig("127.0.0.1", ports.first(), password = password, tls = false, cluster = true, requestTimeout = requestTimeout)
+
+    override fun close() {
+        Docker.remove(listOf(container), listOf(volume))
+    }
+
+    companion object {
+        fun start(): ClusterValkey {
+            Docker.requireAvailable()
+            return ClusterValkey()
+        }
+    }
+}

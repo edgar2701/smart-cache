@@ -8,11 +8,14 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import java.util.concurrent.Executor
 import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * What a [io.github.edgar2701.smartcache.SmartCaches] needs from its surroundings. Tests replace all of it:
  * the [ticker] and the [dispatcher] come from `runTest`'s scheduler, the [executor] of Caffeine runs inline so that
  * eviction is observable, and [checkpoints] let a test stop a load at each step of the algorithm.
+ *
+ * [logger] receives the warnings of the library; it never gets keys, values or passwords.
  *
  * [timerDispatcher] runs the `loadTimeout` deadlines. It must not be the [dispatcher] of the loads: a source that blocks
  * its thread can occupy every thread of that one, and the deadline that releases its waiters would never run. When
@@ -25,8 +28,10 @@ internal class CacheRuntime(
     val executor: Executor = ForkJoinPool.commonPool(),
     val checkpoints: Checkpoints = Checkpoints.NONE,
     timerDispatcher: CoroutineDispatcher? = null,
+    val logger: System.Logger = System.getLogger(LOGGER_NAME),
 ) {
-    private val ownedTimer: ScheduledThreadPoolExecutor? = if (timerDispatcher == null) newTimerThread() else null
+    private val timerThreadRef = AtomicReference<Thread?>()
+    private val ownedTimer: ScheduledThreadPoolExecutor? = if (timerDispatcher == null) newTimerThread(timerThreadRef) else null
 
     val timerDispatcher: CoroutineDispatcher =
         timerDispatcher ?: ownedTimer!!.asCoroutineDispatcher()
@@ -34,15 +39,23 @@ internal class CacheRuntime(
     /** Tasks waiting in the owned timer's queue, cancelled ones included. Used by tests; 0 for an injected timer. */
     fun timerQueueSize(): Int = ownedTimer?.queue?.size ?: 0
 
+    /** Test probe: the `smart-cache-timer` thread of this runtime, once it exists. */
+    fun timerThread(): Thread? = timerThreadRef.get()
+
     /** Stops the timer thread if this runtime created it. Call it after the caches are closed. */
     fun shutdownTimer() {
         ownedTimer?.shutdownNow()
     }
 
-    private companion object {
-        fun newTimerThread(): ScheduledThreadPoolExecutor =
+    internal companion object {
+        const val LOGGER_NAME = "io.github.edgar2701.smartcache"
+
+        fun newTimerThread(created: AtomicReference<Thread?>): ScheduledThreadPoolExecutor =
             ScheduledThreadPoolExecutor(1) { task ->
-                Thread(task, "smart-cache-timer").apply { isDaemon = true }
+                Thread(task, "smart-cache-timer").apply {
+                    isDaemon = true
+                    created.set(this)
+                }
             }.apply {
                 // A load that finishes cancels its timer: the cancelled task must leave the queue at once and not stay
                 // there, holding the flight, until its deadline. It has to be a ScheduledThreadPoolExecutor itself:

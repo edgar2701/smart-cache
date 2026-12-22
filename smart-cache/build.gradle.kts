@@ -51,3 +51,27 @@ tasks.named<Test>("test") {
 }
 
 tasks.named("check") { dependsOn(testWithoutProtobuf) }
+
+// valkeyTest: the tests against a real Valkey, standalone and cluster, in Docker (PLAN §5, task 4). Its own source set
+// (src/valkeyTest), outside `check`: a machine without Docker still builds, and `valkeyTest` fails there instead of
+// skipping. It sees the internals of main (the store behind `remote`) through the association.
+val valkeyTestCompilation =
+    kotlin.target.compilations.create("valkeyTest") {
+        associateWith(kotlin.target.compilations.getByName("main"))
+    }
+
+configurations.named("valkeyTestImplementation") { extendsFrom(configurations.testImplementation.get()) }
+configurations.named("valkeyTestRuntimeOnly") { extendsFrom(configurations.testRuntimeOnly.get()) }
+
+val valkeyTest by tasks.registering(Test::class) {
+    description = "Runs the tests against a real Valkey in Docker (standalone and cluster). Fails without Docker."
+    group = "verification"
+    testClassesDirs = valkeyTestCompilation.output.classesDirs
+    classpath = files(valkeyTestCompilation.output.allOutputs, sourceSets.main.get().output, valkeyTestCompilation.runtimeDependencyFiles)
+    // The result depends on Docker and on Valkey, not only on the files: never "UP-TO-DATE".
+    outputs.upToDateWhen { false }
+    testLogging {
+        events("passed", "skipped", "failed")
+        showStandardStreams = false
+    }
+}

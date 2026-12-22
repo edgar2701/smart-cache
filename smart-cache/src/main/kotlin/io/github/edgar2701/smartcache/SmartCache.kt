@@ -4,7 +4,9 @@ package io.github.edgar2701.smartcache
 /**
  * A named cache created with [SmartCaches.cache].
  *
- * Values are shared by reference: they must be immutable. After [SmartCaches.close], every operation throws
+ * Values are shared by reference: they must be immutable. **`ByteArray` values are never copied** (neither on `put`
+ * nor on `get`, in any mode): do not modify an array after you pass it to [put] or after you get it from [get]. After
+ * [SmartCaches.close], every operation throws
  * [IllegalStateException] and [write] does not run its block.
  */
 public interface SmartCache<K : Any, V : Any> {

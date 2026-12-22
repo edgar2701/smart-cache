@@ -10,16 +10,19 @@ import kotlin.time.Duration.Companion.seconds
  * Invalid values are rejected with [IllegalArgumentException] when the cache is created.
  */
 public class CacheOptionsBuilder internal constructor() {
-    /** Required, greater than zero. Lifetime of an entry; in `local` mode, its lifetime in memory. */
+    /** Required, greater than zero. Lifetime of an entry: in `local` mode in memory, in `remote` mode in Valkey. */
     public var ttl: Duration? = null
 
-    /** Not supported in `local` mode. */
+    /** Only for `tiered` mode; `local` and `remote` reject it. */
     public var localTtl: Duration? = null
 
-    /** Not supported in `local` mode. */
+    /**
+     * Greater than zero and not above [ttl]. `local` rejects it; `remote` validates it, but it has no effect until the
+     * outage mode arrives.
+     */
     public var outageTtl: Duration? = null
 
-    /** Greater than zero. Maximum number of entries in memory. Default 10 000. */
+    /** Greater than zero. Maximum number of entries in memory. Default 10 000. `remote` keeps no entries in memory. */
     public var maxEntries: Long = 10_000
 
     /** Greater than zero. A load that takes longer fails with [LoadTimeoutException]. Default 30 seconds. */

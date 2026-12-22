@@ -46,7 +46,7 @@ private object CI_TRIGGERS {
             .filter { it.isNotEmpty() }
     }
 }
-private val REQUIRED_CI_NEEDS = listOf("build", "codeql", "dependency-review")
+private val REQUIRED_CI_NEEDS = listOf("build", "valkey", "codeql", "dependency-review")
 
 @Tag("AT-OS08")
 class AtOs08CiMatrixTest {

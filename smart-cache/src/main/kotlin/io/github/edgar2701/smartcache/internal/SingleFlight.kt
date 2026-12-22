@@ -4,12 +4,33 @@ package io.github.edgar2701.smartcache.internal
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
+
+/**
+ * What a load uses to bound its call to the source: [around] arms the deadline of `loadTimeout`, runs [block] and disarms
+ * it. Only the call to the source goes inside.
+ */
+internal class SourceDeadline(
+    private val arm: () -> Job,
+) {
+    suspend fun <T> around(block: suspend () -> T): T {
+        val timer = arm()
+        try {
+            return block()
+        } finally {
+            // A cancelled timer leaves the queue of the timer thread at once (removeOnCancelPolicy).
+            timer.cancel()
+        }
+    }
+}
 
 /**
  * One load per key and instance. The first caller starts it in [scope], which is the cache's own and not the caller's:
@@ -17,9 +38,11 @@ import kotlin.time.Duration
  * that they all receive as the very same instance (the result is held as data, so the coroutines library never
  * copies the exception).
  *
- * The deadline [loadTimeout] is enforced here and not inside the load: a source that blocks its thread never reaches a
- * suspension point, so it could not be cancelled, but its waiters and its key must be released all the same. When the
- * deadline expires, [onTimeout] runs first (the cache uses it to change the mark, so that the late load stores nothing),
+ * The deadline [loadTimeout] measures only the query to the source of truth: the load arms it right before it calls the
+ * source and disarms it when the source returns or throws ([SourceDeadline.around]). Reading or writing L2 is not part
+ * of it; GLIDE's `requestTimeout` bounds those. The deadline is enforced here and not inside the load: a source that
+ * blocks its thread never reaches a suspension point, so it could not be cancelled, but its waiters and its key must be
+ * released all the same. When the deadline expires, [onTimeout] runs first (the cache uses it to change the mark, so that the late load stores nothing),
  * then every waiter receives [timeoutError], the key is freed and the load is cancelled as far as it can be. The
  * deadline runs on [timerDispatcher] and only completes waiters and frees the key: it never calls the source or blocks.
  *
@@ -62,7 +85,7 @@ internal class SingleFlight(
 
     suspend fun join(
         key: String,
-        load: suspend () -> Any?,
+        load: suspend (SourceDeadline) -> Any?,
     ): Any? {
         val fresh = Flight()
         val flight = flights.putIfAbsent(key, fresh) ?: fresh.also { start(key, it, load) }
@@ -80,13 +103,25 @@ internal class SingleFlight(
     private fun start(
         key: String,
         flight: Flight,
-        load: suspend () -> Any?,
+        load: suspend (SourceDeadline) -> Any?,
     ) {
         val job =
             scope.launch {
+                val loadJob = currentCoroutineContext().job
+                val deadline =
+                    SourceDeadline {
+                        // Not on the dispatcher of the loads: if blocked sources fill it, nothing there could run this.
+                        scope.launch(timerDispatcher) {
+                            delay(loadTimeout)
+                            if (!flight.outcome.isCompleted) {
+                                onTimeout(key)
+                                if (finish(key, flight, Outcome.Failure(timeoutError()))) loadJob.cancel()
+                            }
+                        }
+                    }
                 val outcome =
                     try {
-                        Outcome.Value(load())
+                        Outcome.Value(load(deadline))
                     } catch (failure: Throwable) {
                         Outcome.Failure(
                             when {
@@ -105,17 +140,7 @@ internal class SingleFlight(
                     }
                 finish(key, flight, outcome)
             }
-        val timer =
-            // Not on the dispatcher of the loads: if blocked sources fill it, nothing there could run this.
-            scope.launch(timerDispatcher) {
-                delay(loadTimeout)
-                if (!flight.outcome.isCompleted) {
-                    onTimeout(key)
-                    if (finish(key, flight, Outcome.Failure(timeoutError()))) job.cancel()
-                }
-            }
         job.invokeOnCompletion {
-            timer.cancel()
             // A load cancelled before it ran never reaches `finish`.
             if (!flight.outcome.isCompleted) finish(key, flight, Outcome.Failure(closedError()))
         }

@@ -13,22 +13,44 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.reflect.KType
 import kotlin.time.Duration
 
-/** The options of one cache after validation. `localTtl` and `outageTtl` join them in the tasks of `tiered`. */
+/**
+ * The options of one cache after validation. `localTtl` joins them in the task of `tiered`. [outageTtl] is validated in
+ * `remote` and unused until task 6.
+ */
 internal class ResolvedOptions(
     val ttl: Duration,
     val maxEntries: Long,
     val loadTimeout: Duration,
+    val outageTtl: Duration? = null,
 ) {
     companion object {
         /** Validates [builder] for `local` mode. Messages never contain keys or values. */
         fun forLocal(builder: CacheOptionsBuilder): ResolvedOptions {
-            val ttl = requireNotNull(builder.ttl) { "ttl is required" }
-            require(ttl > Duration.ZERO) { "ttl must be greater than zero" }
+            val ttl = commonOptions(builder)
             require(builder.localTtl == null) { "localTtl is not supported in local mode" }
             require(builder.outageTtl == null) { "outageTtl is not supported in local mode" }
+            return ResolvedOptions(ttl, builder.maxEntries, builder.loadTimeout)
+        }
+
+        /** Validates [builder] for `remote` mode: no `localTtl`, and an `outageTtl` above zero and not above `ttl`. */
+        fun forRemote(builder: CacheOptionsBuilder): ResolvedOptions {
+            val ttl = commonOptions(builder)
+            require(builder.localTtl == null) { "localTtl is only supported in tiered mode" }
+            val outageTtl = builder.outageTtl
+            if (outageTtl != null) {
+                require(outageTtl > Duration.ZERO) { "outageTtl must be greater than zero" }
+                require(outageTtl <= ttl) { "outageTtl must not be greater than ttl" }
+            }
+            return ResolvedOptions(ttl, builder.maxEntries, builder.loadTimeout, outageTtl)
+        }
+
+        /** The rules of every mode; returns `ttl`. */
+        private fun commonOptions(builder: CacheOptionsBuilder): Duration {
+            val ttl = requireNotNull(builder.ttl) { "ttl is required" }
+            require(ttl > Duration.ZERO) { "ttl must be greater than zero" }
             require(builder.maxEntries > 0) { "maxEntries must be greater than zero" }
             require(builder.loadTimeout > Duration.ZERO) { "loadTimeout must be greater than zero" }
-            return ResolvedOptions(ttl, builder.maxEntries, builder.loadTimeout)
+            return ttl
         }
     }
 }
@@ -60,7 +82,8 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     private val runtime: CacheRuntime,
     scope: CoroutineScope,
     private val closed: AtomicBoolean,
-) : SmartCache<K, V> {
+) : SmartCache<K, V>,
+    ManagedCache {
     private val marks = Marks()
     private val local = LocalCache(options.maxEntries, runtime.ticker, runtime.executor)
     private val flights =
@@ -83,7 +106,7 @@ internal class DefaultSmartCache<K : Any, V : Any>(
         @Suppress("UNCHECKED_CAST")
         (local.getIfPresent(encoded) as V?)?.let { return it }
         @Suppress("UNCHECKED_CAST")
-        return flights.join(encoded) { load(encoded, key) } as V?
+        return flights.join(encoded) { deadline -> load(encoded, key, deadline) } as V?
     }
 
     override suspend fun <R> write(
@@ -126,18 +149,18 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     }
 
     /** Empties L1 when the [io.github.edgar2701.smartcache.SmartCaches] closes. */
-    fun clear() {
+    override fun clear() {
         local.invalidateAll()
     }
 
     /** Loads in flight. Used by tests. */
-    fun loadsInFlight(): Int = flights.size
+    override fun loadsInFlight(): Int = flights.size
 
     /** Whether a thread waits for the lock of [encoded]'s mark. Used by tests. */
-    fun hasThreadWaitingForMark(encoded: String): Boolean = marks.lockOf(encoded).hasQueuedThreads()
+    override fun hasThreadWaitingForMark(encoded: String): Boolean = marks.lockOf(encoded).hasQueuedThreads()
 
     /** Entries held in memory. Used by tests. */
-    fun entryCount(): Long = local.entryCount()
+    override fun entryCount(): Long = local.entryCount()
 
     /** §3's `drop`: increments the mark, detaches the load in flight and removes the entry, in that order. */
     private fun drop(encoded: String) {
@@ -172,10 +195,11 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     private suspend fun load(
         encoded: String,
         key: K,
+        deadline: SourceDeadline,
     ): V? {
         val mark = marks.read(encoded)
         checkpoints.afterMark(encoded)
-        val loaded = source(key)
+        val loaded = deadline.around { source(key) }
         checkpoints.afterSource(encoded)
         val value = loaded ?: return null
         storeInLocal(encoded, value, mark)
