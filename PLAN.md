@@ -507,6 +507,8 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - `GlideL2Store` relanza cualquier `CancellationException`, también la de un `CompletableFuture` cancelado por otro. Debe relanzarla solo si la corrutina está cancelada; si no, traducirla a `L2StoreException`.
 - El modo caído depende de que `requestTimeout` sea finito, para que ninguna operación espere a Valkey sin límite: mantenerlo validado > 0 y nunca sin límite.
 - Todo incremento de `marks`, también el de la recuperación, se hace bajo el cerrojo de su marca. En la recuperación: incrementar todos los `marks`, cada uno bajo el cerrojo de su marca, y después vaciar la memoria. Al revés, una carga de la caída que compruebe su marca aún sin cambiar guarda entre el vaciado y el incremento, y su valor sobrevive.
+- Regla provisional de la tarea 5: en `tiered`, L1 guarda un valor cargado solo si L2 lo tiene (no si el `SET` falla ni si `NX` encuentra otro valor). No vale en modo caído: §3.2 guarda en L1 con `outageTtl`.
+- Los puntos de control no significan lo mismo en cada modo: `beforeStore` va antes del `SET` en L2 en `remote` y `tiered` (en `local`, antes de guardar en L1); `afterStore` va tras el `SET` en `remote` y tras guardar en L1 en `tiered`, donde no se ejecuta si el `SET` no escribió. Las pruebas que fuercen un paso usan un punto con el mismo sentido en ambos modos (por ejemplo, uno propio para el `SET` en L2).
 
 **Pruebas**
 - Con dobles y tiempo virtual: `tiered` lee y escribe en memoria, y vence en `outageTtl`. Lo que ya estaba en L1 conserva `localTtl`.
