@@ -3,6 +3,7 @@ package io.github.edgar2701.smartcache
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
@@ -10,12 +11,15 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -146,6 +150,57 @@ class LocalLoadTest {
             hang = false
             assertEquals(UserDto("1", "late"), users.get(1))
             assertEquals(2, source.calls)
+            caches.close()
+        }
+
+    @Test
+    fun `loadTimeout frees the key even when the source blocks a thread`() =
+        runTest {
+            val caches = localCaches()
+            val release = CountDownLatch(1)
+            val lateFinished = CompletableDeferred<Unit>()
+            val calls = AtomicInteger()
+            val source: suspend (Long) -> UserDto? = {
+                when (calls.incrementAndGet()) {
+                    // A blocking call that cannot be interrupted, e.g. JDBC. It ignores cancellation and answers late.
+                    1 -> {
+                        try {
+                            withContext(Dispatchers.IO) { release.await() }
+                        } catch (ignored: CancellationException) {
+                            // The late answer below is what the test is about.
+                        }
+                        lateFinished.complete(Unit)
+                        UserDto("1", "late")
+                    }
+
+                    else -> {
+                        UserDto("1", "second")
+                    }
+                }
+            }
+            val users =
+                caches.cache<Long, UserDto>("users", source = source) {
+                    ttl = 10.minutes
+                    loadTimeout = 5.seconds
+                }
+            try {
+                val waiters = List(3) { async { runCatching { users.get(1) } } }
+                runCurrent()
+                advanceTimeBy(5.seconds)
+                runCurrent()
+
+                assertTrue(waiters.all { it.isCompleted }, "the waiters were released while the source is still blocked")
+                assertTrue(waiters.all { it.await().exceptionOrNull() is LoadTimeoutException })
+                assertEquals(UserDto("1", "second"), users.get(1), "the key is free: a new load started")
+                assertEquals(2, calls.get())
+            } finally {
+                release.countDown()
+            }
+            lateFinished.await()
+            runCurrent()
+
+            assertEquals(UserDto("1", "second"), users.get(1), "the late answer was not stored")
+            assertEquals(2, calls.get())
             caches.close()
         }
 

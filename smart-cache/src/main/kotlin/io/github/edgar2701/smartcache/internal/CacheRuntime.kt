@@ -30,6 +30,11 @@ internal class Checkpoints(
     val beforeStore: suspend (key: String) -> Unit = {},
     /** In `guardarEnL1`, after storing and before the second mark check. */
     val afterStore: suspend (key: String) -> Unit = {},
+    /**
+     * In `guardarEnL1`, inside the lock of the mark, after the check and before the store. Not `suspend`: nothing may
+     * suspend while the lock is held. A test blocks here with a latch to hold the lock from a real thread.
+     */
+    val insideStore: (key: String) -> Unit = {},
     /** In `invalidate`, before `drop`. A test can make it throw to simulate a failing invalidation. */
     val beforeInvalidate: suspend (key: String) -> Unit = {},
 ) {

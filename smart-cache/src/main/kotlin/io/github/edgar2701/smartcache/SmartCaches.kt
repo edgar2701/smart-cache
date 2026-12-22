@@ -69,6 +69,12 @@ public class SmartCaches internal constructor(
     /** Test probe: entries held in memory by the cache [name], after pending maintenance. */
     internal fun localEntryCount(name: String): Long = synchronized(lock) { caches[name] }?.entryCount() ?: 0L
 
+    /** Test probe: whether a thread waits for the lock of the mark of [encodedKey] in the cache [name]. */
+    internal fun hasThreadWaitingForMark(
+        name: String,
+        encodedKey: String,
+    ): Boolean = synchronized(lock) { caches[name] }?.hasThreadWaitingForMark(encodedKey) ?: false
+
     /** Releases everything and cancels the loads in flight. Calling it again has no effect. */
     override fun close() {
         val toClear =

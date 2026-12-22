@@ -55,37 +55,43 @@ class LocalInvalidationTest {
     }
 
     @Test
-    fun `a read after the invalidate does not join the earlier load`() =
+    fun `a read after the invalidate does not join the earlier load, and the earlier load leaves the later one alone`() =
         runTest {
             val caches = localCaches()
             val firstGate = CompletableDeferred<Unit>()
-            var first = true
-            val tracked =
+            val secondGate = CompletableDeferred<Unit>()
+            // Call 1 is the load F1 and call 2 the load F2; both wait for their gate.
+            var call = 0
+            val source =
                 CountingSource {
-                    // Only the first call waits; the second one answers at once.
-                    if (first) {
-                        first = false
-                        firstGate.await()
-                        UserDto("1", "old")
-                    } else {
-                        UserDto("1", "new")
+                    when (++call) {
+                        1 -> firstGate.await().let { UserDto("1", "old") }
+                        2 -> secondGate.await().let { UserDto("1", "new") }
+                        else -> UserDto("1", "third")
                     }
                 }
-            val users = caches.cache<Long, UserDto>("users", source = tracked::invoke) { ttl = 10.minutes }
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
 
-            val before = async { users.get(1) }
+            val readerOne = async { users.get(1) }
             runCurrent()
             users.invalidate(1)
-            val after = async { users.get(1) }
+            val readerTwo = async { users.get(1) }
             runCurrent()
+            assertEquals(2, source.calls, "the read after the invalidate started its own load")
 
-            assertEquals(2, tracked.calls, "the second read started its own load")
-            assertEquals(UserDto("1", "new"), after.await())
-
+            // F1 finishes while F2 is still running: it must not take F2's place in the map.
             firstGate.complete(Unit)
-            assertEquals(UserDto("1", "old"), before.await())
+            runCurrent()
+            assertEquals(UserDto("1", "old"), readerOne.await())
+            val readerThree = async { users.get(1) }
+            runCurrent()
+            assertEquals(2, source.calls, "the third read joined F2: one load per key at a time")
+
+            secondGate.complete(Unit)
+            assertEquals(UserDto("1", "new"), readerTwo.await())
+            assertEquals(UserDto("1", "new"), readerThree.await())
             assertEquals(UserDto("1", "new"), users.get(1), "the earlier load did not overwrite the newer value")
-            assertEquals(2, tracked.calls)
+            assertEquals(2, source.calls)
             caches.close()
         }
 

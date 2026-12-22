@@ -119,6 +119,9 @@ internal class DefaultSmartCache<K : Any, V : Any>(
         local.invalidateAll()
     }
 
+    /** Whether a thread waits for the lock of [encoded]'s mark. Used by tests. */
+    fun hasThreadWaitingForMark(encoded: String): Boolean = marks.lockOf(encoded).hasQueuedThreads()
+
     /** Entries held in memory. Used by tests. */
     fun entryCount(): Long = local.entryCount()
 
