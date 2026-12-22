@@ -143,7 +143,7 @@ public class CacheOptions {                                      // inmutable, j
 
 ## 3. Cómo funciona
 
-Clave en Valkey: `prefix:cache:key`, sin llaves (aquí `{prefix}`, `{cache}` y `{key}` son marcadores; sin llaves no hay *hash tags* de cluster). Canal: `{prefix}:inv`. Mensaje UTF-8: `originId \n cache \n key`. El valor no lleva cabecera propia.
+Clave en Valkey: `prefix:cache:key`, sin llaves (aquí `{prefix}`, `{cache}` y `{key}` son marcadores; sin llaves no hay *hash tags* de cluster). Canal: `prefix:inv`. Mensaje UTF-8: `originId \n cache \n key`. El valor no lleva cabecera propia.
 
 `marks` son 256 contadores por caché; cada clave cae en uno. `drop(key)` incrementa su contador, retira la carga en curso y borra la entrada de L1, en ese orden.
 
@@ -475,6 +475,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - `tiered` no termina de arrancar hasta tener la suscripción activa.
 - Se avisa después de escribir o borrar en L2. Un fallo al avisar se registra y no hace fallar la operación.
 - L1 guarda con `localTtl`.
+- Con bytes ilegibles en L2, una carga en A hace `SET` sin `NX` y puede pisar un `put` que B hizo entretanto: las marcas no se comparten y en `remote` no hay avisos. Evaluar un `SET` condicional (por ejemplo `SET … IFEQ`, Valkey ≥ 8.1) si GLIDE 2.6.0 lo admite. Ampliar §3.3 para cubrir `put` exige decisión de Edgar.
 
 **Pruebas**
 - Con dobles: un `write` o `invalidate` en A borra L2 y la L1 de A y de B, y el siguiente `get` en B consulta la fuente. `put` en A hace que B lea el valor nuevo.
@@ -499,6 +500,9 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Un `put`, `invalidate` o `write` cuya orden a L2 vence queda pendiente: pudo aplicarse o no.
 - Arranque con Valkey parado: se entra en modo caído y se sigue intentando conectar. Una contraseña o configuración errónea lanza. Comprobar que GLIDE los distingue; si no, parar y consultar a Edgar.
 - Un único aviso en el log al entrar y otro al salir.
+- `L2StoreException` guarda solo el nombre de la clase: hay que distinguir errores de conexión o vencimiento de errores de datos o permisos con un campo que se rellene al traducir los errores de GLIDE, no comparando nombres.
+- El puerto `L2Store` no tiene una prueba de conexión para el chequeo cada 5 s: añadirla.
+- `GlideL2Store` relanza cualquier `CancellationException`, también la de un `CompletableFuture` cancelado por otro. Debe relanzarla solo si la corrutina está cancelada; si no, traducirla a `L2StoreException`.
 - Todo incremento de `marks`, también el de la recuperación, se hace bajo el cerrojo de su marca. En la recuperación: incrementar todos los `marks`, cada uno bajo el cerrojo de su marca, y después vaciar la memoria. Al revés, una carga de la caída que compruebe su marca aún sin cambiar guarda entre el vaciado y el incremento, y su valor sobrevive.
 
 **Pruebas**
@@ -570,6 +574,8 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Decir que `kotlinx-serialization-protobuf` es experimental según su documentación.
 - Explicar en el README que renombrar una subclase de una clase `sealed`, o reordenar campos sin `@ProtoNumber`, cambia el formato guardado.
 - Avisar de que las cargas corren por defecto en `Dispatchers.Default`: una fuente que bloquea (JDBC, un cliente HTTP bloqueante) ocupa sus hilos. Hay que envolverla en `withContext(Dispatchers.IO)` o usar un cliente no bloqueante. `loadTimeout` libera la clave igualmente, porque su temporizador corre en un hilo propio.
+- Decir que el *logger* nativo de GLIDE escribe por la salida estándar y puede mostrar direcciones, y que quien usa la librería lo configura con `glide.api.logging.Logger`: la librería no lo cambia.
+- Avisar de que `tls = false` con contraseña envía la contraseña en claro.
 
 **Terminada cuando** los ejemplos se ejecutan en `./gradlew build` y pasan `check-oss-docs.sh` y las pruebas de `build-logic`.
 
