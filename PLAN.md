@@ -475,7 +475,9 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - `tiered` no termina de arrancar hasta tener la suscripción activa.
 - Se avisa después de escribir o borrar en L2. Un fallo al avisar se registra y no hace fallar la operación.
 - L1 guarda con `localTtl`.
-- Con bytes ilegibles en L2, una carga hace `SET` sin `NX` y puede pisar un `put`. Pasa con un `put` de otra instancia B (las marcas no se comparten y en `remote` no hay avisos) y también con uno de la misma instancia: el `put` incrementa la marca antes de su `SET`, pero una carga que ya comprobó su marca y aún no ha enviado su `SET` (entre la comprobación y el envío) lo sobrescribe después del `put`. Comprobado con un punto de control antes del `SET`. Evaluar un `SET` condicional (por ejemplo `SET … IFEQ`, Valkey ≥ 8.1) si GLIDE 2.6.0 lo admite. Ampliar §3.3 para cubrir `put` exige decisión de Edgar.
+- Con bytes ilegibles en L2, una carga hace `SET` sin `NX` y puede pisar un `put`. Pasa con un `put` de otra instancia B (las marcas no se comparten y en `remote` no hay avisos) y también con uno de la misma instancia: el `put` incrementa la marca antes de su `SET`, pero una carga que ya comprobó su marca y aún no ha enviado su `SET` (entre la comprobación y el envío) lo sobrescribe después del `put`. Comprobado con un punto de control antes del `SET`; falta una prueba de regresión para esa ventana: añadirla en esta tarea o quitar la frase. Evaluar un `SET` condicional (por ejemplo `SET … IFEQ`, Valkey ≥ 8.1) si GLIDE 2.6.0 lo admite. Ampliar §3.3 para cubrir `put` exige decisión de Edgar.
+- `loadTimeout` mide solo la fuente. Antes y después de ella, una carga solo está acotada por el `requestTimeout` de GLIDE. El `GET` a L2 en `tiered` debe conservar ese límite: ninguna llamada a L2 sin límite, y `requestTimeout` no se sustituye.
+- En `SmartCaches.remote`, si construir `SmartCaches` o su *runtime* falla después de que `connect` tenga éxito, el cliente no se cierra. Cerrar el almacén en ese camino al tocar ese constructor.
 
 **Pruebas**
 - Con dobles: un `write` o `invalidate` en A borra L2 y la L1 de A y de B, y el siguiente `get` en B consulta la fuente. `put` en A hace que B lea el valor nuevo.
@@ -503,6 +505,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - `L2StoreException` guarda solo el nombre de la clase: hay que distinguir errores de conexión o vencimiento de errores de datos o permisos con un campo que se rellene al traducir los errores de GLIDE, no comparando nombres.
 - El puerto `L2Store` no tiene una prueba de conexión para el chequeo cada 5 s: añadirla.
 - `GlideL2Store` relanza cualquier `CancellationException`, también la de un `CompletableFuture` cancelado por otro. Debe relanzarla solo si la corrutina está cancelada; si no, traducirla a `L2StoreException`.
+- El modo caído depende de que `requestTimeout` sea finito, para que ninguna operación espere a Valkey sin límite: mantenerlo validado > 0 y nunca sin límite.
 - Todo incremento de `marks`, también el de la recuperación, se hace bajo el cerrojo de su marca. En la recuperación: incrementar todos los `marks`, cada uno bajo el cerrojo de su marca, y después vaciar la memoria. Al revés, una carga de la caída que compruebe su marca aún sin cambiar guarda entre el vaciado y el incremento, y su valor sobrevive.
 
 **Pruebas**
@@ -574,7 +577,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Decir que `kotlinx-serialization-protobuf` es experimental según su documentación.
 - Explicar en el README que renombrar una subclase de una clase `sealed`, o reordenar campos sin `@ProtoNumber`, cambia el formato guardado.
 - Avisar de que las cargas corren por defecto en `Dispatchers.Default`: una fuente que bloquea (JDBC, un cliente HTTP bloqueante) ocupa sus hilos. Hay que envolverla en `withContext(Dispatchers.IO)` o usar un cliente no bloqueante. `loadTimeout` libera la clave igualmente, porque su temporizador corre en un hilo propio.
-- Decir que el *logger* nativo de GLIDE escribe por la salida estándar y puede mostrar direcciones, y que quien usa la librería lo configura con `glide.api.logging.Logger`: la librería no lo cambia.
+- Decir que el *logger* nativo de GLIDE escribe por la salida estándar y puede mostrar direcciones, y que quien usa la librería lo configura con `glide.api.logging.Logger`: la librería no lo cambia. La comprobación de que no se filtra la contraseña cubre el nivel de log por defecto de GLIDE; quien active su log de depuración o traza lo hace bajo su responsabilidad.
 - Avisar de que `tls = false` con contraseña envía la contraseña en claro.
 
 **Terminada cuando** los ejemplos se ejecutan en `./gradlew build` y pasan `check-oss-docs.sh` y las pruebas de `build-logic`.
