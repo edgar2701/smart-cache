@@ -48,6 +48,12 @@ internal class InMemoryL2Store : L2Store {
     /** Runs at the start of each operation, before a programmed failure: a test stops the operation here. */
     var hook: suspend (op: L2Op, key: String) -> Unit = { _, _ -> }
 
+    /**
+     * Runs after an operation was applied to the data and before it returns: a test lets another coroutine run in the
+     * window between the effect of the operation and what its caller does next.
+     */
+    var afterOp: suspend (op: L2Op, key: String) -> Unit = { _, _ -> }
+
     private val failures = ConcurrentHashMap<L2Op, Throwable>()
 
     /** Makes every later [op] fail with [error] until [stopFailing]. */
@@ -87,7 +93,7 @@ internal class InMemoryL2Store : L2Store {
         getCounter.incrementAndGet()
         events += "GET $key"
         enter(L2Op.GET, key)
-        return data[key]
+        return data[key].also { afterOp(L2Op.GET, key) }
     }
 
     override suspend fun set(
@@ -106,6 +112,7 @@ internal class InMemoryL2Store : L2Store {
                 true
             }
         setCalls += SetCall(key, value, ttl, onlyIfAbsent, written)
+        afterOp(L2Op.SET, key)
         return written
     }
 
@@ -113,6 +120,7 @@ internal class InMemoryL2Store : L2Store {
         events += "DEL $key"
         enter(L2Op.DELETE, key)
         data.remove(key)
+        afterOp(L2Op.DELETE, key)
     }
 
     override suspend fun close() {

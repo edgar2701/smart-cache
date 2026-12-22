@@ -163,6 +163,59 @@ class RemoteInvalidationTest {
         }
 
     @Test
+    fun `invalidate drops the load in flight before the DEL, not only after it`() =
+        runTest {
+            val l2 = InMemoryL2Store()
+            val gate = Gate()
+            val caches = remoteCaches(l2, checkpoints = Checkpoints(afterSource = { gate.pass() }))
+            val users = caches.cache<Long, UserDto>("users", source = CountingSource()::invoke) { ttl = 10.minutes }
+            val loading = async { users.get(1) }
+            gate.reached.await()
+            // The DEL has been applied; the load now checks its mark and stores, before `invalidate` drops the second time.
+            var released = false
+            l2.afterOp = { op, _ ->
+                if (op == L2Op.DELETE && !released) {
+                    released = true
+                    gate.release.complete(Unit)
+                    loading.await()
+                }
+            }
+
+            users.invalidate(1)
+
+            assertNull(l2.peek("app:users:1"), "the load stored the old value after the DEL: ${l2.events}")
+            assertTrue(l2.events.none { it.startsWith("SET-NX") }, "the first drop changes the mark: ${l2.events}")
+            caches.close()
+        }
+
+    @Test
+    fun `put drops the load in flight before the SET, so a load over unreadable bytes cannot overwrite it`() =
+        runTest {
+            val l2 = InMemoryL2Store()
+            l2.seed("app:texts:k", byteArrayOf(0xC3.toByte(), 0x28)) // invalid UTF-8: the load will SET without NX
+            val gate = Gate()
+            val caches = remoteCaches(l2, checkpoints = Checkpoints(afterSource = { gate.pass() }))
+            val texts = caches.cache<String, String>("texts", source = { "loaded" }) { ttl = 10.minutes }
+            val loading = async { texts.get("k") }
+            gate.reached.await()
+            // put's SET has been applied; the load now checks its mark and, if it can, overwrites it (no NX).
+            var released = false
+            l2.afterOp = { op, _ ->
+                if (op == L2Op.SET && !released) {
+                    released = true
+                    gate.release.complete(Unit)
+                    loading.await()
+                }
+            }
+
+            texts.put("k", "put")
+
+            assertEquals("put", l2.peek("app:texts:k")!!.decodeToString(), "the load overwrote the put: ${l2.events}")
+            assertEquals(1, l2.setCalls.size, "the load did not even try to store: ${l2.events}")
+            caches.close()
+        }
+
+    @Test
     fun `a read after an invalidate does not join the load that started before it`() =
         runTest {
             val l2 = InMemoryL2Store()

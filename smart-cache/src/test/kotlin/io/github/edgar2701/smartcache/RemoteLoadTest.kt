@@ -4,12 +4,14 @@ package io.github.edgar2701.smartcache
 import io.github.edgar2701.smartcache.internal.Checkpoints
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.SerialDescriptor
@@ -259,6 +261,48 @@ class RemoteLoadTest {
             assertTrue(errors.all { it is LoadTimeoutException }, "got $errors")
             assertTrue(errors.none { it is CancellationException })
             assertTrue(l2.setCalls.isEmpty())
+            caches.close()
+        }
+
+    @Test
+    fun `a late load after loadTimeout stores nothing`() =
+        runTest {
+            val l2 = InMemoryL2Store()
+            val caches = remoteCaches(l2)
+            val late = CompletableDeferred<Unit>()
+            val answered = CompletableDeferred<Unit>()
+            var calls = 0
+            // A source that ignores cancellation and answers after the deadline (like a blocking JDBC call).
+            val source: suspend (Long) -> UserDto? = {
+                if (++calls == 1) {
+                    try {
+                        withContext(NonCancellable) { late.await() }
+                    } catch (_: CancellationException) {
+                        // The late answer below is what the test is about.
+                    }
+                    answered.complete(Unit)
+                    UserDto("1", "late")
+                } else {
+                    UserDto("1", "second")
+                }
+            }
+            val users =
+                caches.cache<Long, UserDto>("users", source = source) {
+                    ttl = 10.minutes
+                    loadTimeout = 5.seconds
+                }
+
+            val waiters = List(3) { async { runCatching { users.get(1) } } }
+            runCurrent()
+            advanceTimeBy(5.seconds)
+            runCurrent()
+            assertTrue(waiters.awaitAll().all { it.exceptionOrNull() is LoadTimeoutException })
+            late.complete(Unit)
+            answered.await()
+            runCurrent()
+
+            assertTrue(l2.setCalls.isEmpty(), "the late load stored its value: ${l2.events}")
+            assertNull(l2.peek("app:users:1"))
             caches.close()
         }
 
