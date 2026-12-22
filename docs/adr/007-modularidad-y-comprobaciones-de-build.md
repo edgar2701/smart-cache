@@ -18,7 +18,7 @@ Criterios: que la comprobación se ejecute en el build o en CI, que falle ante u
 
 ## Método
 - Las reglas viven en `build-logic/src/main/kotlin/smartcache/buildlogic/` (`SourceHeaderRules`, `WorkflowRules`, `HygieneRules`) y sus pruebas en `build-logic/src/test/kotlin/smartcache/buildlogic/`, cada una con su prueba negativa.
-- AT-M09 lee las clases compiladas de `smart-cache` y comprueba que todas son bytecode de Java 11 (versión de clase 55). Se ejecuta después de `./gradlew classes`.
+- AT-M09 lee las clases compiladas de `smart-cache` y comprueba que todas son bytecode de Java 11 (versión de clase 55). La tarea `test` de `build-logic` compila antes el módulo (`compileModuleForBytecodeTest`): no hay un paso previo que recordar.
 - Las pruebas se ejecutan con `./gradlew -p build-logic cleanTest test`, en el job `ci` del workflow.
 
 ## Resultado

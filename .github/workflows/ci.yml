@@ -39,6 +39,25 @@ jobs:
           ./gradlew build -PtestJdk=${{ matrix.jdk }}
           -Porg.gradle.java.installations.paths=${{ steps.jdk-test.outputs.path }}
 
+  valkey:
+    name: valkey
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      # Valkey real, standalone y cluster, con el Docker del runner (imagen fijada por digest en el ayudante de pruebas).
+      - name: valkeyTest
+        run: ./gradlew valkeyTest
+
   codeql:
     name: codeql
     # Solo en repos públicos: code scanning requiere GitHub Advanced Security en repos privados.
@@ -87,7 +106,7 @@ jobs:
 
   ci:
     name: ci
-    needs: [build, codeql, dependency-review]
+    needs: [build, valkey, codeql, dependency-review]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -116,9 +135,7 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      # AT-M09 lee las clases compiladas del módulo.
-      - name: compilar el módulo
-        run: ./gradlew classes
+      # AT-M09 compila por su cuenta las clases del módulo que lee (tarea compileModuleForBytecodeTest de build-logic).
       - name: build-logic
         run: ./gradlew -p build-logic cleanTest test
       # Scripts de gobernanza (AT-OS17): el job ci los ejecuta y falla si alguno falla.

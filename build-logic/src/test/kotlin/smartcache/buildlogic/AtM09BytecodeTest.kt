@@ -8,8 +8,8 @@ import org.junit.jupiter.api.Test
 import java.io.File
 import kotlin.io.path.createTempDirectory
 
-// AT-M09 bytecodeLevel: the classes of the module are Java 11 bytecode. Run it after compiling the module
-// (`./gradlew build`): it reads build/classes/kotlin/main.
+// AT-M09 bytecodeLevel: the classes of the module are Java 11 bytecode. It reads build/classes/kotlin/main, and the
+// `test` task of build-logic compiles them first (compileModuleForBytecodeTest), so it needs no earlier step.
 @Tag("AT-M09")
 class AtM09BytecodeTest {
 
