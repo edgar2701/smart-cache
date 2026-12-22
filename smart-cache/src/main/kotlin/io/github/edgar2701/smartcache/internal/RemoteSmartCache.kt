@@ -288,7 +288,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     private fun encode(key: K): String {
         if (closed.get()) throw closedException()
         val encoded = keyFunction(key)
-        require(encoded.isNotEmpty()) { "A key cannot be converted to an empty text" }
+        requireValidKeyText(encoded)
         return encoded
     }
 

@@ -74,6 +74,25 @@ internal class ResolvedOptions(
     }
 }
 
+/**
+ * Checks the text of a key before anything else runs: not empty, and no lone UTF-16 surrogate (a high one not followed
+ * by a low one, or a low one not preceded by a high one). In UTF-8 a lone surrogate becomes `?`, so two different keys
+ * would share one entry in Valkey. The messages are fixed text: they never hold the key.
+ */
+internal fun requireValidKeyText(encoded: String) {
+    require(encoded.isNotEmpty()) { "A key cannot be converted to an empty text" }
+    var i = 0
+    while (i < encoded.length) {
+        val c = encoded[i]
+        if (Character.isHighSurrogate(c) && i + 1 < encoded.length && Character.isLowSurrogate(encoded[i + 1])) {
+            i += 2
+            continue
+        }
+        require(!Character.isSurrogate(c)) { "A key cannot contain an unpaired UTF-16 surrogate" }
+        i++
+    }
+}
+
 /** Resolves how a key becomes text (decision H). Throws [IllegalArgumentException] for a type without a default. */
 internal fun <K : Any> keyFunctionFor(
     keyType: KType,
@@ -248,7 +267,7 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     private fun encode(key: K): String {
         if (closed.get()) throw closedException()
         val encoded = keyFunction(key)
-        require(encoded.isNotEmpty()) { "A key cannot be converted to an empty text" }
+        requireValidKeyText(encoded)
         return encoded
     }
 

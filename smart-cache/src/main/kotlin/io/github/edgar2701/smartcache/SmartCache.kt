@@ -8,6 +8,11 @@ package io.github.edgar2701.smartcache
  * nor on `get`, in any mode): do not modify an array after you pass it to [put] or after you get it from [get]. After
  * [SmartCaches.close], every operation throws
  * [IllegalStateException] and [write] does not run its block.
+ *
+ * Every operation checks the text of each key first (`toString()` or the `key` function of the cache): an empty text,
+ * or one with a lone UTF-16 surrogate (half of a pair), throws [IllegalArgumentException] before the source, memory or
+ * Valkey are touched, and [write] does not run its block. A valid pair, such as an emoji, is accepted. The message of
+ * the exception does not hold the key.
  */
 public interface SmartCache<K : Any, V : Any> {
     /**

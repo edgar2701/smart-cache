@@ -52,9 +52,10 @@ public class SmartCaches internal constructor(
     /**
      * Creates the cache [name].
      *
-     * @param name `[A-Za-z0-9_.-]{1,64}`, unique in this [SmartCaches].
+     * @param name `[A-Za-z0-9_.-]{1,64}` (ASCII only), unique in this [SmartCaches].
      * @param key converts a key to text. Required unless `K` is `String`, `Int`, `Long` or `java.util.UUID`
-     * (those use `toString()`). Two different keys must give different texts, and the text cannot be empty.
+     * (those use `toString()`). Two different keys must give different texts, and the text can be neither empty nor
+     * hold a lone UTF-16 surrogate: each operation rejects such a key with [IllegalArgumentException].
      * @param source read-only source of truth; a `null` result is returned and not cached.
      * @param options see [CacheOptionsBuilder].
      */
@@ -186,7 +187,7 @@ public class SmartCaches internal constructor(
          * [SmartCacheException] is thrown after trying. Neither the messages nor the logs hold keys, values or passwords.
          *
          * @param config how to reach Valkey. Its password never leaves it.
-         * @param prefix `[A-Za-z0-9_.-]{1,64}`: the namespace of the keys of this application.
+         * @param prefix `[A-Za-z0-9_.-]{1,64}` (ASCII only): the namespace of the keys of this application.
          * @throws IllegalArgumentException if [prefix] does not match the pattern.
          * @throws SmartCacheException if Valkey cannot be reached or refuses the credentials.
          */
@@ -229,7 +230,8 @@ public class SmartCaches internal constructor(
          * succeeds. Neither the messages nor the logs hold keys, values or passwords.
          *
          * @param config how to reach Valkey. Its password never leaves it.
-         * @param prefix `[A-Za-z0-9_.-]{1,64}`: the namespace of the keys and of the channel of this application.
+         * @param prefix `[A-Za-z0-9_.-]{1,64}` (ASCII only): the namespace of the keys and of the channel of this
+         * application.
          * @throws IllegalArgumentException if [prefix] does not match the pattern.
          * @throws SmartCacheException if Valkey cannot be reached, refuses the credentials or the subscription fails.
          */
