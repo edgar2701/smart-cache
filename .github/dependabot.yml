@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Actualizaciones de dependencias (PLAN T-0.9): acciones de GitHub, Gradle y los directorios de spikes y ejemplos.
+# Actualizaciones de dependencias: acciones de GitHub y Gradle.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -8,13 +8,5 @@ updates:
       interval: weekly
   - package-ecosystem: gradle
     directory: "/"
-    schedule:
-      interval: weekly
-  - package-ecosystem: gradle
-    directory: "/spikes"
-    schedule:
-      interval: weekly
-  - package-ecosystem: gradle
-    directory: "/examples"
     schedule:
       interval: weekly

@@ -4,7 +4,7 @@ about: Propose a change to smart-cache
 labels: enhancement
 ---
 
-<!-- smart-cache is in the design phase. Check PLAN.md section 1.2 (scope) first: features outside that scope are usually out of scope for 0.1.0. -->
+<!-- Check PLAN.md section 1 (scope) first: what it lists as out of the first version is not added; a new idea is noted in an issue. -->
 
 ## Problem
 
@@ -16,4 +16,4 @@ labels: enhancement
 
 ## Scope check
 
-- [ ] I checked PLAN.md section 1.2 and this request is not listed as out of scope.
+- [ ] I checked PLAN.md section 1 and this request is not listed as out of the first version.

@@ -7,8 +7,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.io.File
 
-// AT-OS02 everySourceFileHasSpdxHeader (docs/plan/ACCEPTANCE-TESTS.md, §7; T-0.8b). Cada .kt, .java y .kts del
-// repo declara SPDX-License-Identifier: Apache-2.0 en sus primeras líneas.
+// AT-OS02 everySourceFileHasSpdxHeader. Cada .kt, .java y .kts del repo declara SPDX-License-Identifier: Apache-2.0 en sus primeras líneas.
 
 /**
  * Archivos de código fuente versionados (.kt, .java, .kts), por ruta relativa, con su texto. Se usa git ls-files:
@@ -33,7 +32,7 @@ class AtOs02SpdxTest {
     fun everySourceFileHasSpdxHeader() {
         val files = sourceFilesOfRepo()
         // Guard: sin archivos leídos, la comprobación pasaría vacía y no probaría nada.
-        assertTrue(files.size >= 40, "solo se leyeron ${files.size} archivos de código fuente")
+        assertTrue(files.size >= 10, "solo se leyeron ${files.size} archivos de código fuente")
         assertEquals(emptyList<String>(), SourceHeaderRules.missingHeader(files))
     }
 

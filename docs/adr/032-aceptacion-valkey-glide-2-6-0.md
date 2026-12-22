@@ -1,15 +1,15 @@
 # ADR-032: Aceptación de io.valkey:valkey-glide 2.6.0 en la verificación de dependencias
-Estado: Aceptado. Decisión del mantenedor, 2026-12-16 (opción 1 de PLAN-DEFECT-001).
+Estado: Aceptado. Decisión del mantenedor, 2026-12-16 (se acepta GLIDE sin esperar una fuente oficial de su clave). Desde el 2026-12-21 (decisión D de PLAN.md §4, ADR-027) GLIDE se verifica solo por su suma SHA-256; la identidad de su clave sigue pendiente de contrastar antes de publicar.
 Fecha: 2026-12-16
 
 ## Contexto / pregunta
-El módulo `smart-cache-valkey` necesita `io.valkey:valkey-glide` 2.6.0 (PLAN V-1, V-28; `BaseClient` es parte de su API pública, M-3). ADR-027 y R-65 no tenían entrada para Glide, y PLAN-DEFECT-001 retrasó su verificación a T-6.4, lo que dejaba el esqueleto de valkey (T-R.1) sin poder compilar.
+El módulo `smart-cache` (el único, decisión C de PLAN.md §4) necesita `io.valkey:valkey-glide` 2.6.0. ADR-027 y R-65 no tenían entrada para Glide, y su verificación se había retrasado a T-6.4, lo que dejaba sin poder compilar el código que lo usa.
 
 La pregunta: ¿se acepta Glide 2.6.0 con la misma política que kotlinx y lz4-java (firma verificada, identidad no contrastada) o se sigue esperando una fuente oficial de la clave?
 
 ## Alternativas evaluadas (≥ 2) y criterios
 1. **Aceptar con la política de kotlinx y lz4-java** (elegida). Criterio: la firma del artefacto verifica con una clave concreta; la identidad queda registrada como riesgo aceptado hasta T-11.1.
-2. **Diferir a T-6.4** (PLAN-DEFECT-001 original). Criterio: no aceptar identidades sin fuente oficial. Coste: T-R.1 queda incompleta y valkey no compila.
+2. **Diferir la aceptación a T-6.4.** Criterio: no aceptar identidades sin fuente oficial. Coste: el código que usa Glide no compila hasta entonces.
 3. **Esperar una fuente oficial de la clave**. Criterio: contraste total. Coste: plazo no controlable por el proyecto.
 
 ## Método
@@ -28,7 +28,7 @@ La pregunta: ¿se acepta Glide 2.6.0 con la misma política que kotlinx y lz4-ja
 ## Decisión y consecuencias (secciones de PLAN.md afectadas)
 - Se acepta `io.valkey:valkey-glide` 2.6.0 con la misma política que kotlinx y lz4-java: **firma verificada, identidad no contrastada**, riesgo aceptado hasta T-11.1 (R-65). Antes de la primera publicación, el mantenedor debe contrastar la clave con una fuente oficial o confirmar de nuevo el riesgo.
 - Se acepta la clave de Apache Commons como dependencia transitiva de Glide (`commons-lang3`, `commons-parent`), con identidad contrastada.
-- PLAN-DEFECT-001 queda resuelto por esta decisión. Su premisa (verificación en T-6.4) se reemplaza por este ADR.
+- La verificación de Glide ya no espera a T-6.4: la reemplaza este ADR.
 - Consecuencias en el plan: V-1 y R-65 mantienen su texto; §15 registra el estado.
 - Cambiar esta decisión (por ejemplo, retirar Glide o exigir su fuente oficial) exige un ADR nuevo (§0.6).
 

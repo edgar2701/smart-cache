@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.io.File
 
-// AT-OS09 ciWorkflowsAreSecretFreeAndSafe (docs/plan/ACCEPTANCE-TESTS.md, §7; T-0.9). Ningún workflow usa disparadores
+// AT-OS09 ciWorkflowsAreSecretFreeAndSafe. Ningún workflow usa disparadores
 // de confianza elevada, secretos ni runners propios; cada job declara `permissions`; las acciones van fijadas por SHA;
 // solo el job de CodeQL concede `security-events: write`.
 

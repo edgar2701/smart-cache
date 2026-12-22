@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package smartcache.buildlogic
 
-// Cabecera de licencia de las fuentes (AT-OS02; PLAN T-0.8b). Función pura: la prueba le pasa el texto de cada
+// Cabecera de licencia de las fuentes (AT-OS02). Función pura: la prueba le pasa el texto de cada
 // archivo .kt, .java o .kts del repo.
 
 object SourceHeaderRules {

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package smartcache.buildlogic
 
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Tag
@@ -9,30 +8,26 @@ import org.junit.jupiter.api.Test
 import java.io.File
 import kotlin.io.path.createTempDirectory
 
-// AT-M09 bytecodeLevelPerModule (docs/plan/ACCEPTANCE-TESTS.md, §7).
+// AT-M09 bytecodeLevel: the classes of the module are Java 11 bytecode. Run it after compiling the module
+// (`./gradlew build`): it reads build/classes/kotlin/main.
 @Tag("AT-M09")
 class AtM09BytecodeTest {
 
     @Test
-    fun bytecodeLevelPerModule() {
-        val problems = PUBLISHED_MODULES.mapNotNull { module ->
-            bytecodeMismatch(module, classMajors(classDirOf(module)))
-        }
-
-        assertEquals(emptyList<String>(), problems)
+    fun bytecodeLevel() {
+        assertNull(bytecodeMismatch(MODULE, classMajors(classDirOf(MODULE))))
     }
 
-    // NEG: a class file of Java 11 in a module that must be Java 17, a Java 17 file in a Java 11
-    // module, and a module with no class files at all.
+    // NEG: a class file of Java 17, a mix of levels, and a module with no class files at all.
     @Test
-    fun bytecodeLevelPerModule_neg() {
+    fun bytecodeLevel_neg() {
         val dir = createTempDirectory("at-m09").toFile()
         File(dir, "A.class").writeBytes(classHeader(JAVA11_MAJOR))
 
-        assertNull(bytecodeMismatch("smart-cache-core", classMajors(dir)))
-        assertNotNull(bytecodeMismatch("smart-cache-jackson3", classMajors(dir)))
-        assertNotNull(bytecodeMismatch("smart-cache-core", setOf(JAVA17_MAJOR)))
-        assertNotNull(bytecodeMismatch("smart-cache-core", emptySet()))
+        assertNull(bytecodeMismatch(MODULE, classMajors(dir)))
+        assertNotNull(bytecodeMismatch(MODULE, setOf(JAVA17_MAJOR)))
+        assertNotNull(bytecodeMismatch(MODULE, setOf(JAVA11_MAJOR, JAVA17_MAJOR)))
+        assertNotNull(bytecodeMismatch(MODULE, emptySet()))
     }
 
     // Class file header: magic 0xCAFEBABE, minor 0, major version.

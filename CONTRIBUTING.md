@@ -4,9 +4,8 @@ Thank you for your interest in smart-cache. This document explains how to propos
 
 ## Before you start
 
-- Read [PLAN.md](PLAN.md). It is the design plan, and it defines the task IDs (`T-x.y`) used in commit messages.
-- For a bug or a feature idea, open an issue with the matching template first.
-- For a defect in the plan itself, use the *plan defect* issue template. It asks for the cited section.
+- Read [PLAN.md](PLAN.md). It is the only plan: scope, contract, decisions and the nine tasks that commit messages cite as `[Task N]`.
+- For a bug or a feature idea, open an issue with the matching template first. A new idea is noted in an issue; it does not enter the plan by itself.
 - Report security problems privately, as described in [SECURITY.md](SECURITY.md). Do not open a public issue for them.
 
 ## Developer Certificate of Origin (DCO)
@@ -22,7 +21,7 @@ Signed-off-by: Your Name <ID+USERNAME@users.noreply.github.com>
 Git adds the trailer when you pass `-s` (`--signoff`):
 
 ```
-git commit -s -m "docs(oss): explain DCO [T-0.3]"
+git commit -s -m "docs(oss): explain DCO [Task 1]"
 ```
 
 ### Using a privacy email address
@@ -59,10 +58,10 @@ The project plans to use the DCO2 app as its check. How it behaves with GitHub n
 
 ## Workflow
 
-1. Create a branch from `develop`.
-2. Make a focused change. Each pull request should implement one task from PLAN.md.
-3. Use Conventional Commits with the task ID: `<type>(<module>): <summary> [T-x.y]`.
-4. Open a pull request against `develop`. The pull request template lists the definition of done; complete every item.
+1. Create a branch from `develop`: `t-<number>/<short-name>`.
+2. Make a focused change. Each pull request implements one task from PLAN.md.
+3. Use Conventional Commits with the task: `<type>(<scope>): <summary> [Task N]`.
+4. Open a pull request against `develop`. The pull request template lists the criteria of PLAN.md section 5; complete every item.
 5. Wait for the `ci` check to pass. Maintainers merge with squash merge, and the final commit message keeps the `Signed-off-by` trailer.
 
 `main` does not receive merges during development.
@@ -71,22 +70,16 @@ The project plans to use the DCO2 app as its check. How it behaves with GitHub n
 
 Run these before you open a pull request:
 
-- `./gradlew check`: runs the Spotless format check (ktlint) and the tests of each module.
 - `./gradlew spotlessApply`: formats the Kotlin sources and the Gradle scripts with ktlint.
-- `./gradlew -p build-logic test`: runs the tests of the build checks.
-- `./gradlew verifyRedIsRed verifyNoRedLeft`: runs the RED tests (the `*Red` tasks) and checks that each one fails
-  only on the `TODO` of its owner or of a task it depends on. With no RED test, both pass (PLAN §9.3).
-- `scripts/check-traceability.sh`: checks that every requirement, test, owner and dependency agrees across
-  `PLAN.md`, `ACCEPTANCE-TESTS.md`, `TRACEABILITY.md` and the code (PLAN T-0.7).
-- `FLAKY_CHECK_RUNS=<n> scripts/flaky-check.sh <command>`: repeats a command (200 runs by default) to catch flaky
-  tests (PLAN §9.2).
-- `for t in scripts/test/*.sh; do bash "$t"; done`: runs the tests of the repository scripts. The scripts
-  themselves are in `scripts/`.
-- `./gradlew checkKotlinAbi`: checks the public API against its dump. It is not part of `check` until the
-  first dump exists (PLAN T-R.1).
+- `./gradlew build`: compiles, runs the tests, the Spotless format check and the ABI check (`checkKotlinAbi`).
+- `./gradlew updateKotlinAbi`: rewrites the API dump when the public API changed. Review the diff of the dump.
+- `./gradlew -p build-logic cleanTest test`: runs the tests of the repository checks (SPDX headers, CI workflows,
+  repository hygiene, bytecode level). Run `./gradlew classes` first: one of them reads the compiled classes.
+- `for s in scripts/check-*.sh; do bash "$s"; done`: runs the governance checks.
+- `for t in scripts/test/*.sh; do bash "$t"; done`: runs the tests of those checks.
 
-CI runs the governance scripts today (AT-OS17) and the tests of `scripts/test/`. `check-traceability.sh`, the RED
-checks and the Gradle checks join CI with the full pipeline (PLAN T-0.9).
+CI runs `./gradlew build` on JDK 11, 17 and 21, and the build-logic tests and the scripts in the `ci` job, on pull
+requests and on pushes to `develop`.
 
 ## Code and license
 

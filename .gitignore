@@ -10,7 +10,9 @@ build/
 .env
 .env.*
 local.properties
-spikes/build/
+
+# Caché del compilador de Kotlin (sesiones y errores), local de cada máquina
+.kotlin/
 
 # CodeGraph: índice local de la máquina, no se versiona
 .codegraph/
