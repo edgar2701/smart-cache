@@ -2,6 +2,7 @@
 package io.github.edgar2701.smartcache.internal
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -19,11 +20,13 @@ import kotlin.time.Duration
  * The deadline [loadTimeout] is enforced here and not inside the load: a source that blocks its thread never reaches a
  * suspension point, so it could not be cancelled, but its waiters and its key must be released all the same. When the
  * deadline expires, [onTimeout] runs first (the cache uses it to change the mark, so that the late load stores nothing),
- * then every waiter receives [timeoutError], the key is freed and the load is cancelled as far as it can be.
+ * then every waiter receives [timeoutError], the key is freed and the load is cancelled as far as it can be. The
+ * deadline runs on [timerDispatcher] and only completes waiters and frees the key: it never calls the source or blocks.
  */
 internal class SingleFlight(
     private val scope: CoroutineScope,
     private val loadTimeout: Duration,
+    private val timerDispatcher: CoroutineDispatcher,
     private val onTimeout: (key: String) -> Unit,
     private val timeoutError: () -> Throwable,
     private val closedError: () -> Throwable,
@@ -85,7 +88,8 @@ internal class SingleFlight(
                 finish(key, flight, outcome)
             }
         val timer =
-            scope.launch {
+            // Not on the dispatcher of the loads: if blocked sources fill it, nothing there could run this.
+            scope.launch(timerDispatcher) {
                 delay(loadTimeout)
                 if (!flight.outcome.isCompleted) {
                     onTimeout(key)

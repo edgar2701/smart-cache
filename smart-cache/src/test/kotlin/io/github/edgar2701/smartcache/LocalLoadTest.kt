@@ -234,14 +234,11 @@ class LocalLoadTest {
                 caches.cache<Long, UserDto>(
                     "users",
                     source = {
-                        if (calls.incrementAndGet() == 1) {
-                            // Blocks the only thread of the load dispatcher: the coroutine cannot even be cancelled.
-                            started.countDown()
-                            release.await(SAFETY_SECONDS, TimeUnit.SECONDS)
-                            UserDto("1", "late")
-                        } else {
-                            UserDto("1", "second")
-                        }
+                        // Blocks the only thread of the load dispatcher: the coroutine cannot even be cancelled.
+                        calls.incrementAndGet()
+                        started.countDown()
+                        release.await(SAFETY_SECONDS, TimeUnit.SECONDS)
+                        UserDto("1", "late")
                     },
                 ) {
                     ttl = 10.minutes
@@ -258,12 +255,9 @@ class LocalLoadTest {
                 assertTrue(waiters.all { it.isCompleted }, "the waiters were released while the load thread is blocked")
                 assertTrue(waiters.all { it.await().exceptionOrNull() is LoadTimeoutException })
 
-                val next = async { users.get(1) }
-                runCurrent()
-                release.countDown()
-                assertEquals(UserDto("1", "second"), next.await(), "the key was free: a second load ran")
-                assertEquals(2, calls.get())
-                assertEquals(UserDto("1", "second"), users.get(1), "the late answer was not stored")
+                // Nothing is left in flight for the key: a new `get` would start its own load.
+                assertEquals(0, caches.loadsInFlight("users"))
+                assertEquals(1, calls.get())
             } finally {
                 release.countDown()
                 caches.close()

@@ -66,6 +66,7 @@ internal class DefaultSmartCache<K : Any, V : Any>(
         SingleFlight(
             scope,
             loadTimeout = options.loadTimeout,
+            timerDispatcher = runtime.timerDispatcher,
             // The late load must store nothing: changing the mark is enough, `storeInLocal` checks it under the lock.
             onTimeout = { encoded -> marks.withStripe(encoded) { marks.bump(encoded) } },
             timeoutError = { LoadTimeoutException("The load did not finish within loadTimeout") },
@@ -124,6 +125,9 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     fun clear() {
         local.invalidateAll()
     }
+
+    /** Loads in flight. Used by tests. */
+    fun loadsInFlight(): Int = flights.size
 
     /** Whether a thread waits for the lock of [encoded]'s mark. Used by tests. */
     fun hasThreadWaitingForMark(encoded: String): Boolean = marks.lockOf(encoded).hasQueuedThreads()

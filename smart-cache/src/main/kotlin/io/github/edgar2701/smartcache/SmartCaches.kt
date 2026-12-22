@@ -69,6 +69,9 @@ public class SmartCaches internal constructor(
     /** Test probe: entries held in memory by the cache [name], after pending maintenance. */
     internal fun localEntryCount(name: String): Long = synchronized(lock) { caches[name] }?.entryCount() ?: 0L
 
+    /** Test probe: loads in flight in the cache [name]. */
+    internal fun loadsInFlight(name: String): Int = synchronized(lock) { caches[name] }?.loadsInFlight() ?: 0
+
     /** Test probe: whether a thread waits for the lock of the mark of [encodedKey] in the cache [name]. */
     internal fun hasThreadWaitingForMark(
         name: String,
