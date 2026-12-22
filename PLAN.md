@@ -600,6 +600,10 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Avisar de que las cargas corren por defecto en `Dispatchers.Default`: una fuente que bloquea (JDBC, un cliente HTTP bloqueante) ocupa sus hilos. Hay que envolverla en `withContext(Dispatchers.IO)` o usar un cliente no bloqueante. `loadTimeout` libera la clave igualmente, porque su temporizador corre en un hilo propio.
 - Decir que el *logger* nativo de GLIDE escribe por la salida estándar y puede mostrar direcciones, y que quien usa la librería lo configura con `glide.api.logging.Logger`: la librería no lo cambia. La comprobación de que no se filtra la contraseña cubre el nivel de log por defecto de GLIDE; quien active su log de depuración o traza lo hace bajo su responsabilidad.
 - Avisar de que `tls = false` con contraseña envía la contraseña en claro.
+- Con un primario de cluster caído, la instancia puede alternar entre modo normal y caído cada 5 s: vacía L1 en cada vuelta y escribe dos líneas de log por vuelta (§3.2).
+- Durante el reinicio normal de un cluster arrancado caído puede salir una vez el `WARNING` de «no es una caída, revisa credenciales y configuración», si una semilla acepta TCP antes de que el cluster esté listo. La instancia sigue reintentando.
+- Los permisos ACL que pide §2.
+- Corregir la KDoc de `maxEntries` en `CacheOptionsBuilder.kt` («`remote` keeps no entries in memory» ya no es cierto con `outageTtl`) y el comentario de `GlideErrors.kt` que cita el informe de la tarea 6, que no está versionado.
 
 **Terminada cuando** los ejemplos se ejecutan en `./gradlew build` y pasan `check-oss-docs.sh` y las pruebas de `build-logic`.
 
