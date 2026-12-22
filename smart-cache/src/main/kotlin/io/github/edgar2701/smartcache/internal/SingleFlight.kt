@@ -22,6 +22,11 @@ import kotlin.time.Duration
  * deadline expires, [onTimeout] runs first (the cache uses it to change the mark, so that the late load stores nothing),
  * then every waiter receives [timeoutError], the key is freed and the load is cancelled as far as it can be. The
  * deadline runs on [timerDispatcher] and only completes waiters and frees the key: it never calls the source or blocks.
+ *
+ * A [CancellationException] that the load throws while neither `close()` nor the deadline cancelled it comes from the
+ * source itself. The waiters receive [sourceCancelledError] instead, with the original as its cause: a waiter that
+ * rethrew a cancellation it did not suffer would stop as if it had been cancelled. A waiter whose own coroutine is
+ * cancelled still gets its own cancellation, from `await`, and that changes nothing for the load or the others.
  */
 internal class SingleFlight(
     private val scope: CoroutineScope,
@@ -30,6 +35,7 @@ internal class SingleFlight(
     private val onTimeout: (key: String) -> Unit,
     private val timeoutError: () -> Throwable,
     private val closedError: () -> Throwable,
+    private val sourceCancelledError: (CancellationException) -> Throwable,
 ) {
     private sealed interface Outcome {
         class Value(
@@ -78,12 +84,21 @@ internal class SingleFlight(
                     try {
                         Outcome.Value(load())
                     } catch (failure: Throwable) {
-                        // Cancellation of the scope is `close()`: waiters must not mistake it for their own.
-                        if (failure is CancellationException && !scope.isActive) {
-                            Outcome.Failure(closedError())
-                        } else {
-                            Outcome.Failure(failure)
-                        }
+                        Outcome.Failure(
+                            when {
+                                failure !is CancellationException -> failure
+
+                                // Cancellation of the scope is `close()`: waiters must not mistake it for their own.
+                                !scope.isActive -> closedError()
+
+                                // The timer cancelled this load and has already answered its waiters.
+                                !isActive -> failure
+
+                                // Nobody cancelled the load: it is the source's own (a `withTimeout` inside it, say).
+                                // Thrown as is, each waiter would take it for a cancellation of its own coroutine.
+                                else -> sourceCancelledError(failure)
+                            },
+                        )
                     }
                 finish(key, flight, outcome)
             }

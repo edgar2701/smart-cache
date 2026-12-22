@@ -14,14 +14,18 @@ public interface SmartCache<K : Any, V : Any> {
      * Concurrent calls for the same key share a single load. A `null` from the source is returned and not
      * stored. If the source throws, every caller waiting on that load gets the same exception, unwrapped; if the
      * load exceeds `loadTimeout` they get a [LoadTimeoutException]. Nothing is stored in either case.
-     * Cancelling one caller does not cancel the load.
+     * A `CancellationException` thrown by the source (a `withTimeout` inside it, say) is the one error that arrives
+     * wrapped: callers get the same [SmartCacheException], with that exception as its `cause`, so that they do not
+     * take it for a cancellation of their own. Cancelling one caller throws its own `CancellationException`, unwrapped,
+     * and does not cancel the load.
      */
     public suspend fun get(key: K): V?
 
     /**
      * Runs [block] once, without retries, and then invalidates [key] and [otherKeys], also when [block] fails or
-     * is cancelled. Returns the result of [block] without caching it. The original error is rethrown; an error
-     * raised by the invalidation is added to it as suppressed.
+     * is cancelled. Returns the result of [block] without caching it. The original error is rethrown unwrapped, a
+     * `CancellationException` included, since [block] runs in the caller's coroutine; an error raised by the
+     * invalidation is added to it as suppressed.
      *
      * The change must be committed inside [block]. Inside a transaction that is still open, invalidate after the
      * commit with [invalidate].

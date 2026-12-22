@@ -61,7 +61,7 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 - **`null` de la fuente:** se devuelve y no se guarda; el siguiente `get` vuelve a consultarla.
 - **Claves:** `String`, `Int`, `Long` y `UUID` se escriben con `toString()`. Cualquier otro tipo exige una función `key` al crear la caché; sin ella, se rechaza (decisión H). Una clave vacía lanza `IllegalArgumentException`.
 - **Cierre:** `close()` se puede repetir. Después, cualquier operación lanza `IllegalStateException`, y `write` no ejecuta la escritura.
-- **Errores propios:** `SmartCacheException` y su subclase `LoadTimeoutException`. Los de la fuente y los de `write` llegan sin envolver.
+- **Errores propios:** `SmartCacheException` y su subclase `LoadTimeoutException`. Los de la fuente y los de `write` llegan sin envolver, salvo una `CancellationException` de la fuente sin que nadie cancelara la carga (por ejemplo, un `withTimeout` dentro de ella): llega como `SmartCacheException` con la original como causa (§3.1). La de `write` no se envuelve, porque el bloque corre en la corrutina de quien llama. La cancelación de quien llama tampoco se envuelve.
 - **Nombres de caché y `prefix`:** `[A-Za-z0-9_.-]{1,64}`. Un nombre repetido se rechaza.
 - **`ValkeyConfig`:** `host`, `port` = 6379, `username`, `password`, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. `toString()` no muestra la contraseña.
 - **Arranque:** `remote` y `tiered` bloquean hasta conectar (y suscribirse, en `tiered`). Si Valkey no está disponible, arrancan en modo caído (§3.2). Una configuración o contraseña errónea lanza.
@@ -181,6 +181,7 @@ aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 | El valor no se puede codificar | Tras una carga: se devuelve sin guardarlo, con aviso en el log. En `put`: `SmartCacheException` |
 | Bytes ilegibles en L2 | Se trata como ausente y se sobrescribe |
 | La fuente lanza o vence `loadTimeout` | La excepción (`LoadTimeoutException` si venció) llega a todos los que esperan; no se guarda nada |
+| La fuente lanza `CancellationException` sin que la carga se cancelara (ni `close()` ni `loadTimeout`) | Llega a todos los que esperan como una misma `SmartCacheException`, con la original como causa; no se guarda nada. Si se cancela quien espera, recibe su propia `CancellationException`, sin envolver, y la carga sigue |
 
 Log con `System.Logger` (sin dependencias). Nunca incluye claves, valores ni contraseñas.
 
@@ -201,7 +202,7 @@ Lo que ya estaba en L1 conserva su `localTtl`. Mientras dura la caída no hay av
 **Recuperación**, en este orden:
 
 1. Borrar de L2 las claves pendientes y publicar sus avisos. Se borran, no se reescriben: otra instancia pudo cambiar el dato después, y la siguiente lectura trae el valor bueno de la fuente.
-2. Vaciar la memoria e incrementar todos los `marks`, para que una carga iniciada durante la caída no guarde nada.
+2. Incrementar todos los `marks` y después vaciar la memoria, para que una carga iniciada durante la caída no guarde nada.
 3. Volver al modo normal, solo si no han entrado claves pendientes nuevas; si las hay, repetir desde 1. Comprobar que no quedan y cambiar de modo es una sola operación bajo el mismo cerrojo que usa quien anota. Si algo falla, se sigue en modo caído y se conservan las pendientes.
 
 **Límites de las claves pendientes.** Viven en memoria, hasta 100 000 por instancia. Si la instancia se reinicia durante la caída, o supera ese número (se avisa en el log), L2 puede conservar el valor viejo hasta `ttl`.
@@ -492,6 +493,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Un `put`, `invalidate` o `write` cuya orden a L2 vence queda pendiente: pudo aplicarse o no.
 - Arranque con Valkey parado: se entra en modo caído y se sigue intentando conectar. Una contraseña o configuración errónea lanza. Comprobar que GLIDE los distingue; si no, parar y consultar a Edgar.
 - Un único aviso en el log al entrar y otro al salir.
+- Todo incremento de `marks`, también el de la recuperación, se hace bajo el cerrojo de su marca y antes de vaciar L1 o a la vez, nunca después: si no, una carga de la caída que compruebe su marca aún sin cambiar guarda entre el vaciado y el incremento, y su valor sobrevive.
 
 **Pruebas**
 - Con dobles y tiempo virtual: `tiered` lee y escribe en memoria, y vence en `outageTtl`. Lo que ya estaba en L1 conserva `localTtl`.

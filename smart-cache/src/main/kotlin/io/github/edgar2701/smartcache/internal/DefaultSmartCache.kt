@@ -4,6 +4,7 @@ package io.github.edgar2701.smartcache.internal
 import io.github.edgar2701.smartcache.CacheOptionsBuilder
 import io.github.edgar2701.smartcache.LoadTimeoutException
 import io.github.edgar2701.smartcache.SmartCache
+import io.github.edgar2701.smartcache.SmartCacheException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -71,6 +72,9 @@ internal class DefaultSmartCache<K : Any, V : Any>(
             onTimeout = { encoded -> marks.withStripe(encoded) { marks.bump(encoded) } },
             timeoutError = { LoadTimeoutException("The load did not finish within loadTimeout") },
             closedError = ::closedException,
+            sourceCancelledError = { cancellation ->
+                SmartCacheException("The source of truth threw a CancellationException while the load was active", cancellation)
+            },
         )
     private val checkpoints = runtime.checkpoints
 
