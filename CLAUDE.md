@@ -21,8 +21,8 @@
 
 1. **Escribir.** Un agente implementa: primero las pruebas y verlas fallar, después el código.
 2. **Revisar.** El revisor de la tarea y los especialistas de la tabla, en solo lectura y sin ver las conclusiones de los otros.
-3. **Corregir.** Los hallazgos Critical e Important (en ECC, CRITICAL y HIGH) vuelven a quien implementó, y se revisa de nuevo. Máximo 5 rondas; las dos últimas, con un agente nuevo y un modelo más capaz.
-4. **Aprobar.** Queda aprobada cuando ningún revisor mantiene un hallazgo Critical o Important y pasan los comandos de abajo. Si tras 5 rondas queda alguno, la tarea **no** está aprobada: para y explícalo.
+3. **Corregir.** Los hallazgos Critical e Important (en ECC, CRITICAL y HIGH) vuelven a quien implementó, y se revisa de nuevo; los Minor (en ECC, MEDIUM y LOW) no abren rondas. Máximo 5 rondas; las dos últimas, con un agente nuevo y un modelo más capaz.
+4. **Aprobar.** Una tarea se aprueba sin hallazgos Critical ni Important (en ECC, CRITICAL y HIGH). Los Minor no abren rondas: en `PLAN.md` se anotan solo los que afecten a una tarea futura, dentro de esa tarea; el resto se menciona en el resumen. Queda aprobada cuando ningún revisor mantiene un hallazgo Critical o Important y pasan los comandos de abajo. Si tras 5 rondas queda alguno, la tarea **no** está aprobada: para y explícalo.
 5. **Parar.** Resume en español y corto: qué se hizo, pruebas y resultado, decisiones tomadas, hallazgos menores pendientes. No empieces la siguiente tarea hasta que Edgar lo diga.
 
 | Tarea | Especialistas, además del revisor de la tarea |

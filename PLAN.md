@@ -445,6 +445,8 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - *Standalone* y cluster según `cluster`. TLS activo salvo `tls = false`. El cliente se crea al llamar a `remote`.
 - Comportamiento provisional hasta la tarea 6: si Valkey falla al arrancar, se lanza `SmartCacheException`; si falla al leer o al guardar una carga, se usa la fuente; si falla en `put`, `invalidate` o `write`, se lanza `SmartCacheException` después de intentarlo.
 - Un tipo no admitido por §2.1 se rechaza al crear la caché.
+- El códec de valores se construye una vez por caché, al crearla, no en cada operación.
+- Los `ByteArray` no se copian: la KDoc documenta que no deben modificarse después de `put` ni tras leerlos.
 - `valkeyTest`: tarea de Gradle con su propio *source set*, fuera de `check`. Usa Docker con la imagen oficial `valkey/valkey` 9.2.1, fijada por *digest*, y llama a la orden `docker` desde un ayudante de pruebas, sin dependencias nuevas.
 - El ayudante arranca un servidor solo o un cluster de tres primarios, y sabe pararlo y volver a arrancarlo con los mismos datos (`appendonly yes`), en el mismo puerto o en otro libre. Publica solo en puertos libres de `127.0.0.1`. El cluster va en un único contenedor, con los mismos puertos dentro y fuera, para que las direcciones que anuncian los nodos sirvan desde la máquina.
 - Los contenedores llevan una etiqueta propia de la ejecución y se borran siempre, también si la prueba falla. No se toca ningún otro contenedor, imagen ni volumen.
@@ -528,7 +530,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 2. **Escribir en una y leer en la otra:** con el dato en la L1 de ambas, un `write` en A hace que B devuelva el valor nuevo por el aviso, antes de `localTtl`.
 3. **Ráfaga sobre una clave:** 200 lecturas simultáneas de un dato ausente, repartidas entre A y B, con la API retrasada. Todas reciben el valor y la API recibe como máximo una lectura por instancia.
 4. **Valkey apagado:** A y B siguen respondiendo. Un `write` en A llega a la API y A devuelve el valor nuevo. B puede conservar el viejo hasta que venza su memoria, y después lee el nuevo de la API.
-5. **Valkey recuperado:** antes de que A pueda reconectarse, la prueba arranca Valkey con los datos de antes de la caída en otro puerto libre, que A y B no usan, confirma que el valor viejo de la clave escrita en el escenario 4 seguía guardado y lo para; sin eso no probaría nada. Así la lectura no compite con la recuperación de A, que borra sus pendientes. Solo entonces Valkey vuelve, con esos datos, en el puerto de A y B. Después, A y B devuelven el nuevo, y un `write` posterior en B vuelve a avisar a A.
+5. **Valkey recuperado:** antes de que A pueda reconectarse, la prueba arranca Valkey con los datos de antes de la caída en otro puerto libre, que A y B no usan, confirma que el valor viejo de la clave escrita en el escenario 4 seguía guardado y lo para; sin eso no probaría nada. Así la lectura no compite con la recuperación de A, que borra sus pendientes. Solo entonces Valkey vuelve, con esos datos, en el puerto de A y B. La prueba no lee en B hasta comprobar que la clave ya no está en L2, es decir, hasta que A se ha recuperado y ha ejecutado su `DEL`: si B se recuperara primero y perdiera el aviso de A mientras se resuscribe, leería el valor viejo de L2 y lo conservaría durante `localTtl`. Después, A y B devuelven el nuevo, y un `write` posterior en B vuelve a avisar a A.
 6. **Reinicio de una instancia:** con Valkey en marcha se mata A sin cerrarla. B sigue funcionando. A arranca de nuevo, lee de L2 sin consultar la API y recibe los avisos de B.
 
 **Fuera de esta prueba:** carga, rendimiento y cluster, que ya cubre `valkeyTest`. Tampoco se comprueba matar una instancia durante la caída: perder sus claves pendientes es un límite aceptado (§3.2).
@@ -565,6 +567,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Comparación breve con JetCache, Redisson y la caché de cliente de GLIDE. Cada dato se comprueba en su documentación oficial ese día y la enlaza. Los dominios nuevos se añaden a `allowed-doc-hosts.txt`.
 - Los ejemplos viven en `src/test` como pruebas; una comprobación asegura que el texto del README coincide con ellos.
 - Decir que `kotlinx-serialization-protobuf` es experimental según su documentación.
+- Explicar en el README que renombrar una subclase de una clase `sealed`, o reordenar campos sin `@ProtoNumber`, cambia el formato guardado.
 - Avisar de que las cargas corren por defecto en `Dispatchers.Default`: una fuente que bloquea (JDBC, un cliente HTTP bloqueante) ocupa sus hilos. Hay que envolverla en `withContext(Dispatchers.IO)` o usar un cliente no bloqueante. `loadTimeout` libera la clave igualmente, porque su temporizador corre en un hilo propio.
 
 **Terminada cuando** los ejemplos se ejecutan en `./gradlew build` y pasan `check-oss-docs.sh` y las pruebas de `build-logic`.

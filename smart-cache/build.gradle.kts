@@ -27,3 +27,27 @@ dependencies {
 configurations.named("kotlinCompilerPluginClasspathMain") {
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-serialization-compiler-plugin-embeddable")
 }
+
+// Proves that the codecs work when the application has no protobuf-java: same test runtime classpath minus every
+// protobuf-java jar (the library only has it as compileOnly, and valkey-glide brings it transitively).
+// The class that needs the absence runs here only; the normal `test` task leaves it out.
+val noProtobufTestClass = "io.github.edgar2701.smartcache.internal.ValueCodecNoProtobufTest"
+
+val testWithoutProtobuf by tasks.registering(Test::class) {
+    description = "Runs the codec tests on a classpath without protobuf-java."
+    group = "verification"
+    val test = tasks.named<Test>("test").get()
+    testClassesDirs = test.testClassesDirs
+    classpath =
+        sourceSets.test
+            .get()
+            .runtimeClasspath
+            .filter { !it.name.startsWith("protobuf-java") }
+    filter { includeTestsMatching(noProtobufTestClass) }
+}
+
+tasks.named<Test>("test") {
+    filter { excludeTestsMatching(noProtobufTestClass) }
+}
+
+tasks.named("check") { dependsOn(testWithoutProtobuf) }
