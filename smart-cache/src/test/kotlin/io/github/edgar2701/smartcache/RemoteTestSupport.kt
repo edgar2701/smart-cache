@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache
+
+import com.github.benmanes.caffeine.cache.Ticker
+import io.github.edgar2701.smartcache.internal.CacheRuntime
+import io.github.edgar2701.smartcache.internal.Checkpoints
+import io.github.edgar2701.smartcache.internal.L2Store
+import io.github.edgar2701.smartcache.internal.L2StoreException
+import io.github.edgar2701.smartcache.internal.ValueCodec
+import io.github.edgar2701.smartcache.internal.valueCodecFor
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import java.util.ResourceBundle
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.reflect.KType
+import kotlin.time.Duration
+
+/** The operations of [L2Store], to program failures and hooks. */
+internal enum class L2Op { GET, SET, DELETE }
+
+/** One call to [InMemoryL2Store.set]. [written] is false when `NX` found a value. */
+internal class SetCall(
+    val key: String,
+    val value: ByteArray,
+    val ttl: Duration,
+    val onlyIfAbsent: Boolean,
+    val written: Boolean,
+)
+
+/**
+ * An [L2Store] in memory, for tests. It keeps the very `ByteArray` instances it receives, records every call in order,
+ * fails when told to (after recording the attempt) and lets a test stop in each operation with a hook.
+ */
+internal class InMemoryL2Store : L2Store {
+    private val data = ConcurrentHashMap<String, ByteArray>()
+
+    /** Every call as `GET key`, `SET key`, `SET-NX key` or `DEL key`, in order. */
+    val events = CopyOnWriteArrayList<String>()
+    val setCalls = CopyOnWriteArrayList<SetCall>()
+    private val getCounter = AtomicInteger()
+    private val closeCounter = AtomicInteger()
+    val gets: Int get() = getCounter.get()
+    val closeCalls: Int get() = closeCounter.get()
+
+    /** Runs at the start of each operation, before a programmed failure: a test stops the operation here. */
+    var hook: suspend (op: L2Op, key: String) -> Unit = { _, _ -> }
+
+    private val failures = ConcurrentHashMap<L2Op, Throwable>()
+
+    /** Makes every later [op] fail with [error] until [stopFailing]. */
+    fun failAll(
+        op: L2Op,
+        error: Throwable = L2StoreException("TimeoutException"),
+    ) {
+        failures[op] = error
+    }
+
+    fun stopFailing(op: L2Op) {
+        failures.remove(op)
+    }
+
+    /** The bytes under [key] without recording a call. */
+    fun peek(key: String): ByteArray? = data[key]
+
+    /** Seeds [key] without recording a call. */
+    fun seed(
+        key: String,
+        bytes: ByteArray,
+    ) {
+        data[key] = bytes
+    }
+
+    val keys: Set<String> get() = data.keys.toSet()
+
+    private suspend fun enter(
+        op: L2Op,
+        key: String,
+    ) {
+        hook(op, key)
+        failures[op]?.let { throw it }
+    }
+
+    override suspend fun get(key: String): ByteArray? {
+        getCounter.incrementAndGet()
+        events += "GET $key"
+        enter(L2Op.GET, key)
+        return data[key]
+    }
+
+    override suspend fun set(
+        key: String,
+        value: ByteArray,
+        ttl: Duration,
+        onlyIfAbsent: Boolean,
+    ): Boolean {
+        events += if (onlyIfAbsent) "SET-NX $key" else "SET $key"
+        enter(L2Op.SET, key)
+        val written =
+            if (onlyIfAbsent) {
+                data.putIfAbsent(key, value) == null
+            } else {
+                data[key] = value
+                true
+            }
+        setCalls += SetCall(key, value, ttl, onlyIfAbsent, written)
+        return written
+    }
+
+    override suspend fun delete(key: String) {
+        events += "DEL $key"
+        enter(L2Op.DELETE, key)
+        data.remove(key)
+    }
+
+    override suspend fun close() {
+        closeCounter.incrementAndGet()
+    }
+}
+
+/** A `System.Logger` that keeps what it receives, with the throwables as text, to check that nothing leaks. */
+internal class CapturingLogger : System.Logger {
+    private val lines = CopyOnWriteArrayList<String>()
+    val messages: List<String> get() = lines.toList()
+
+    /** Everything logged, joined, including the class and message of any throwable and its causes. */
+    fun text(): String = lines.joinToString("\n")
+
+    override fun getName(): String = "capturing"
+
+    override fun isLoggable(level: System.Logger.Level): Boolean = true
+
+    override fun log(
+        level: System.Logger.Level,
+        bundle: ResourceBundle?,
+        msg: String?,
+        thrown: Throwable?,
+    ) {
+        lines += "$level $msg" + generateSequence(thrown) { it.cause }.joinToString("") { " | ${it.javaClass.name}: ${it.message}" }
+    }
+
+    override fun log(
+        level: System.Logger.Level,
+        bundle: ResourceBundle?,
+        format: String?,
+        vararg params: Any?,
+    ) {
+        lines += "$level $format ${params.joinToString()}"
+    }
+}
+
+/** A `remote` [SmartCaches] over [l2]: virtual time, the load dispatcher and the timer from `runTest`. */
+internal fun TestScope.remoteCaches(
+    l2: L2Store,
+    prefix: String = "app",
+    checkpoints: Checkpoints = Checkpoints.NONE,
+    logger: System.Logger = CapturingLogger(),
+    codecFactory: (KType) -> ValueCodec<*> = { valueCodecFor<Any>(it) },
+): SmartCaches =
+    StandardTestDispatcher(testScheduler).let { testDispatcher ->
+        SmartCaches(
+            CacheRuntime(
+                ticker = Ticker { testScheduler.currentTime * 1_000_000L },
+                dispatcher = testDispatcher,
+                executor = Executor { it.run() },
+                checkpoints = checkpoints,
+                timerDispatcher = testDispatcher,
+                logger = logger,
+            ),
+            l2,
+            prefix,
+            codecFactory,
+        )
+    }

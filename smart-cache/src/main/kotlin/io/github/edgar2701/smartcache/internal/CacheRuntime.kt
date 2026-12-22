@@ -14,6 +14,8 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
  * the [ticker] and the [dispatcher] come from `runTest`'s scheduler, the [executor] of Caffeine runs inline so that
  * eviction is observable, and [checkpoints] let a test stop a load at each step of the algorithm.
  *
+ * [logger] receives the warnings of the library; it never gets keys, values or passwords.
+ *
  * [timerDispatcher] runs the `loadTimeout` deadlines. It must not be the [dispatcher] of the loads: a source that blocks
  * its thread can occupy every thread of that one, and the deadline that releases its waiters would never run. When
  * it is not given, the runtime creates one daemon thread, shared by all the caches of the `SmartCaches`, and owns it
@@ -25,6 +27,7 @@ internal class CacheRuntime(
     val executor: Executor = ForkJoinPool.commonPool(),
     val checkpoints: Checkpoints = Checkpoints.NONE,
     timerDispatcher: CoroutineDispatcher? = null,
+    val logger: System.Logger = System.getLogger(LOGGER_NAME),
 ) {
     private val ownedTimer: ScheduledThreadPoolExecutor? = if (timerDispatcher == null) newTimerThread() else null
 
@@ -39,7 +42,9 @@ internal class CacheRuntime(
         ownedTimer?.shutdownNow()
     }
 
-    private companion object {
+    internal companion object {
+        const val LOGGER_NAME = "io.github.edgar2701.smartcache"
+
         fun newTimerThread(): ScheduledThreadPoolExecutor =
             ScheduledThreadPoolExecutor(1) { task ->
                 Thread(task, "smart-cache-timer").apply { isDaemon = true }

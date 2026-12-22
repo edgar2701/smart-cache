@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache
+
+import glide.api.models.configuration.GlideClientConfiguration
+import glide.api.models.configuration.GlideClusterClientConfiguration
+import io.github.edgar2701.smartcache.internal.GlideL2Store
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.time.Duration
+
+/** Brief: standalone or cluster according to `cluster`, TLS unless `tls = false`, credentials and `requestTimeout`. */
+class GlideConfigurationTest {
+    @Test
+    fun `standalone by default, with TLS on, 1 s of request timeout and the address`() {
+        val configuration = GlideL2Store.configurationOf(ValkeyConfig("valkey.internal", port = 6390))
+
+        assertTrue(configuration is GlideClientConfiguration, "standalone: $configuration")
+        assertTrue(configuration.isUseTLS)
+        assertEquals(1000, configuration.requestTimeout)
+        assertEquals("valkey.internal", configuration.addresses.single().host)
+        assertEquals(6390, configuration.addresses.single().port)
+        assertEquals(null, configuration.credentials)
+    }
+
+    @Test
+    fun `cluster, without TLS, with credentials and a request timeout`() {
+        val configuration =
+            GlideL2Store.configurationOf(
+                ValkeyConfig(
+                    "valkey.internal",
+                    username = "svc",
+                    password = "hunter2",
+                    tls = false,
+                    cluster = true,
+                    requestTimeout = Duration.ofMillis(250),
+                ),
+            )
+
+        assertTrue(configuration is GlideClusterClientConfiguration, "cluster: $configuration")
+        assertFalse(configuration.isUseTLS)
+        assertEquals(250, configuration.requestTimeout)
+        assertEquals("svc", configuration.credentials.username)
+        assertEquals("hunter2", configuration.credentials.password)
+    }
+
+    @Test
+    fun `a password without a username gives credentials with the password only`() {
+        val configuration = GlideL2Store.configurationOf(ValkeyConfig("h", password = "hunter2"))
+
+        assertEquals("hunter2", configuration.credentials.password)
+        assertEquals(null, configuration.credentials.username)
+    }
+}

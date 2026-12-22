@@ -3,8 +3,11 @@ package io.github.edgar2701.smartcache
 
 import io.github.edgar2701.smartcache.internal.CacheRuntime
 import io.github.edgar2701.smartcache.internal.DefaultSmartCache
+import io.github.edgar2701.smartcache.internal.L2Store
 import io.github.edgar2701.smartcache.internal.ResolvedOptions
+import io.github.edgar2701.smartcache.internal.ValueCodec
 import io.github.edgar2701.smartcache.internal.keyFunctionFor
+import io.github.edgar2701.smartcache.internal.valueCodecFor
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +24,9 @@ import kotlin.reflect.typeOf
  */
 public class SmartCaches internal constructor(
     private val runtime: CacheRuntime,
+    private val l2: L2Store? = null,
+    private val prefix: String = "",
+    private val codecFactory: (KType) -> ValueCodec<*> = { valueCodecFor<Any>(it) },
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val lock = Any()
@@ -58,6 +64,7 @@ public class SmartCaches internal constructor(
     ): SmartCache<K, V> {
         check(!closed.get()) { "SmartCaches is closed" }
         require(NAME_PATTERN.matches(name)) { "A cache name must match [A-Za-z0-9_.-]{1,64}" }
+        if (l2 != null) TODO("task 4: remote caches")
         val resolved = ResolvedOptions.forLocal(CacheOptionsBuilder().apply(options))
         val keyFunction = keyFunctionFor(keyType, key)
         val cache = DefaultSmartCache(keyFunction, source, resolved, runtime, scope, closed)
@@ -100,6 +107,13 @@ public class SmartCaches internal constructor(
         /** A [SmartCaches] that keeps its entries in the memory of this process. */
         @JvmStatic
         public fun local(): SmartCaches = SmartCaches(CacheRuntime())
+
+        /** Skeleton, task 4. */
+        @JvmStatic
+        public fun remote(
+            config: ValkeyConfig,
+            prefix: String,
+        ): SmartCaches = TODO("task 4")
 
         private val NAME_PATTERN = Regex("[A-Za-z0-9_.-]{1,64}")
     }
