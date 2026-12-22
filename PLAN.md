@@ -61,7 +61,7 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 - **`null` de la fuente:** se devuelve y no se guarda; el siguiente `get` vuelve a consultarla.
 - **Claves:** `String`, `Int`, `Long` y `UUID` se escriben con `toString()`. Cualquier otro tipo exige una función `key` al crear la caché; sin ella, se rechaza (decisión H). Una clave vacía lanza `IllegalArgumentException`.
 - **Cierre:** `close()` se puede repetir. Después, cualquier operación lanza `IllegalStateException`, y `write` no ejecuta la escritura.
-- **Errores propios:** `SmartCacheException` y su subclase `LoadTimeoutException`. Los de la fuente y los de `write` llegan sin envolver, salvo una `CancellationException` de la fuente sin que nadie cancelara la carga (por ejemplo, un `withTimeout` dentro de ella): llega como `SmartCacheException` con la original como causa (§3.1). La de `write` no se envuelve, porque el bloque corre en la corrutina de quien llama. La cancelación de quien llama tampoco se envuelve.
+- **Errores propios:** `SmartCacheException` y su subclase `LoadTimeoutException`. Los de la fuente y los de `write` llegan sin envolver, salvo una `CancellationException` de la fuente que no venga de `close()` ni de `loadTimeout` (un `withTimeout` dentro de ella o una fuente que cancela su propia carga): llega como `SmartCacheException` con la original como causa (§3.1). La de `write` no se envuelve, porque el bloque corre en la corrutina de quien llama. La cancelación de quien llama tampoco se envuelve.
 - **Nombres de caché y `prefix`:** `[A-Za-z0-9_.-]{1,64}`. Un nombre repetido se rechaza.
 - **`ValkeyConfig`:** `host`, `port` = 6379, `username`, `password`, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. `toString()` no muestra la contraseña.
 - **Arranque:** `remote` y `tiered` bloquean hasta conectar (y suscribirse, en `tiered`). Si Valkey no está disponible, arrancan en modo caído (§3.2). Una configuración o contraseña errónea lanza.
@@ -181,7 +181,7 @@ aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 | El valor no se puede codificar | Tras una carga: se devuelve sin guardarlo, con aviso en el log. En `put`: `SmartCacheException` |
 | Bytes ilegibles en L2 | Se trata como ausente y se sobrescribe |
 | La fuente lanza o vence `loadTimeout` | La excepción (`LoadTimeoutException` si venció) llega a todos los que esperan; no se guarda nada |
-| La fuente lanza `CancellationException` sin que la carga se cancelara (ni `close()` ni `loadTimeout`) | Llega a todos los que esperan como una misma `SmartCacheException`, con la original como causa; no se guarda nada. Si se cancela quien espera, recibe su propia `CancellationException`, sin envolver, y la carga sigue |
+| La fuente lanza `CancellationException` que no viene de `close()` ni de `loadTimeout`, también si la fuente cancela su propia carga | Llega a todos los que esperan como una misma `SmartCacheException`, con la original como causa; no se guarda nada. Si se cancela quien espera, recibe su propia `CancellationException`, sin envolver, y la carga sigue |
 
 Log con `System.Logger` (sin dependencias). Nunca incluye claves, valores ni contraseñas.
 
@@ -446,7 +446,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Comportamiento provisional hasta la tarea 6: si Valkey falla al arrancar, se lanza `SmartCacheException`; si falla al leer o al guardar una carga, se usa la fuente; si falla en `put`, `invalidate` o `write`, se lanza `SmartCacheException` después de intentarlo.
 - Un tipo no admitido por §2.1 se rechaza al crear la caché.
 - `valkeyTest`: tarea de Gradle con su propio *source set*, fuera de `check`. Usa Docker con la imagen oficial `valkey/valkey` 9.2.1, fijada por *digest*, y llama a la orden `docker` desde un ayudante de pruebas, sin dependencias nuevas.
-- El ayudante arranca un servidor solo o un cluster de tres primarios, y sabe pararlo y volver a arrancarlo con el mismo puerto y los mismos datos (`appendonly yes`). Publica solo en puertos libres de `127.0.0.1`. El cluster va en un único contenedor, con los mismos puertos dentro y fuera, para que las direcciones que anuncian los nodos sirvan desde la máquina.
+- El ayudante arranca un servidor solo o un cluster de tres primarios, y sabe pararlo y volver a arrancarlo con los mismos datos (`appendonly yes`), en el mismo puerto o en otro libre. Publica solo en puertos libres de `127.0.0.1`. El cluster va en un único contenedor, con los mismos puertos dentro y fuera, para que las direcciones que anuncian los nodos sirvan desde la máquina.
 - Los contenedores llevan una etiqueta propia de la ejecución y se borran siempre, también si la prueba falla. No se toca ningún otro contenedor, imagen ni volumen.
 - CI: job `valkey` con JDK 21, que ejecuta `valkeyTest` con el Docker del *runner*. Se añade a `needs` del job `ci`.
 - En `ci.yml`, el job `ci` ejecuta `./gradlew classes` antes de las pruebas de `build-logic` porque AT-M09 lee el bytecode compilado: una dependencia de orden que no se ve. Al editar el archivo, se hace explícita (que la prueba compile lo que lee) o se quita.
@@ -528,7 +528,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 2. **Escribir en una y leer en la otra:** con el dato en la L1 de ambas, un `write` en A hace que B devuelva el valor nuevo por el aviso, antes de `localTtl`.
 3. **Ráfaga sobre una clave:** 200 lecturas simultáneas de un dato ausente, repartidas entre A y B, con la API retrasada. Todas reciben el valor y la API recibe como máximo una lectura por instancia.
 4. **Valkey apagado:** A y B siguen respondiendo. Un `write` en A llega a la API y A devuelve el valor nuevo. B puede conservar el viejo hasta que venza su memoria, y después lee el nuevo de la API.
-5. **Valkey recuperado:** Valkey vuelve con los datos de antes de la caída. La prueba confirma que el valor viejo de la clave escrita en el escenario 4 seguía guardado; sin eso no probaría nada. Después, A y B devuelven el nuevo, y un `write` posterior en B vuelve a avisar a A.
+5. **Valkey recuperado:** antes de que A pueda reconectarse, la prueba arranca Valkey con los datos de antes de la caída en otro puerto libre, que A y B no usan, confirma que el valor viejo de la clave escrita en el escenario 4 seguía guardado y lo para; sin eso no probaría nada. Así la lectura no compite con la recuperación de A, que borra sus pendientes. Solo entonces Valkey vuelve, con esos datos, en el puerto de A y B. Después, A y B devuelven el nuevo, y un `write` posterior en B vuelve a avisar a A.
 6. **Reinicio de una instancia:** con Valkey en marcha se mata A sin cerrarla. B sigue funcionando. A arranca de nuevo, lee de L2 sin consultar la API y recibe los avisos de B.
 
 **Fuera de esta prueba:** carga, rendimiento y cluster, que ya cubre `valkeyTest`. Tampoco se comprueba matar una instancia durante la caída: perder sus claves pendientes es un límite aceptado (§3.2).
