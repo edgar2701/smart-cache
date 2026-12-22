@@ -141,6 +141,14 @@ internal class CapturingLogger : System.Logger {
         lines += "$level $msg" + generateSequence(thrown) { it.cause }.joinToString("") { " | ${it.javaClass.name}: ${it.message}" }
     }
 
+    // The default of `log(Level, String)` calls the vararg overload with a null array, which Kotlin does not allow.
+    override fun log(
+        level: System.Logger.Level,
+        msg: String?,
+    ) {
+        lines += "$level $msg"
+    }
+
     override fun log(
         level: System.Logger.Level,
         bundle: ResourceBundle?,

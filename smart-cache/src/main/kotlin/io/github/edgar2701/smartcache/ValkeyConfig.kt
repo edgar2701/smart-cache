@@ -3,7 +3,22 @@ package io.github.edgar2701.smartcache
 
 import java.time.Duration
 
-/** Skeleton, task 4: the real class comes with the implementation. */
+/**
+ * How to reach Valkey, for [SmartCaches.remote].
+ *
+ * It is a plain class and not a `data class` on purpose: the generated `toString`, `copy` and `componentN` of a data
+ * class would expose [password]. [toString] shows `password=***` when one is set and nothing else about it.
+ *
+ * TLS is on unless you pass `tls = false`; do that only for a server on a trusted local network.
+ *
+ * @param host the host name or address. Not blank.
+ * @param port 1 to 65535.
+ * @param username for servers with ACL users; `null` for the default user.
+ * @param password the password, or `null`. It is never logged, never part of an exception and never part of [toString].
+ * @param tls whether to connect over TLS.
+ * @param cluster `true` for a Valkey Cluster: [host] and [port] are the address of any node, the rest is discovered.
+ * @param requestTimeout how long a command may take before it fails. Greater than zero.
+ */
 public class ValkeyConfig
     @JvmOverloads
     constructor(
@@ -15,13 +30,22 @@ public class ValkeyConfig
         cluster: Boolean = false,
         requestTimeout: Duration = Duration.ofSeconds(1),
     ) {
-        internal val host: String = TODO("task 4")
-        internal val port: Int = TODO("task 4")
-        internal val username: String? = TODO("task 4")
-        internal val password: String? = TODO("task 4")
-        internal val tls: Boolean = TODO("task 4")
-        internal val cluster: Boolean = TODO("task 4")
-        internal val requestTimeout: Duration = TODO("task 4")
+        internal val host: String = host
+        internal val port: Int = port
+        internal val username: String? = username
+        internal val password: String? = password
+        internal val tls: Boolean = tls
+        internal val cluster: Boolean = cluster
+        internal val requestTimeout: Duration = requestTimeout
 
-        override fun toString(): String = TODO("task 4")
+        init {
+            require(host.isNotBlank()) { "host must not be blank" }
+            require(port in 1..65535) { "port must be between 1 and 65535" }
+            require(!requestTimeout.isZero && !requestTimeout.isNegative) { "requestTimeout must be greater than zero" }
+        }
+
+        /** The settings, with the password as `***`. */
+        override fun toString(): String =
+            "ValkeyConfig(host=$host, port=$port, username=$username, password=${if (password != null) "***" else "null"}, " +
+                "tls=$tls, cluster=$cluster, requestTimeout=$requestTimeout)"
     }

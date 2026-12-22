@@ -143,7 +143,7 @@ public class CacheOptions {                                      // inmutable, j
 
 ## 3. Cómo funciona
 
-Clave en Valkey: `{prefix}:{cache}:{key}`. Canal: `{prefix}:inv`. Mensaje UTF-8: `originId \n cache \n key`. El valor no lleva cabecera propia.
+Clave en Valkey: `prefix:cache:key`, sin llaves (aquí `{prefix}`, `{cache}` y `{key}` son marcadores; sin llaves no hay *hash tags* de cluster). Canal: `{prefix}:inv`. Mensaje UTF-8: `originId \n cache \n key`. El valor no lleva cabecera propia.
 
 `marks` son 256 contadores por caché; cada clave cae en uno. `drop(key)` incrementa su contador, retira la carga en curso y borra la entrada de L1, en ese orden.
 
@@ -438,7 +438,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 
 **Objetivo:** guardar en Valkey, sin memoria local.
 
-**Archivos:** `ValkeyConfig.kt` y, en `internal/`, `L2Store.kt` (puerto), `GlideL2Store.kt` (único archivo que usa GLIDE hasta la tarea 5). En pruebas, un `L2Store` en memoria con fallos programables.
+**Archivos:** `ValkeyConfig.kt` y, en `internal/`, `L2Store.kt` (puerto), `GlideL2Store.kt` (único archivo que usa GLIDE hasta la tarea 5), `RemoteSmartCache.kt` (la caché de `remote`; la tarea 5 la une con `DefaultSmartCache` o la reutiliza) y `ManagedCache.kt` (lo que `SmartCaches` pide a cada caché). En pruebas, un `L2Store` en memoria con fallos programables y, en `src/valkeyTest`, el ayudante de Docker (`Docker.kt`).
 
 **Detalle**
 - Puerto: leer, escribir con TTL y con o sin `NX`, borrar y cerrar. Todo `suspend`.
@@ -451,7 +451,8 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - El ayudante arranca un servidor solo o un cluster de tres primarios, y sabe pararlo y volver a arrancarlo con los mismos datos (`appendonly yes`), en el mismo puerto o en otro libre. Publica solo en puertos libres de `127.0.0.1`. El cluster va en un único contenedor, con los mismos puertos dentro y fuera, para que las direcciones que anuncian los nodos sirvan desde la máquina.
 - Los contenedores llevan una etiqueta propia de la ejecución y se borran siempre, también si la prueba falla. No se toca ningún otro contenedor, imagen ni volumen.
 - CI: job `valkey` con JDK 21, que ejecuta `valkeyTest` con el Docker del *runner*. Se añade a `needs` del job `ci`.
-- En `ci.yml`, el job `ci` ejecuta `./gradlew classes` antes de las pruebas de `build-logic` porque AT-M09 lee el bytecode compilado: una dependencia de orden que no se ve. Al editar el archivo, se hace explícita (que la prueba compile lo que lee) o se quita.
+- En `ci.yml`, el job `ci` ejecutaba `./gradlew classes` antes de las pruebas de `build-logic` porque AT-M09 lee el bytecode compilado: una dependencia de orden que no se veía. Hecho: se quitó ese paso y la tarea `test` de `build-logic` compila el módulo antes (`compileModuleForBytecodeTest`).
+- `ValkeyConfig` solo expone el constructor y `toString()`; sus campos son `internal`. `username` solo se usa junto con `password`. `remote` espera hasta 30 s a conectar y lanza `SmartCacheException` con el nombre de la clase del error de GLIDE, nunca con su mensaje. `outageTtl` se valida (> 0 y ≤ `ttl`) y no se usa hasta la tarea 6. Una contraseña errónea falla al conectar (medido con Valkey 9.2.1 y GLIDE 2.6.0).
 
 **Pruebas**
 - Con dobles: carga una vez y la segunda lectura sale de L2; `NX` que encuentra otro valor devuelve lo cargado y no lo pisa; bytes ilegibles se recargan y se sobrescriben; un valor que no se puede codificar se devuelve sin guardarse; formato exacto de la clave en Valkey.
@@ -515,7 +516,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 
 **Objetivo:** comprobar la librería como la usaría un servicio: dos procesos, Valkey real y una API externa. Es requisito para publicar 0.1.0.
 
-**Archivos:** *source set* `functionalTest` con su tarea de Gradle, fuera de `check`. Reutiliza el ayudante de Docker de la tarea 4. No cambia el código de la librería: si aparece un fallo, se escribe la prueba que lo reproduce y se corrige en esta misma rama.
+**Archivos:** *source set* `functionalTest` con su tarea de Gradle, fuera de `check`. Reutiliza el ayudante de Docker de la tarea 4 (`src/valkeyTest/.../Docker.kt`: `StandaloneValkey.restart(onPort)`, `Docker.freePort()` y `awaitCondition`); `functionalTest` debe poder verlo, asociando su compilación a la de `valkeyTest` o moviendo el ayudante a un *source set* compartido. No cambia el código de la librería: si aparece un fallo, se escribe la prueba que lo reproduce y se corrige en esta misma rama.
 
 **Detalle**
 - **API falsa:** un `HttpServer` del JDK dentro de la prueba, con un valor por clave. Admite GET y POST, cuenta las lecturas por clave y puede retrasar respuestas.

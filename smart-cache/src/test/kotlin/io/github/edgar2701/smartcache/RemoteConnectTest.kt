@@ -9,11 +9,15 @@ import java.net.ServerSocket
 
 /** Brief: Valkey unavailable at `remote(...)` throws `SmartCacheException`, and the password is nowhere in it. */
 class RemoteConnectTest {
+    private companion object {
+        const val CREDENTIAL = "hunter2-secret"
+    }
+
     private fun freePort(): Int = ServerSocket(0).use { it.localPort }
 
     @Test
     fun `remote throws SmartCacheException when nothing listens, without the password anywhere`() {
-        val password = "hunter2-secret"
+        val password = CREDENTIAL
         val config = ValkeyConfig("127.0.0.1", port = freePort(), password = password, tls = false)
 
         val error = assertThrows<SmartCacheException> { SmartCaches.remote(config, "app") }

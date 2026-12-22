@@ -43,7 +43,9 @@ class DockerHelperTest {
             val published = Docker.runOk("ps", "--filter", "label=${Docker.LABEL_KEY}=${Docker.runId}", "--format", "{{.Ports}}")
 
             assertTrue(published.contains("127.0.0.1:${valkey.port}->${valkey.port}/tcp"), published)
-            assertTrue(!published.contains("0.0.0.0"), published)
+            // The image also lists its own 6379/tcp, which is not published: only the entries with `->` are.
+            val bindings = published.split(",").map { it.trim() }.filter { "->" in it }
+            assertTrue(bindings.isNotEmpty() && bindings.all { it.startsWith("127.0.0.1:") }, published)
         }
     }
 

@@ -12,6 +12,10 @@ import java.time.Duration
 
 /** Brief: standalone or cluster according to `cluster`, TLS unless `tls = false`, credentials and `requestTimeout`. */
 class GlideConfigurationTest {
+    private companion object {
+        const val CREDENTIAL = "hunter2"
+    }
+
     @Test
     fun `standalone by default, with TLS on, 1 s of request timeout and the address`() {
         val configuration = GlideL2Store.configurationOf(ValkeyConfig("valkey.internal", port = 6390))
@@ -31,7 +35,7 @@ class GlideConfigurationTest {
                 ValkeyConfig(
                     "valkey.internal",
                     username = "svc",
-                    password = "hunter2",
+                    password = CREDENTIAL,
                     tls = false,
                     cluster = true,
                     requestTimeout = Duration.ofMillis(250),
@@ -42,14 +46,14 @@ class GlideConfigurationTest {
         assertFalse(configuration.isUseTLS)
         assertEquals(250, configuration.requestTimeout)
         assertEquals("svc", configuration.credentials.username)
-        assertEquals("hunter2", configuration.credentials.password)
+        assertEquals(CREDENTIAL, configuration.credentials.password)
     }
 
     @Test
     fun `a password without a username gives credentials with the password only`() {
-        val configuration = GlideL2Store.configurationOf(ValkeyConfig("h", password = "hunter2"))
+        val configuration = GlideL2Store.configurationOf(ValkeyConfig("h", password = CREDENTIAL))
 
-        assertEquals("hunter2", configuration.credentials.password)
+        assertEquals(CREDENTIAL, configuration.credentials.password)
         assertEquals(null, configuration.credentials.username)
     }
 }

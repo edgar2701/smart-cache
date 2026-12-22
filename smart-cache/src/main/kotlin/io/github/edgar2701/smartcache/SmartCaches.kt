@@ -3,7 +3,11 @@ package io.github.edgar2701.smartcache
 
 import io.github.edgar2701.smartcache.internal.CacheRuntime
 import io.github.edgar2701.smartcache.internal.DefaultSmartCache
+import io.github.edgar2701.smartcache.internal.GlideL2Store
 import io.github.edgar2701.smartcache.internal.L2Store
+import io.github.edgar2701.smartcache.internal.L2StoreException
+import io.github.edgar2701.smartcache.internal.ManagedCache
+import io.github.edgar2701.smartcache.internal.RemoteSmartCache
 import io.github.edgar2701.smartcache.internal.ResolvedOptions
 import io.github.edgar2701.smartcache.internal.ValueCodec
 import io.github.edgar2701.smartcache.internal.keyFunctionFor
@@ -12,12 +16,13 @@ import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.reflect.KType
 import kotlin.reflect.typeOf
 
 /**
- * Factory and owner of the caches of one application. Create it with [local] and close it with [close].
+ * Factory and owner of the caches of one application. Create it with [local] or [remote] and close it with [close].
  *
  * Each instance owns one daemon thread, `smart-cache-timer`, that enforces `loadTimeout`. Only [close] stops it: an
  * instance that is never closed keeps that thread alive until the JVM exits.
@@ -30,7 +35,7 @@ public class SmartCaches internal constructor(
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val lock = Any()
-    private val caches = HashMap<String, DefaultSmartCache<*, *>>()
+    private val caches = HashMap<String, ManagedCache>()
 
     // The loads run here, not in the scope of whoever calls `get`; `close()` cancels it.
     private val scope = CoroutineScope(SupervisorJob() + runtime.dispatcher + CoroutineName("smart-cache"))
@@ -51,8 +56,6 @@ public class SmartCaches internal constructor(
         noinline options: CacheOptionsBuilder.() -> Unit,
     ): SmartCache<K, V> = createCache(name, key, source, options, typeOf<K>(), typeOf<V>())
 
-    // `valueType` is for the modes that encode values (tasks 3 and 4); `local` accepts any class.
-    @Suppress("UNUSED_PARAMETER")
     @PublishedApi
     internal fun <K : Any, V : Any> createCache(
         name: String,
@@ -64,16 +67,27 @@ public class SmartCaches internal constructor(
     ): SmartCache<K, V> {
         check(!closed.get()) { "SmartCaches is closed" }
         require(NAME_PATTERN.matches(name)) { "A cache name must match [A-Za-z0-9_.-]{1,64}" }
-        if (l2 != null) TODO("task 4: remote caches")
-        val resolved = ResolvedOptions.forLocal(CacheOptionsBuilder().apply(options))
-        val keyFunction = keyFunctionFor(keyType, key)
-        val cache = DefaultSmartCache(keyFunction, source, resolved, runtime, scope, closed)
+        val builder = CacheOptionsBuilder().apply(options)
+        val cache: ManagedCache =
+            if (l2 == null) {
+                val resolved = ResolvedOptions.forLocal(builder)
+                DefaultSmartCache(keyFunctionFor(keyType, key), source, resolved, runtime, scope, closed)
+            } else {
+                val resolved = ResolvedOptions.forRemote(builder)
+                val keyFunction = keyFunctionFor(keyType, key)
+
+                // Built once, now: a type that cannot be stored is rejected at creation, not at the first `get`.
+                @Suppress("UNCHECKED_CAST")
+                val codec = codecFactory(valueType) as ValueCodec<V>
+                RemoteSmartCache(keyFunction, source, resolved, runtime, scope, closed, l2, "$prefix:$name:", codec)
+            }
         synchronized(lock) {
             check(!closed.get()) { "SmartCaches is closed" }
             require(name !in caches) { "A cache named '$name' already exists" }
             caches[name] = cache
         }
-        return cache
+        @Suppress("UNCHECKED_CAST")
+        return cache as SmartCache<K, V>
     }
 
     /** Test probe: entries held in memory by the cache [name], after pending maintenance. */
@@ -101,6 +115,14 @@ public class SmartCaches internal constructor(
         scope.cancel()
         toClear.forEach { it.clear() }
         runtime.shutdownTimer()
+        if (l2 != null) {
+            try {
+                runBlocking { l2.close() }
+            } catch (failure: Exception) {
+                // Closing never throws; the log holds the class name of the failure and nothing else.
+                runtime.logger.log(System.Logger.Level.WARNING, "Closing the Valkey client failed: ${failure.javaClass.simpleName}")
+            }
+        }
     }
 
     public companion object {
@@ -108,12 +130,43 @@ public class SmartCaches internal constructor(
         @JvmStatic
         public fun local(): SmartCaches = SmartCaches(CacheRuntime())
 
-        /** Skeleton, task 4. */
+        /**
+         * A [SmartCaches] that keeps its entries in Valkey and nowhere else, shared by every instance that uses the same
+         * [prefix]. It connects now and blocks until it is connected.
+         *
+         * Values are stored in Valkey under `prefix:cache:key` (no braces). Every value is stored as protobuf, with no codec
+         * to write; `String` and `ByteArray` are stored as they are. A value type that cannot be stored is rejected when
+         * the cache is created.
+         *
+         * **`ByteArray` values are not copied.** Do not modify an array after you pass it to `put`, or after you get it
+         * from `get`: the library hands the same array to the Valkey client and returns the same array it got from it.
+         *
+         * Each instance owns a Valkey client and one daemon thread, `smart-cache-timer`; [close] releases both.
+         *
+         * Provisional behavior until the outage mode arrives: if Valkey fails when a value is read or stored by a load, the
+         * source of truth is used and its value returned; if it fails in `put`, `invalidate` or `write`'s invalidation,
+         * [SmartCacheException] is thrown after trying. Neither the messages nor the logs hold keys, values or passwords.
+         *
+         * @param config how to reach Valkey. Its password never leaves it.
+         * @param prefix `[A-Za-z0-9_.-]{1,64}`: the namespace of the keys of this application.
+         * @throws IllegalArgumentException if [prefix] does not match the pattern.
+         * @throws SmartCacheException if Valkey cannot be reached or refuses the credentials.
+         */
         @JvmStatic
         public fun remote(
             config: ValkeyConfig,
             prefix: String,
-        ): SmartCaches = TODO("task 4")
+        ): SmartCaches {
+            require(NAME_PATTERN.matches(prefix)) { "A prefix must match [A-Za-z0-9_.-]{1,64}" }
+            val store =
+                try {
+                    GlideL2Store.connect(config)
+                } catch (failure: L2StoreException) {
+                    // Only the class name of GLIDE's error: its message could hold the password.
+                    throw SmartCacheException("Could not connect to Valkey: ${failure.reason}")
+                }
+            return SmartCaches(CacheRuntime(), store, prefix)
+        }
 
         private val NAME_PATTERN = Regex("[A-Za-z0-9_.-]{1,64}")
     }

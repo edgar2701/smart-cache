@@ -11,6 +11,10 @@ import java.time.Duration
 
 /** Brief, "Pruebas": `toString()` of `ValkeyConfig` never shows the password; the defaults and the validation of §2. */
 class ValkeyConfigTest {
+    private companion object {
+        const val CREDENTIAL = "hunter2-secret"
+    }
+
     @Test
     fun `the defaults of the plan`() {
         val config = ValkeyConfig("valkey.internal")
@@ -26,7 +30,7 @@ class ValkeyConfigTest {
 
     @Test
     fun `toString never shows the password`() {
-        val config = ValkeyConfig("valkey.internal", username = "svc", password = "hunter2-secret")
+        val config = ValkeyConfig("valkey.internal", username = "svc", password = CREDENTIAL)
 
         val text = config.toString()
 
@@ -64,7 +68,7 @@ class ValkeyConfigTest {
 
     @Test
     fun `an invalid password is never in the exception of a bad configuration`() {
-        val error = assertThrows<IllegalArgumentException> { ValkeyConfig("", password = "hunter2-secret") }
+        val error = assertThrows<IllegalArgumentException> { ValkeyConfig("", password = CREDENTIAL) }
         assertFalse(error.message!!.contains("hunter2"))
     }
 }
