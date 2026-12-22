@@ -215,6 +215,30 @@ class RemoteInvalidationTest {
             caches.close()
         }
 
+    /**
+     * PLAN, task 5 note: the known window. A load over unreadable bytes stores without NX; a `put` of the same instance
+     * that runs after the load checked its mark and before it sent its SET is overwritten in L2 (§3.3 does not cover it).
+     */
+    @Test
+    fun `regression - a put between the mark check and the SET of a load over unreadable bytes is overwritten`() =
+        runTest {
+            val l2 = InMemoryL2Store()
+            l2.seed("app:texts:k", byteArrayOf(0xC3.toByte(), 0x28)) // invalid UTF-8: the load will SET without NX
+            val gate = Gate()
+            val caches = remoteCaches(l2, checkpoints = Checkpoints(beforeStore = { gate.pass() }))
+            val texts = caches.cache<String, String>("texts", source = { "loaded" }) { ttl = 10.minutes }
+
+            val loading = async { texts.get("k") }
+            gate.reached.await()
+            texts.put("k", "put")
+            gate.release.complete(Unit)
+
+            assertEquals("loaded", loading.await())
+            assertEquals("loaded", l2.peek("app:texts:k")!!.decodeToString(), "the load's SET came after the put's")
+            assertEquals(listOf("SET app:texts:k", "SET app:texts:k"), l2.events.filter { it.startsWith("SET") })
+            caches.close()
+        }
+
     @Test
     fun `a read after an invalidate does not join the load that started before it`() =
         runTest {

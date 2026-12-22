@@ -4,6 +4,7 @@ package io.github.edgar2701.smartcache
 import io.github.edgar2701.smartcache.internal.CacheRuntime
 import io.github.edgar2701.smartcache.internal.DefaultSmartCache
 import io.github.edgar2701.smartcache.internal.GlideL2Store
+import io.github.edgar2701.smartcache.internal.InvalidationBus
 import io.github.edgar2701.smartcache.internal.L2Store
 import io.github.edgar2701.smartcache.internal.L2StoreException
 import io.github.edgar2701.smartcache.internal.ManagedCache
@@ -17,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.reflect.KType
 import kotlin.reflect.typeOf
@@ -32,6 +34,8 @@ public class SmartCaches internal constructor(
     private val l2: L2Store? = null,
     private val prefix: String = "",
     private val codecFactory: (KType) -> ValueCodec<*> = { valueCodecFor<Any>(it) },
+    private val bus: InvalidationBus? = null,
+    internal val originId: String = UUID.randomUUID().toString(),
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val lock = Any()
@@ -170,6 +174,18 @@ public class SmartCaches internal constructor(
                 }
             return SmartCaches(CacheRuntime(), store, prefix)
         }
+
+        @JvmStatic
+        public fun tiered(
+            config: ValkeyConfig,
+            prefix: String,
+        ): SmartCaches = TODO()
+
+        internal fun buildOrClose(
+            store: L2Store,
+            bus: InvalidationBus?,
+            build: () -> SmartCaches,
+        ): SmartCaches = TODO()
 
         private val NAME_PATTERN = Regex("[A-Za-z0-9_.-]{1,64}")
     }
