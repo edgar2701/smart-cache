@@ -6,9 +6,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import java.util.concurrent.Executor
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ForkJoinPool
+import java.util.concurrent.ScheduledThreadPoolExecutor
 
 /**
  * What a [io.github.edgar2701.smartcache.SmartCaches] needs from its surroundings. Tests replace all of it:
@@ -27,9 +27,13 @@ internal class CacheRuntime(
     val checkpoints: Checkpoints = Checkpoints.NONE,
     timerDispatcher: CoroutineDispatcher? = null,
 ) {
-    private val ownedTimer: ExecutorService? = if (timerDispatcher == null) newTimerThread() else null
+    private val ownedTimer: ScheduledThreadPoolExecutor? = if (timerDispatcher == null) newTimerThread() else null
 
-    val timerDispatcher: CoroutineDispatcher = timerDispatcher ?: ownedTimer!!.asCoroutineDispatcher()
+    val timerDispatcher: CoroutineDispatcher =
+        timerDispatcher ?: Executors.unconfigurableScheduledExecutorService(ownedTimer!!).asCoroutineDispatcher()
+
+    /** Tasks waiting in the owned timer's queue, cancelled ones included. Used by tests; 0 for an injected timer. */
+    fun timerQueueSize(): Int = ownedTimer?.queue?.size ?: 0
 
     /** Stops the timer thread if this runtime created it. Call it after the caches are closed. */
     fun shutdownTimer() {
@@ -37,8 +41,8 @@ internal class CacheRuntime(
     }
 
     private companion object {
-        fun newTimerThread(): ExecutorService =
-            Executors.newSingleThreadScheduledExecutor { task ->
+        fun newTimerThread(): ScheduledThreadPoolExecutor =
+            ScheduledThreadPoolExecutor(1) { task ->
                 Thread(task, "smart-cache-timer").apply { isDaemon = true }
             }
     }

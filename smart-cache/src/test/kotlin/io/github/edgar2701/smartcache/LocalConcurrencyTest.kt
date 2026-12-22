@@ -39,34 +39,70 @@ class LocalConcurrencyTest {
         val source = CountingSource()
         val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
         val invalidated = AtomicBoolean(false)
-        var invalidator: Thread? = null
-        val reader = thread { runBlocking { users.get(1) } }
         try {
-            assertTrue(inside.await(SAFETY_SECONDS, TimeUnit.SECONDS), "the load reached the store")
+            var invalidator: Thread? = null
+            val reader = thread { runBlocking { users.get(1) } }
+            try {
+                assertTrue(inside.await(SAFETY_SECONDS, TimeUnit.SECONDS), "the load reached the store")
 
-            invalidator =
-                thread {
-                    runBlocking { users.invalidate(1) }
-                    invalidated.set(true)
+                val thread =
+                    thread {
+                        runBlocking { users.invalidate(1) }
+                        invalidated.set(true)
+                    }
+                invalidator = thread
+                // Wait for the condition, not for time: the drop is either queued behind the load or it finished.
+                // The deadline only keeps a broken test (e.g. a dead invalidator thread) from hanging.
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SAFETY_SECONDS)
+                while (!caches.hasThreadWaitingForMark("users", "1") && !invalidated.get()) {
+                    check(System.nanoTime() < deadline && thread.isAlive) { "the invalidator neither waited nor finished" }
+                    Thread.onSpinWait()
                 }
-            // Wait for the condition, not for time: the drop is either queued behind the load or it finished.
-            while (!caches.hasThreadWaitingForMark("users", "1") && !invalidated.get()) Thread.onSpinWait()
 
-            assertTrue(caches.hasThreadWaitingForMark("users", "1"), "the drop waits for the load to finish storing")
-            assertFalse(invalidated.get())
+                assertTrue(caches.hasThreadWaitingForMark("users", "1"), "the drop waits for the load to finish storing")
+                assertFalse(invalidated.get())
+            } finally {
+                proceed.countDown()
+                reader.join()
+                invalidator?.join()
+            }
+
+            runBlocking { users.get(1) }
+            assertEquals(2, source.calls, "the invalidated value was not left in memory")
         } finally {
-            proceed.countDown()
-            reader.join()
-            invalidator?.join()
+            caches.close()
         }
+    }
 
-        runBlocking { users.get(1) }
-        assertEquals(2, source.calls, "the invalidated value was not left in memory")
-        caches.close()
+    @Test
+    fun `completed loads do not leave their cancelled timers in the timer queue`() {
+        val runtime = CacheRuntime(dispatcher = Dispatchers.Default, executor = Executor { it.run() })
+        val caches = SmartCaches(runtime)
+        try {
+            val users =
+                caches.cache<Long, UserDto>("users", source = { UserDto(it.toString(), "n") }) {
+                    ttl = 10.minutes
+                    loadTimeout = 30.minutes
+                }
+
+            for (id in 1L..LOADS) runBlocking { users.get(id) }
+
+            // The last loads may still be cancelling their timer on a load thread: wait for that condition, bounded.
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+            while (runtime.timerQueueSize() > 0 && System.nanoTime() < deadline) Thread.onSpinWait()
+
+            assertEquals(0, runtime.timerQueueSize(), "a cancelled timer waits in the queue until its deadline")
+        } finally {
+            caches.close()
+        }
     }
 
     private companion object {
         /** Only so that a broken test fails instead of hanging; it is never what the test waits for. */
         const val SAFETY_SECONDS = 30L
+
+        const val LOADS = 200L
+
+        const val WAIT_SECONDS = 2L
     }
 }

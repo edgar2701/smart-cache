@@ -200,15 +200,16 @@ class LocalLoadTest {
                 assertTrue(waiters.all { it.await().exceptionOrNull() is LoadTimeoutException })
                 assertEquals(UserDto("1", "second"), users.get(1), "the key is free: a new load started")
                 assertEquals(2, calls.get())
+                release.countDown()
+                lateFinished.await()
+                runCurrent()
+
+                assertEquals(UserDto("1", "second"), users.get(1), "the late answer was not stored")
+                assertEquals(2, calls.get())
             } finally {
                 release.countDown()
+                caches.close()
             }
-            lateFinished.await()
-            runCurrent()
-
-            assertEquals(UserDto("1", "second"), users.get(1), "the late answer was not stored")
-            assertEquals(2, calls.get())
-            caches.close()
         }
 
     @Test
