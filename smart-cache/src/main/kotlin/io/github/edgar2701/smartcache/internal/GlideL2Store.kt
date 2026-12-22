@@ -81,19 +81,16 @@ internal class GlideConnection internal constructor(
 
     /**
      * Creates the cluster client that could not be created at startup, once a seed answers by TCP. Throws an
-     * unavailable [L2StoreException] while it cannot: the probe keeps trying.
+     * unavailable [L2StoreException] while no seed answers, and the refusal of [connector] (never turned into
+     * "unavailable") when a seed answers but the client cannot connect: the probe logs it and keeps trying.
      */
     suspend fun ensureClient() {
         if (client != null) return
         creating.withLock {
             if (client != null || closed) return
             if (!seeds.anyAnswers()) throw L2StoreException("ConnectException", unavailable = true)
-            val created =
-                try {
-                    withContext(Dispatchers.IO) { connector() }
-                } catch (failure: L2StoreException) {
-                    throw L2StoreException(failure.reason, unavailable = true)
-                }
+            // A refusal stays a refusal (a wrong password or TLS setting): the probe logs it and keeps trying.
+            val created = withContext(Dispatchers.IO) { connector() }
             if (closed) {
                 created.close()
                 return

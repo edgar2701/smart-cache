@@ -2,7 +2,9 @@
 package io.github.edgar2701.smartcache.internal
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -40,8 +42,9 @@ internal object OutageLimits {
  *    loads in flight: a load that began during the outage no longer stores anything.
  * 3. Under the lock: if no key was noted meanwhile, go back to normal mode; otherwise repeat from 1.
  *
- * One line in the log on entering (WARNING) and one on leaving (INFO), and one WARNING if the pending keys overflow.
- * None holds a key, a value or a password.
+ * One line in the log on entering (WARNING) and one on leaving (INFO), one WARNING if the pending keys overflow, and
+ * one WARNING per class name of a probe failure that is not a Valkey that does not answer. None holds a key, a value or
+ * a password.
  */
 internal class OutageMode(
     private val scope: CoroutineScope,
@@ -141,7 +144,14 @@ internal class OutageMode(
         pending += key
     }
 
+    /**
+     * The probe loop of one outage. It survives any failure, an `Error` included: only the cancellation of its scope
+     * (`close()`) ends it, besides the recovery. A Valkey that still does not answer is not logged; any other failure
+     * (a refused `PING` or `SUBSCRIBE`, a cluster client that cannot connect, an unexpected exception) is logged once
+     * per class name and outage, as it can be permanent (a password or a permission changed).
+     */
     private suspend fun probeUntilRecovered() {
+        val logged = HashSet<String>()
         while (true) {
             delay(OutageLimits.PROBE_INTERVAL)
             try {
@@ -149,12 +159,27 @@ internal class OutageMode(
                 bus?.subscribe()
                 if (recover()) return
             } catch (cancelled: CancellationException) {
-                // Only close() cancels this coroutine: the stores translate any other cancellation (GlideErrors).
-                throw cancelled
-            } catch (_: Exception) {
-                // Still down: nothing is logged until it recovers (one line on entering, one on leaving).
+                // Rethrown only when this coroutine is cancelled (close()); any other one is a failure of the probe.
+                currentCoroutineContext().ensureActive()
+                reportProbeFailure(cancelled, logged)
+            } catch (failure: Throwable) {
+                reportProbeFailure(failure, logged)
             }
         }
+    }
+
+    private fun reportProbeFailure(
+        failure: Throwable,
+        logged: MutableSet<String>,
+    ) {
+        if (failure is L2StoreException && failure.unavailable) return
+        val reason = (failure as? L2StoreException)?.reason ?: failure.javaClass.simpleName
+        if (!logged.add(reason)) return
+        logger.log(
+            System.Logger.Level.WARNING,
+            "The probe of the outage mode failed with $reason, which is not a Valkey that does not answer: still in " +
+                "outage mode. Check the credentials, the permissions and the configuration if it lasts",
+        )
     }
 
     /** Steps 1 to 3; `true` once back in normal mode. Throws while Valkey does not answer, keeping the pending keys. */

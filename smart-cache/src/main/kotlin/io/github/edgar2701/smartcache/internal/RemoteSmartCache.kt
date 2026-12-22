@@ -170,6 +170,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     ): Boolean {
         // Read before noting the key: if the recovery runs after this, its new marks keep the value out of memory.
         val mark = marks.read(encoded)
+        checkpoints.beforeNotePending(encoded)
         if (!outage.notePending(name, encoded)) return false
         storeDuringOutage(encoded, value, mark)
         return true
@@ -224,7 +225,10 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     private suspend fun invalidateEncoded(encoded: String) {
         checkpoints.beforeInvalidate(encoded)
         drop(encoded)
-        if (outage.isDown && outage.notePending(name, encoded)) return
+        if (outage.isDown) {
+            checkpoints.beforeNotePending(encoded)
+            if (outage.notePending(name, encoded)) return
+        }
         var failure: SmartCacheException? = null
         var timedOut = false
         try {
