@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache.valkey
+
+import io.github.edgar2701.smartcache.SmartCache
+import io.github.edgar2701.smartcache.SmartCacheException
+import io.github.edgar2701.smartcache.SmartCaches
+import io.github.edgar2701.smartcache.ValkeyConfig
+import io.github.edgar2701.smartcache.internal.CacheRuntime
+import io.github.edgar2701.smartcache.internal.GlideL2Store
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.ResourceBundle
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/** A `System.Logger` that keeps its lines, to check the warnings of the outage mode. */
+internal class LinesLogger : System.Logger {
+    val lines = CopyOnWriteArrayList<String>()
+
+    override fun getName(): String = "lines"
+
+    override fun isLoggable(level: System.Logger.Level): Boolean = true
+
+    override fun log(
+        level: System.Logger.Level,
+        bundle: ResourceBundle?,
+        msg: String?,
+        thrown: Throwable?,
+    ) {
+        lines += "$level $msg"
+    }
+
+    override fun log(
+        level: System.Logger.Level,
+        msg: String?,
+    ) {
+        lines += "$level $msg"
+    }
+
+    override fun log(
+        level: System.Logger.Level,
+        bundle: ResourceBundle?,
+        format: String?,
+        vararg params: Any?,
+    ) {
+        lines += "$level $format"
+    }
+}
+
+/**
+ * Brief, "Pruebas" con Valkey real (§3.2): the server stops and starts with two instances, and the application starts
+ * while the server is stopped, standalone and cluster. Each wait is bounded; the probe runs every 5 s in real time.
+ */
+class OutageValkeyTest {
+    private val config1s = { fixture: ValkeyFixture -> fixture.config(requestTimeout = java.time.Duration.ofSeconds(1)) }
+
+    private fun prefix(): String = "o-${UUID.randomUUID().toString().take(8)}"
+
+    private fun SmartCaches.items(loads: AtomicInteger): SmartCache<String, Item> =
+        cache("items", source = { Item(it, "v${loads.incrementAndGet()}") }) {
+            ttl = 5.minutes
+            localTtl = 1.minutes
+        }
+
+    private fun awaitRecovered(caches: SmartCaches) {
+        awaitCondition("the instance leaves the outage mode", timeout = 45.seconds) { !caches.isInOutage() }
+    }
+
+    @Test
+    fun `standalone stops and starts with two tiered instances, and the changes made meanwhile reach Valkey`() {
+        StandaloneValkey.start().use { valkey ->
+            val prefix = prefix()
+            val loads = AtomicInteger()
+            val a = SmartCaches.tiered(config1s(valkey), prefix)
+            val b = SmartCaches.tiered(config1s(valkey), prefix)
+            try {
+                val onA = a.items(loads)
+                val onB = b.items(loads)
+                runBlocking {
+                    onA.get("1")
+                    onB.get("1")
+                }
+                assertEquals(1L, b.localEntryCount("items"))
+
+                valkey.stop()
+                runBlocking {
+                    onA.invalidate("1")
+                    onA.put("2", Item("2", "put"))
+                    onB.get("3")
+                }
+                assertTrue(a.isInOutage())
+                assertTrue(b.isInOutage())
+                assertEquals(Item("2", "put"), runBlocking { onA.get("2") }, "the put is served from memory")
+
+                valkey.restart()
+                awaitRecovered(a)
+                awaitRecovered(b)
+
+                assertEquals("", valkey.cli("GET", "$prefix:items:1"), "the invalidation reached Valkey")
+                assertEquals("", valkey.cli("GET", "$prefix:items:2"), "the put is deleted, not written")
+                val before = loads.get()
+                runBlocking { onB.get("1") }
+                assertEquals(before + 1, loads.get(), "B emptied its memory on recovery and asks the source")
+            } finally {
+                a.close()
+                b.close()
+            }
+        }
+    }
+
+    private fun startsDownThenRecovers(
+        fixture: ValkeyFixture,
+        stop: () -> Unit,
+        start: () -> Unit,
+    ) {
+        val prefix = prefix()
+        val loads = AtomicInteger()
+        stop()
+        val logger = LinesLogger()
+        val a = SmartCaches.connectTiered(config1s(fixture), prefix, CacheRuntime(logger = logger))
+        var b: SmartCaches? = null
+        try {
+            assertTrue(a.isInOutage())
+            assertEquals(1, logger.lines.count { it.startsWith("WARNING") && "outage mode" in it }, logger.lines.toString())
+            val onA = a.items(loads)
+            assertEquals(Item("k", "v1"), runBlocking { onA.get("k") }, "served from the source")
+
+            start()
+            awaitRecovered(a)
+
+            // A subscribed on recovery: a change made by B reaches the memory of A.
+            b = SmartCaches.tiered(config1s(fixture), prefix)
+            val onB = b.items(loads)
+            runBlocking { onA.get("k") }
+            assertEquals(1L, a.localEntryCount("items"))
+            runBlocking { onB.invalidate("k") }
+            awaitCondition("the notice of B reaches A") { a.localEntryCount("items") == 0L }
+        } finally {
+            a.close()
+            b?.close()
+        }
+    }
+
+    @Test
+    fun `a standalone application started with the server stopped starts in outage mode and subscribes on recovery`() {
+        StandaloneValkey.start().use { valkey -> startsDownThenRecovers(valkey, { valkey.stop() }, { valkey.restart() }) }
+    }
+
+    @Test
+    fun `a cluster application started with every node stopped starts in outage mode and subscribes on recovery`() {
+        ClusterValkey.start().use { cluster -> startsDownThenRecovers(cluster, { cluster.stop() }, { cluster.startAgain() }) }
+    }
+
+    @Test
+    fun `remote started with the server stopped serves from the source and recovers`() {
+        StandaloneValkey.start().use { valkey ->
+            valkey.stop()
+            val caches = SmartCaches.remote(config1s(valkey), prefix())
+            try {
+                val texts = caches.cache<String, String>("texts", source = { "loaded" }) { ttl = 1.minutes }
+                assertTrue(caches.isInOutage())
+                assertEquals("loaded", runBlocking { texts.get("k") })
+                valkey.restart()
+                awaitRecovered(caches)
+                assertEquals("loaded", runBlocking { texts.get("k") })
+            } finally {
+                caches.close()
+            }
+        }
+    }
+
+    @Test
+    fun `with one primary of the cluster down its keys time out, the instance enters outage mode and catches up later`() {
+        ClusterValkey.start().use { cluster ->
+            val prefix = prefix()
+            val raw = GlideL2Store.connect(config1s(cluster))
+            val caches = SmartCaches.tiered(config1s(cluster), prefix)
+            try {
+                val keys = (0 until 12).map { "k$it" }
+                runBlocking { keys.forEach { raw.set("$prefix:items:$it", "old".toByteArray(), 5.minutes, onlyIfAbsent = false) } }
+                val onA = caches.items(AtomicInteger())
+
+                cluster.stopNode(cluster.nodePorts.last())
+                runBlocking { keys.forEach { onA.invalidate(it) } }
+                assertTrue(caches.isInOutage(), "the DEL of a key of the stopped primary timed out")
+
+                cluster.startNode(cluster.nodePorts.last())
+                awaitRecovered(caches)
+                runBlocking { keys.forEach { assertNull(raw.get("$prefix:items:$it"), "key $it is deleted") } }
+            } finally {
+                caches.close()
+                runBlocking { raw.close() }
+            }
+        }
+    }
+
+    @Test
+    fun `a wrong TLS setting on a cluster throws, because a seed answers by TCP`() {
+        ClusterValkey.start().use { cluster ->
+            val tls = ValkeyConfig("127.0.0.1", cluster.port, tls = true, cluster = true, requestTimeout = java.time.Duration.ofSeconds(1))
+            assertThrows<SmartCacheException> { SmartCaches.remote(tls, "app") }
+        }
+    }
+
+    @Test
+    fun `ACL users - without INFO it throws, without SUBSCRIBE tiered stays in outage mode, NOAUTH throws`() {
+        StandaloneValkey.start(password = "admin-pw").use { valkey ->
+            valkey.cli("ACL", "SETUSER", "noinfo", "on", ">pw", "~*", "&*", "+@all", "-info")
+            valkey.cli("ACL", "SETUSER", "nosub", "on", ">pw", "~*", "&*", "+@all", "-subscribe")
+            val base = valkey.config()
+
+            fun user(name: String) =
+                ValkeyConfig(
+                    "127.0.0.1",
+                    base.port,
+                    username = name,
+                    password = "pw",
+                    tls = false,
+                    requestTimeout = java.time.Duration.ofSeconds(1),
+                )
+
+            assertThrows<SmartCacheException> { SmartCaches.remote(user("noinfo"), "app") }
+            assertThrows<SmartCacheException> {
+                SmartCaches.remote(ValkeyConfig("127.0.0.1", base.port, tls = false), "app")
+            }
+
+            val remote = SmartCaches.remote(user("nosub"), "app")
+            try {
+                assertFalse(remote.isInOutage(), "remote does not subscribe")
+            } finally {
+                remote.close()
+            }
+            val logger = LinesLogger()
+            val tiered = SmartCaches.connectTiered(user("nosub"), "app", CacheRuntime(logger = logger))
+            try {
+                assertTrue(tiered.isInOutage())
+                assertTrue(logger.lines.any { it.startsWith("WARNING") && "outage mode" in it }, logger.lines.toString())
+            } finally {
+                tiered.close()
+            }
+        }
+    }
+}

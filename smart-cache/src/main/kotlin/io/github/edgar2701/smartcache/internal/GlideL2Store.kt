@@ -55,11 +55,13 @@ internal class GlideL2Store internal constructor(
         call { client.del(arrayOf<GlideString>(gs(key))) }
     }
 
+    override suspend fun probe(): Unit = throw L2StoreException("NotImplemented", unavailable = true)
+
     override suspend fun close() {
         try {
             client.close()
         } catch (failure: Exception) {
-            throw L2StoreException(failure.javaClass.simpleName)
+            throw L2StoreException(failure.javaClass.simpleName, unavailable = false)
         }
     }
 
@@ -69,7 +71,7 @@ internal class GlideL2Store internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            throw L2StoreException(failure.javaClass.simpleName)
+            throw L2StoreException(failure.javaClass.simpleName, unavailable = false)
         }
 
     companion object {
@@ -149,19 +151,19 @@ internal class GlideL2Store internal constructor(
                         else -> GlideClient.createClient(configuration as GlideClientConfiguration)
                     }
                 } catch (failure: Exception) {
-                    throw L2StoreException(failure.javaClass.simpleName)
+                    throw L2StoreException(failure.javaClass.simpleName, unavailable = false)
                 } catch (failure: LinkageError) {
                     // The native library did not load on this platform.
-                    throw L2StoreException(failure.javaClass.simpleName)
+                    throw L2StoreException(failure.javaClass.simpleName, unavailable = false)
                 }
             return try {
                 awaitOrCloseLate(future, connectTimeout, { late -> late.close() })
             } catch (failure: ExecutionException) {
-                throw L2StoreException((failure.cause ?: failure).javaClass.simpleName)
+                throw L2StoreException((failure.cause ?: failure).javaClass.simpleName, unavailable = false)
             } catch (failure: TimeoutException) {
-                throw L2StoreException(failure.javaClass.simpleName)
+                throw L2StoreException(failure.javaClass.simpleName, unavailable = false)
             } catch (interrupted: InterruptedException) {
-                throw L2StoreException(interrupted.javaClass.simpleName)
+                throw L2StoreException(interrupted.javaClass.simpleName, unavailable = false)
             }
         }
     }

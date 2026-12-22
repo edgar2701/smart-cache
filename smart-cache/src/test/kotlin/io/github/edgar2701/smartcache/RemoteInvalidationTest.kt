@@ -329,13 +329,13 @@ class RemoteInvalidationTest {
     fun `an L2StoreException shows only its reason`() =
         runTest {
             val l2 = InMemoryL2Store()
-            l2.failAll(L2Op.DELETE, L2StoreException("ConnectionException"))
+            l2.failAll(L2Op.DELETE, InMemoryL2Store.rejected("RequestException"))
             val caches = remoteCaches(l2)
             val users = caches.cache<Long, UserDto>("users", source = CountingSource()::invoke) { ttl = 10.minutes }
 
             val error = assertThrowsSuspend<SmartCacheException> { users.invalidate(1) }
 
-            assertTrue(error.message!!.contains("ConnectionException"), error.message)
+            assertTrue(error.message!!.contains("RequestException"), error.message)
             assertNull(error.cause)
             caches.close()
         }
@@ -436,7 +436,7 @@ class RemoteInvalidationTest {
     fun `a failing invalidation of one key does not stop the others in write`() =
         runTest {
             val l2 = InMemoryL2Store()
-            l2.hook = { op, key -> if (op == L2Op.DELETE && key.endsWith(":1")) throw L2StoreException("TimeoutException") }
+            l2.hook = { op, key -> if (op == L2Op.DELETE && key.endsWith(":1")) throw InMemoryL2Store.rejected() }
             val caches = remoteCaches(l2)
             val users = caches.cache<Long, UserDto>("users", source = CountingSource()::invoke) { ttl = 10.minutes }
 

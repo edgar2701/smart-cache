@@ -50,6 +50,19 @@ class GlideConfigurationTest {
     }
 
     @Test
+    fun `standalone connects lazily, so that a first PING tells a down server from a refused password, and cluster does not`() {
+        assertTrue(GlideL2Store.configurationOf(ValkeyConfig("h")).isLazyConnect)
+        assertFalse(GlideL2Store.configurationOf(ValkeyConfig("h", cluster = true)).isLazyConnect)
+    }
+
+    @Test
+    fun `a huge requestTimeout is capped at Int MAX_VALUE milliseconds instead of overflowing`() {
+        val configuration = GlideL2Store.configurationOf(ValkeyConfig("h", requestTimeout = Duration.ofSeconds(Long.MAX_VALUE)))
+
+        assertEquals(Int.MAX_VALUE, configuration.requestTimeout)
+    }
+
+    @Test
     fun `a password without a username gives credentials with the password only`() {
         val configuration = GlideL2Store.configurationOf(ValkeyConfig("h", password = CREDENTIAL))
 

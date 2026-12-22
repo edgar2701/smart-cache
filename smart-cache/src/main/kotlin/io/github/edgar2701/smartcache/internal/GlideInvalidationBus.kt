@@ -40,9 +40,11 @@ internal class GlideInvalidationBus private constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            throw L2StoreException(failure.javaClass.simpleName)
+            throw L2StoreException(failure.javaClass.simpleName, unavailable = false)
         }
     }
+
+    override suspend fun subscribe() = Unit
 
     override suspend fun close() {
         receiver.listener = null
@@ -101,7 +103,7 @@ internal class GlideInvalidationBus private constructor(
                 if (failure is InterruptedException) Thread.currentThread().interrupt()
                 closeQuietly(client, logger)
                 val reason = if (failure is ExecutionException) (failure.cause ?: failure) else failure
-                throw L2StoreException(reason.javaClass.simpleName)
+                throw L2StoreException(reason.javaClass.simpleName, unavailable = false)
             }
             return Connection(GlideL2Store(client), GlideInvalidationBus(client, channel, receiver))
         }

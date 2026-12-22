@@ -322,7 +322,7 @@ class TieredInvalidationTest {
     fun `a publish that fails is logged without secrets and the operations succeed`() =
         runTest {
             val env = Pair2()
-            env.hub.publishFailure = L2StoreException("ClosingException")
+            env.hub.publishFailure = L2StoreException("ClosingException", unavailable = true)
             val logger = CapturingLogger()
             val a = tieredCaches(env.l2, env.hub.bus(), logger = logger)
             val users = a.cache<Long, UserDto>("users", source = CountingSource()::invoke) { ttl = 10.minutes }
@@ -361,11 +361,11 @@ class TieredInvalidationTest {
         }
 
     @Test
-    fun `put and invalidate publish even when L2 fails, then throw as in remote`() =
+    fun `put and invalidate publish even when L2 refuses them, then throw as in remote`() =
         runTest {
             val env = Pair2()
-            env.l2.failAll(L2Op.SET)
-            env.l2.failAll(L2Op.DELETE)
+            env.l2.failAll(L2Op.SET, InMemoryL2Store.rejected())
+            env.l2.failAll(L2Op.DELETE, InMemoryL2Store.rejected())
             val a = tieredCaches(env.l2, env.hub.bus())
             val b = tieredCaches(env.l2, env.hub.bus())
             val onA = a.cache<Long, UserDto>("users", source = CountingSource()::invoke) { ttl = 10.minutes }

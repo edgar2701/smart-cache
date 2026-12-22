@@ -42,6 +42,18 @@ internal class InMemoryBusHub(
     /** When set, `publish` throws it after recording the attempt. */
     @Volatile var publishFailure: Throwable? = null
 
+    /** When set, `subscribe` throws it after recording the attempt. */
+    @Volatile var subscribeFailure: Throwable? = null
+
+    /** Calls to `subscribe` of any bus of this hub. */
+    val subscribeCalls = AtomicInteger()
+
+    fun subscribe(channel: String) {
+        log?.add("SUBSCRIBE $channel")
+        subscribeCalls.incrementAndGet()
+        subscribeFailure?.let { throw it }
+    }
+
     fun bus(channel: String = "app:inv"): InMemoryBus = InMemoryBus(this, channel).also { buses += it }
 
     /** The next [count] published messages reach nobody. */
@@ -103,6 +115,10 @@ internal class InMemoryBus(
         hub.publish(channel, message)
     }
 
+    override suspend fun subscribe() {
+        hub.subscribe(channel)
+    }
+
     fun deliver(payload: String) {
         listener?.invoke(payload)
     }
@@ -122,6 +138,7 @@ internal fun TestScope.tieredCaches(
     logger: System.Logger = CapturingLogger(),
     originId: String = UUID.randomUUID().toString(),
     codecFactory: (KType) -> ValueCodec<*> = { valueCodecFor<Any>(it) },
+    startDown: String? = null,
 ): SmartCaches =
     StandardTestDispatcher(testScheduler).let { testDispatcher ->
         SmartCaches(
@@ -138,5 +155,6 @@ internal fun TestScope.tieredCaches(
             codecFactory,
             bus,
             originId,
+            startDown,
         )
     }

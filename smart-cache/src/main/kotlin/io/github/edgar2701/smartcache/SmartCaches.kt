@@ -41,6 +41,8 @@ public class SmartCaches internal constructor(
     private val bus: InvalidationBus? = null,
     /** Identifies the notices of this instance on the channel, so that it ignores its own (§3). */
     internal val originId: String = UUID.randomUUID().toString(),
+    /** When set, Valkey did not answer at startup for this reason (a class name): the instance starts in outage mode. */
+    startDown: String? = null,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val lock = Any()
@@ -133,6 +135,12 @@ public class SmartCaches internal constructor(
         cache.onNotice(message.key)
     }
 
+    /** Test probe: whether the instance is in outage mode (§3.2). */
+    internal fun isInOutage(): Boolean = false
+
+    /** Test probe: the number of pending keys of the outage mode. */
+    internal fun pendingCount(): Int = 0
+
     /** Test probe: the timer thread of this instance. */
     internal fun timerThread(): Thread? = runtime.timerThread()
 
@@ -195,6 +203,13 @@ public class SmartCaches internal constructor(
         public fun remote(
             config: ValkeyConfig,
             prefix: String,
+        ): SmartCaches = connectRemote(config, prefix, CacheRuntime())
+
+        /** [remote] with its [runtime]: tests pass one with their own logger. */
+        internal fun connectRemote(
+            config: ValkeyConfig,
+            prefix: String,
+            runtime: CacheRuntime,
         ): SmartCaches {
             require(NAME_PATTERN.matches(prefix)) { "A prefix must match [A-Za-z0-9_.-]{1,64}" }
             val store =
@@ -204,7 +219,7 @@ public class SmartCaches internal constructor(
                     // Only the class name of GLIDE's error: its message could hold the password.
                     throw SmartCacheException("Could not connect to Valkey: ${failure.reason}")
                 }
-            return buildOrClose(store, null) { SmartCaches(CacheRuntime(), store, prefix) }
+            return buildOrClose(store, null) { SmartCaches(runtime, store, prefix) }
         }
 
         /**
@@ -239,6 +254,13 @@ public class SmartCaches internal constructor(
         public fun tiered(
             config: ValkeyConfig,
             prefix: String,
+        ): SmartCaches = connectTiered(config, prefix, CacheRuntime())
+
+        /** [tiered] with its [runtime]: tests pass one with their own logger. */
+        internal fun connectTiered(
+            config: ValkeyConfig,
+            prefix: String,
+            runtime: CacheRuntime,
         ): SmartCaches {
             require(NAME_PATTERN.matches(prefix)) { "A prefix must match [A-Za-z0-9_.-]{1,64}" }
             val connection =
@@ -249,7 +271,7 @@ public class SmartCaches internal constructor(
                     throw SmartCacheException("Could not connect to Valkey: ${failure.reason}")
                 }
             return buildOrClose(connection.store, connection.bus) {
-                SmartCaches(CacheRuntime(), connection.store, prefix, bus = connection.bus)
+                SmartCaches(runtime, connection.store, prefix, bus = connection.bus)
             }
         }
 

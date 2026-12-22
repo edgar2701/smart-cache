@@ -307,10 +307,10 @@ class RemoteLoadTest {
         }
 
     @Test
-    fun `an L2 read that fails falls back to the source and still tries to store`() =
+    fun `an L2 read that Valkey refuses falls back to the source and still tries to store`() =
         runTest {
             val l2 = InMemoryL2Store()
-            l2.failAll(L2Op.GET)
+            l2.failAll(L2Op.GET, InMemoryL2Store.rejected())
             val logger = CapturingLogger()
             val caches = remoteCaches(l2, logger = logger)
             val source = CountingSource()
@@ -324,10 +324,10 @@ class RemoteLoadTest {
         }
 
     @Test
-    fun `a store that fails after a load returns the loaded value`() =
+    fun `a store that Valkey refuses after a load returns the loaded value`() =
         runTest {
             val l2 = InMemoryL2Store()
-            l2.failAll(L2Op.SET)
+            l2.failAll(L2Op.SET, InMemoryL2Store.rejected())
             val caches = remoteCaches(l2)
             val source = CountingSource()
             val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }

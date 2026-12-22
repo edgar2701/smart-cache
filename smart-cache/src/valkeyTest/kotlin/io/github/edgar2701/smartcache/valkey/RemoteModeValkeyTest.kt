@@ -295,12 +295,25 @@ class RemoteModePasswordTest {
     }
 
     @Test
-    fun `TLS is on unless tls is false so a TLS client against a plain server fails with SmartCacheException`() {
+    fun `TLS is on unless tls is false so a TLS client against a plain server never connects and starts in outage mode`() {
         StandaloneValkey.start().use { valkey ->
             val plain = valkey.config()
-            val tlsConfig = ValkeyConfig("127.0.0.1", plain.port, tls = true, requestTimeout = java.time.Duration.ofSeconds(2))
+            val tlsConfig = ValkeyConfig("127.0.0.1", plain.port, tls = true, requestTimeout = java.time.Duration.ofSeconds(1))
+            val logger = LinesLogger()
 
-            assertThrows<SmartCacheException> { SmartCaches.remote(tlsConfig, "app") }
+            val caches =
+                SmartCaches.connectRemote(
+                    tlsConfig,
+                    "app",
+                    io.github.edgar2701.smartcache.internal
+                        .CacheRuntime(logger = logger),
+                )
+            try {
+                assertTrue(caches.isInOutage(), "PLAN §2: a wrong TLS setting looks like a server that is down")
+                assertTrue(logger.lines.any { it.startsWith("WARNING") && "tls" in it }, logger.lines.toString())
+            } finally {
+                caches.close()
+            }
         }
     }
 }

@@ -179,10 +179,10 @@ class TieredLoadTest {
         }
 
     @Test
-    fun `an L2 read that fails falls back to the source, and the value goes to L1 once L2 has it`() =
+    fun `an L2 read that Valkey refuses falls back to the source, and the value goes to L1 once L2 has it`() =
         runTest {
             val l2 = InMemoryL2Store()
-            l2.failAll(L2Op.GET)
+            l2.failAll(L2Op.GET, InMemoryL2Store.rejected())
             val caches = tieredCaches(l2, InMemoryBusHub().bus())
             val source = CountingSource()
             val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
@@ -196,10 +196,10 @@ class TieredLoadTest {
         }
 
     @Test
-    fun `a store in L2 that fails after a load returns the value without keeping it in L1`() =
+    fun `a store in L2 that Valkey refuses after a load returns the value without keeping it in L1`() =
         runTest {
             val l2 = InMemoryL2Store()
-            l2.failAll(L2Op.SET)
+            l2.failAll(L2Op.SET, InMemoryL2Store.rejected())
             val caches = tieredCaches(l2, InMemoryBusHub().bus())
             val source = CountingSource()
             val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
