@@ -4,21 +4,45 @@ package io.github.edgar2701.smartcache.internal
 import com.github.benmanes.caffeine.cache.Ticker
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.ForkJoinPool
 
 /**
  * What a [io.github.edgar2701.smartcache.SmartCaches] needs from its surroundings. Tests replace all of it:
  * the [ticker] and the [dispatcher] come from `runTest`'s scheduler, the [executor] of Caffeine runs inline so that
  * eviction is observable, and [checkpoints] let a test stop a load at each step of the algorithm.
+ *
+ * [timerDispatcher] runs the `loadTimeout` deadlines. It must not be the [dispatcher] of the loads: a source that blocks
+ * its thread can occupy every thread of that one, and the deadline that releases its waiters would never run. When
+ * it is not given, the runtime creates one daemon thread, shared by all the caches of the `SmartCaches`, and owns it
+ * until [shutdownTimer].
  */
 internal class CacheRuntime(
     val ticker: Ticker = Ticker.systemTicker(),
     val dispatcher: CoroutineDispatcher = Dispatchers.Default,
-    val executor: Executor =
-        java.util.concurrent.ForkJoinPool
-            .commonPool(),
+    val executor: Executor = ForkJoinPool.commonPool(),
     val checkpoints: Checkpoints = Checkpoints.NONE,
-)
+    timerDispatcher: CoroutineDispatcher? = null,
+) {
+    private val ownedTimer: ExecutorService? = if (timerDispatcher == null) newTimerThread() else null
+
+    val timerDispatcher: CoroutineDispatcher = timerDispatcher ?: ownedTimer!!.asCoroutineDispatcher()
+
+    /** Stops the timer thread if this runtime created it. Call it after the caches are closed. */
+    fun shutdownTimer() {
+        ownedTimer?.shutdownNow()
+    }
+
+    private companion object {
+        fun newTimerThread(): ExecutorService =
+            Executors.newSingleThreadScheduledExecutor { task ->
+                Thread(task, "smart-cache-timer").apply { isDaemon = true }
+            }
+    }
+}
 
 /** Test hooks at the steps of `get` and `invalidate`. All of them do nothing by default. */
 internal class Checkpoints(

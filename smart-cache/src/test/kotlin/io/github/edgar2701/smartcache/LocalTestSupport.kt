@@ -15,14 +15,17 @@ import java.util.concurrent.atomic.AtomicInteger
  * `runTest`: time is virtual and eviction runs inline.
  */
 internal fun TestScope.localCaches(checkpoints: Checkpoints = Checkpoints.NONE): SmartCaches =
-    SmartCaches(
-        CacheRuntime(
-            ticker = Ticker { testScheduler.currentTime * 1_000_000L },
-            dispatcher = StandardTestDispatcher(testScheduler),
-            executor = Executor { it.run() },
-            checkpoints = checkpoints,
-        ),
-    )
+    StandardTestDispatcher(testScheduler).let { testDispatcher ->
+        SmartCaches(
+            CacheRuntime(
+                ticker = Ticker { testScheduler.currentTime * 1_000_000L },
+                dispatcher = testDispatcher,
+                executor = Executor { it.run() },
+                checkpoints = checkpoints,
+                timerDispatcher = testDispatcher,
+            ),
+        )
+    }
 
 /** Stops a load at a checkpoint: [reached] says it is there, [release] lets it continue. */
 internal class Gate {

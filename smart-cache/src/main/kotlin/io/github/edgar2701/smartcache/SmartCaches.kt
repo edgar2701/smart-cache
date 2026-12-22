@@ -84,6 +84,7 @@ public class SmartCaches internal constructor(
             }
         scope.cancel()
         toClear.forEach { it.clear() }
+        runtime.shutdownTimer()
     }
 
     public companion object {

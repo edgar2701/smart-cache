@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache
 
+import com.github.benmanes.caffeine.cache.Ticker
+import io.github.edgar2701.smartcache.internal.CacheRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -19,6 +23,9 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -205,6 +212,66 @@ class LocalLoadTest {
         }
 
     @Test
+    fun `loadTimeout releases the waiters even when blocked sources occupy every thread of the load dispatcher`() =
+        runTest {
+            val loadThread = Executors.newSingleThreadExecutor { Thread(it, "blocked-load").apply { isDaemon = true } }
+            val loadDispatcher = loadThread.asCoroutineDispatcher()
+            val started = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val calls = AtomicInteger()
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val caches =
+                SmartCaches(
+                    CacheRuntime(
+                        ticker = Ticker { testScheduler.currentTime * 1_000_000L },
+                        dispatcher = loadDispatcher,
+                        executor = Executor { it.run() },
+                        // The deadline runs on virtual time and on another dispatcher than the loads.
+                        timerDispatcher = testDispatcher,
+                    ),
+                )
+            val users =
+                caches.cache<Long, UserDto>(
+                    "users",
+                    source = {
+                        if (calls.incrementAndGet() == 1) {
+                            // Blocks the only thread of the load dispatcher: the coroutine cannot even be cancelled.
+                            started.countDown()
+                            release.await(SAFETY_SECONDS, TimeUnit.SECONDS)
+                            UserDto("1", "late")
+                        } else {
+                            UserDto("1", "second")
+                        }
+                    },
+                ) {
+                    ttl = 10.minutes
+                    loadTimeout = 5.seconds
+                }
+            try {
+                val waiters = List(3) { async { runCatching { users.get(1) } } }
+                runCurrent()
+                assertTrue(started.await(SAFETY_SECONDS, TimeUnit.SECONDS), "the source is blocking the load thread")
+
+                advanceTimeBy(5.seconds)
+                runCurrent()
+
+                assertTrue(waiters.all { it.isCompleted }, "the waiters were released while the load thread is blocked")
+                assertTrue(waiters.all { it.await().exceptionOrNull() is LoadTimeoutException })
+
+                val next = async { users.get(1) }
+                runCurrent()
+                release.countDown()
+                assertEquals(UserDto("1", "second"), next.await(), "the key was free: a second load ran")
+                assertEquals(2, calls.get())
+                assertEquals(UserDto("1", "second"), users.get(1), "the late answer was not stored")
+            } finally {
+                release.countDown()
+                caches.close()
+                loadThread.shutdownNow()
+            }
+        }
+
+    @Test
     fun `cancelling one waiter affects neither the others nor the load`() =
         runTest {
             val caches = localCaches()
@@ -310,4 +377,9 @@ class LocalLoadTest {
             assertFalse(caches.localEntryCount("users") == 0L)
             caches.close()
         }
+
+    private companion object {
+        /** Only so that a broken test fails instead of hanging; never what the test waits for. */
+        const val SAFETY_SECONDS = 30L
+    }
 }
