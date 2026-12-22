@@ -91,6 +91,15 @@ internal class Checkpoints(
     val insideStore: (key: String) -> Unit = {},
     /** In `invalidate`, before `drop`. A test can make it throw to simulate a failing invalidation. */
     val beforeInvalidate: suspend (key: String) -> Unit = {},
+    /** In the load of `remote` and `tiered`, right after its SET in L2 returned (written or not), in both modes. */
+    val afterL2Set: suspend (key: String) -> Unit = {},
+    /**
+     * In `put` and `invalidate` during an outage, after reading that the instance is down (without the lock) and before
+     * noting the key as pending under the lock.
+     */
+    val beforeNotePending: suspend (key: String) -> Unit = {},
+    /** In the recovery of the outage mode (§3.2), right before each step. */
+    val beforeRecoveryStep: suspend (step: RecoveryStep) -> Unit = {},
 ) {
     companion object {
         val NONE = Checkpoints()

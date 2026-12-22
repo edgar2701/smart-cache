@@ -311,22 +311,62 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
             set -e
             for p in ${ports.joinToString(" ")}; do
               mkdir -p /data/${'$'}p
-              valkey-server --port ${'$'}p --dir /data/${'$'}p --cluster-enabled yes --cluster-config-file nodes.conf \
-                --cluster-announce-ip 127.0.0.1 --appendonly yes --protected-mode no --daemonize yes
+              ${nodeCommand("${'$'}p")}
             done
             for p in ${ports.joinToString(" ")}; do
               until [ "${'$'}(valkey-cli -p ${'$'}p ping 2>/dev/null)" = "PONG" ]; do sleep 0.1; done
             done
-            valkey-cli --cluster create ${ports.joinToString(" ") { "127.0.0.1:$it" }} --cluster-yes
+            # Only the first start creates the cluster; a restart finds it again in nodes.conf, on the same volume.
+            if [ ! -f /data/cluster-created ]; then
+              valkey-cli --cluster create ${ports.joinToString(" ") { "127.0.0.1:$it" }} --cluster-yes
+              touch /data/cluster-created
+            fi
             exec tail -f /dev/null
             """.trimIndent()
         container = Docker.startContainer("cluster", volume, ports, entrypoint = "sh", args = listOf("-c", script))
+        awaitHealthy()
+    }
+
+    private fun awaitHealthy() {
         for (port in ports) {
             awaitCondition("the cluster node on port $port is ok with all the slots assigned", timeout = 90.seconds) {
                 val info = Docker.run("exec", container, "valkey-cli", "-p", "$port", "cluster", "info", timeout = 30.seconds).output
                 "cluster_state:ok" in info && "cluster_slots_assigned:16384" in info
             }
         }
+    }
+
+    /** The command that starts the node on [port] in the background, the same at the first start and after [stopNode]. */
+    private fun nodeCommand(port: String): String =
+        "valkey-server --port $port --dir /data/$port --cluster-enabled yes --cluster-config-file nodes.conf " +
+            "--cluster-announce-ip 127.0.0.1 --appendonly yes --protected-mode no --daemonize yes"
+
+    /** The ports of the three primaries. */
+    val nodePorts: List<Int> get() = ports
+
+    /** Stops one primary (a clean SHUTDOWN that keeps its data) and leaves the other two running. */
+    fun stopNode(port: Int) {
+        Docker.run("exec", container, "valkey-cli", "-p", "$port", "shutdown", timeout = 30.seconds)
+        awaitCondition("the node on port $port stopped") {
+            Docker.run("exec", container, "valkey-cli", "-p", "$port", "ping", timeout = 30.seconds).output != "PONG"
+        }
+    }
+
+    /** Starts again the primary stopped by [stopNode] and waits until the whole cluster is ok. */
+    fun startNode(port: Int) {
+        Docker.runOk("exec", container, "sh", "-c", nodeCommand("$port"), timeout = 30.seconds)
+        awaitHealthy()
+    }
+
+    /** Stops the three nodes (the container) and keeps their data and their cluster configuration on the volume. */
+    fun stop() {
+        Docker.stopContainer(container)
+    }
+
+    /** Starts the same container again, on the same ports, and waits until the cluster is ok with every slot assigned. */
+    fun startAgain() {
+        Docker.runOk("start", container, timeout = 120.seconds)
+        awaitHealthy()
     }
 
     /** The port of the first node, from which a client discovers the others. */

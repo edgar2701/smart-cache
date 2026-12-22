@@ -12,6 +12,15 @@ internal interface ManagedCache {
     /** Releases what the cache holds in memory when the `SmartCaches` closes. */
     fun clear()
 
+    /** Step 2 of the recovery from an outage (§3.2), first half: increments every mark, each under its own lock. */
+    fun bumpAllMarks() = Unit
+
+    /**
+     * Step 2 of the recovery, second half, after [bumpAllMarks] of every cache: detaches the loads in flight and
+     * empties the memory. In this order, a load of the outage can no longer store anything.
+     */
+    fun clearAfterOutage() = Unit
+
     /** Test probe: entries held in memory. */
     fun entryCount(): Long
 

@@ -19,7 +19,7 @@ import kotlin.reflect.KType
 import kotlin.time.Duration
 
 /** The operations of [L2Store], to program failures and hooks. */
-internal enum class L2Op { GET, SET, DELETE }
+internal enum class L2Op { GET, SET, DELETE, PROBE }
 
 /** One call to [InMemoryL2Store.set]. [written] is false when `NX` found a value. */
 internal class SetCall(
@@ -37,7 +37,7 @@ internal class SetCall(
 internal class InMemoryL2Store : L2Store {
     private val data = ConcurrentHashMap<String, ByteArray>()
 
-    /** Every call as `GET key`, `SET key`, `SET-NX key` or `DEL key`, in order. */
+    /** Every call as `GET key`, `SET key`, `SET-NX key`, `DEL key` or `PROBE`, in order. */
     val events = CopyOnWriteArrayList<String>()
     val setCalls = CopyOnWriteArrayList<SetCall>()
     private val getCounter = AtomicInteger()
@@ -56,10 +56,13 @@ internal class InMemoryL2Store : L2Store {
 
     private val failures = ConcurrentHashMap<L2Op, Throwable>()
 
-    /** Makes every later [op] fail with [error] until [stopFailing]. */
+    /**
+     * Makes every later [op] fail with [error] until [stopFailing]. By default, as when Valkey does not answer: an
+     * [L2StoreException] that is [L2StoreException.unavailable].
+     */
     fun failAll(
         op: L2Op,
-        error: Throwable = L2StoreException("TimeoutException"),
+        error: Throwable = unavailable(),
     ) {
         failures[op] = error
     }
@@ -123,8 +126,31 @@ internal class InMemoryL2Store : L2Store {
         afterOp(L2Op.DELETE, key)
     }
 
+    override suspend fun probe() {
+        events += "PROBE"
+        enter(L2Op.PROBE, "")
+    }
+
     override suspend fun close() {
         closeCounter.incrementAndGet()
+    }
+
+    /** Every operation that [failAll] made fail, and every probe, fails no more: Valkey answers again. */
+    fun recover() {
+        failures.clear()
+    }
+
+    /** Makes every operation fail as when Valkey does not answer, the probe included. */
+    fun goDown() {
+        L2Op.values().forEach { failAll(it) }
+    }
+
+    companion object {
+        /** A failure of a Valkey that does not answer (a timeout or a lost connection). */
+        fun unavailable(reason: String = "TimeoutException") = L2StoreException(reason, unavailable = true)
+
+        /** A failure of an order that Valkey refused (permissions or data). */
+        fun rejected(reason: String = "RequestException") = L2StoreException(reason, unavailable = false)
     }
 }
 
@@ -174,6 +200,7 @@ internal fun TestScope.remoteCaches(
     checkpoints: Checkpoints = Checkpoints.NONE,
     logger: System.Logger = CapturingLogger(),
     codecFactory: (KType) -> ValueCodec<*> = { valueCodecFor<Any>(it) },
+    startDown: String? = null,
 ): SmartCaches =
     StandardTestDispatcher(testScheduler).let { testDispatcher ->
         SmartCaches(
@@ -188,5 +215,6 @@ internal fun TestScope.remoteCaches(
             l2,
             prefix,
             codecFactory,
+            startDown = startDown,
         )
     }

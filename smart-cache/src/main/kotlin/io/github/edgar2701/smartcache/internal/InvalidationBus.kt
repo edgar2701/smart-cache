@@ -17,6 +17,9 @@ internal interface InvalidationBus {
     /** Publishes [message] on the channel. May throw: the caller logs the failure and goes on. */
     suspend fun publish(message: String)
 
+    /** Subscribes to the channel if it is not subscribed yet. May throw [L2StoreException]. */
+    suspend fun subscribe()
+
     /** Stops delivering messages. Calling it again has no effect. */
     suspend fun close()
 }

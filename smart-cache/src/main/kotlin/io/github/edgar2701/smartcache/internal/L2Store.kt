@@ -25,6 +25,12 @@ internal interface L2Store {
     /** Deletes [key]; deleting a missing key is not an error. */
     suspend fun delete(key: String)
 
+    /**
+     * Checks that Valkey answers, for the probe of the outage mode every 5 s (§3.2). Returns when it answers; throws
+     * [L2StoreException] otherwise.
+     */
+    suspend fun probe()
+
     /** Releases the connection. Calling it again has no effect. */
     suspend fun close()
 }
@@ -35,4 +41,5 @@ internal interface L2Store {
  */
 internal class L2StoreException(
     val reason: String,
+    val unavailable: Boolean,
 ) : Exception("Valkey operation failed: $reason")

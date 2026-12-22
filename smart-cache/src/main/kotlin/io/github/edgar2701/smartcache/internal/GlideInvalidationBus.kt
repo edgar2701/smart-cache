@@ -1,47 +1,61 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.internal
 
-import glide.api.BaseClient
 import glide.api.models.GlideString.gs
 import glide.api.models.PubSubMessage
 import glide.api.models.configuration.BaseSubscriptionConfiguration
 import io.github.edgar2701.smartcache.ValkeyConfig
-import kotlinx.coroutines.future.await
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.TimeUnit
-import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * [InvalidationBus] over the GLIDE client of the [GlideL2Store] of the same `tiered` instance: one client does both.
- * GLIDE 2.6.0 speaks RESP3, where a subscribed connection still runs ordinary commands (GLIDE's "PubSub model"
- * documentation; checked against Valkey 9.2.1 by `GlideInvalidationBusTest` in `valkeyTest`).
+ * [InvalidationBus] over the GLIDE client of the [GlideL2Store] of the same `tiered` instance: one client does both
+ * ([GlideConnection]). GLIDE 2.6.0 speaks RESP3, where a subscribed connection still runs ordinary commands (GLIDE's
+ * "PubSub model" documentation; checked against Valkey 9.2.1 by `GlideInvalidationBusTest` in `valkeyTest`).
  *
  * Messages arrive through GLIDE's callback ([Receiver]), on a thread of GLIDE, never by polling. After a lost
- * connection GLIDE subscribes again by itself; what is published meanwhile is lost (PLAN §3.3).
+ * connection GLIDE subscribes again by itself; what is published meanwhile is lost (PLAN §3.3). When Valkey did not
+ * answer at startup, [subscribe] runs again on recovery, before the instance goes back to normal mode (§3.2).
  *
  * [publish] goes through the same client, so GLIDE's `requestTimeout` bounds it. A failure keeps only the class name of
  * GLIDE's error ([L2StoreException.reason]): its message could hold the key.
  *
  * The client belongs to the store: [close] only stops the delivery, and closing the store closes the client.
  */
-internal class GlideInvalidationBus private constructor(
-    private val client: BaseClient,
+internal class GlideInvalidationBus internal constructor(
+    private val connection: GlideConnection,
     private val channel: String,
-    private val receiver: Receiver,
 ) : InvalidationBus {
+    private val receiver: Receiver = checkNotNull(connection.receiver) { "a bus needs a connection with a receiver" }
+
+    @Volatile private var subscribed = false
+
     override fun listen(listener: (String) -> Unit) {
         receiver.listener = listener
     }
 
     override suspend fun publish(message: String) {
+        // GLIDE's order: the message first, then the channel.
+        connection.call { it.publish(gs(message), gs(channel)) }
+    }
+
+    /**
+     * Subscribes to the channel and waits for Valkey to confirm it, within `requestTimeout` (and a margin, in case the
+     * future of GLIDE never completes). Does nothing once it succeeded: GLIDE keeps the subscription across
+     * reconnections.
+     */
+    override suspend fun subscribe() {
+        if (subscribed) return
+        val timeoutMillis = connection.requestTimeoutMillis
         try {
-            // GLIDE's order: the message first, then the channel.
-            client.publish(gs(message), gs(channel)).await()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            throw L2StoreException(failure.javaClass.simpleName)
+            withTimeout(timeoutMillis.toLong().milliseconds + SUBSCRIBE_MARGIN) {
+                connection.call { it.subscribe(setOf(channel), timeoutMillis) }
+            }
+        } catch (expired: TimeoutCancellationException) {
+            throw L2StoreException("TimeoutException", unavailable = true)
         }
+        subscribed = true
     }
 
     override suspend fun close() {
@@ -77,46 +91,25 @@ internal class GlideInvalidationBus private constructor(
     )
 
     companion object {
+        private val SUBSCRIBE_MARGIN = 5_000.milliseconds
+
         /**
-         * Creates the client, subscribes it to [channel] and blocks until Valkey confirmed the subscription: `tiered`
-         * must not return before notices can arrive. If the subscription fails the client is closed.
+         * A store and a bus whose Valkey answered and confirmed the subscription, for the tests against a real server:
+         * unlike `tiered`, it throws when Valkey does not answer instead of starting in outage mode.
          *
          * @throws L2StoreException when it cannot connect or subscribe; it holds the simple class name of the error.
          */
         fun connect(
             config: ValkeyConfig,
             channel: String,
-            connectTimeout: java.time.Duration = GlideL2Store.CONNECT_TIMEOUT,
             logger: System.Logger = System.getLogger(CacheRuntime.LOGGER_NAME),
         ): Connection {
-            val receiver = Receiver(logger)
-            val client = GlideL2Store.connectClient(config, connectTimeout, receiver)
-            try {
-                val timeoutMillis = connectTimeout.toMillis().coerceIn(1, Int.MAX_VALUE.toLong())
-                // GLIDE waits up to timeoutMillis for the confirmation; the outer bound only guards against a future
-                // that never completes.
-                client.subscribe(setOf(channel), timeoutMillis.toInt()).get(timeoutMillis + SUBSCRIBE_MARGIN_MILLIS, TimeUnit.MILLISECONDS)
-            } catch (failure: Exception) {
-                // ExecutionException (GLIDE refused or timed out), TimeoutException (the margin) or InterruptedException.
-                if (failure is InterruptedException) Thread.currentThread().interrupt()
-                closeQuietly(client, logger)
-                val reason = if (failure is ExecutionException) (failure.cause ?: failure) else failure
-                throw L2StoreException(reason.javaClass.simpleName)
+            val opened = GlideConnection.open(config, channel, logger)
+            opened.down?.let { down ->
+                opened.store.connection.close()
+                throw down
             }
-            return Connection(GlideL2Store(client), GlideInvalidationBus(client, channel, receiver))
-        }
-
-        private const val SUBSCRIBE_MARGIN_MILLIS = 5_000L
-
-        private fun closeQuietly(
-            client: BaseClient,
-            logger: System.Logger,
-        ) {
-            try {
-                client.close()
-            } catch (failure: Exception) {
-                logger.log(System.Logger.Level.WARNING, "Closing the Valkey client failed: ${failure.javaClass.simpleName}")
-            }
+            return Connection(opened.store, checkNotNull(opened.bus))
         }
     }
 }

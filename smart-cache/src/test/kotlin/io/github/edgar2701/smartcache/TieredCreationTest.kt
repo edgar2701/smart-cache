@@ -120,17 +120,20 @@ class TieredCreationTest {
     }
 
     @Test
-    fun `tiered throws SmartCacheException when nothing listens, without the password anywhere`() {
+    fun `tiered starts in outage mode when nothing listens, without the password in the log`() {
         val password = CREDENTIAL
         val port = ServerSocket(0).use { it.localPort }
         val config = ValkeyConfig("127.0.0.1", port = port, password = password, tls = false)
+        val logger = CapturingLogger()
 
-        val error = assertThrows<SmartCacheException> { SmartCaches.tiered(config, "app") }
+        val caches = SmartCaches.connectTiered(config, "app", CacheRuntime(logger = logger))
 
-        val text =
-            generateSequence<Throwable>(error) { it.cause }
-                .joinToString("\n") { "${it.javaClass.name}: ${it.message}\n" + it.stackTrace.joinToString("\n") }
-        assertFalse(text.contains(password), text)
+        try {
+            assertTrue(caches.isInOutage(), "PLAN §2 \"Arranque\": Valkey unavailable starts in outage mode")
+            assertFalse(logger.text().contains(password), logger.text())
+        } finally {
+            caches.close()
+        }
     }
 
     @Test
