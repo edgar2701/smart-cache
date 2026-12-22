@@ -4,11 +4,9 @@ package io.github.edgar2701.smartcache.internal
 import io.github.edgar2701.smartcache.CacheOptionsBuilder
 import io.github.edgar2701.smartcache.LoadTimeoutException
 import io.github.edgar2701.smartcache.SmartCache
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.reflect.KType
@@ -64,7 +62,15 @@ internal class DefaultSmartCache<K : Any, V : Any>(
 ) : SmartCache<K, V> {
     private val marks = Marks()
     private val local = LocalCache(options.maxEntries, runtime.ticker, runtime.executor)
-    private val flights = SingleFlight(scope, closedError = ::closedException)
+    private val flights =
+        SingleFlight(
+            scope,
+            loadTimeout = options.loadTimeout,
+            // The late load must store nothing: changing the mark is enough, `storeInLocal` checks it under the lock.
+            onTimeout = { encoded -> marks.withStripe(encoded) { marks.bump(encoded) } },
+            timeoutError = { LoadTimeoutException("The load did not finish within loadTimeout") },
+            closedError = ::closedException,
+        )
     private val checkpoints = runtime.checkpoints
 
     override suspend fun get(key: K): V? {
@@ -160,20 +166,9 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     ): V? {
         val mark = marks.read(encoded)
         checkpoints.afterMark(encoded)
-        val loaded =
-            withTimeoutOrNull(options.loadTimeout) {
-                try {
-                    Loaded(source(key), null)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Throwable) {
-                    // Carried out as data: rethrown from here, `withTimeout` would hand out a copy with a recovered stack trace.
-                    Loaded(null, error)
-                }
-            } ?: throw LoadTimeoutException("The load did not finish within loadTimeout")
-        loaded.error?.let { throw it }
+        val loaded = source(key)
         checkpoints.afterSource(encoded)
-        val value = loaded.value ?: return null
+        val value = loaded ?: return null
         storeInLocal(encoded, value, mark)
         return value
     }
@@ -190,7 +185,10 @@ internal class DefaultSmartCache<K : Any, V : Any>(
         if (marks.read(encoded) != mark) return
         checkpoints.beforeStore(encoded)
         marks.withStripe(encoded) {
-            if (marks.read(encoded) == mark) local.put(encoded, value, options.ttl)
+            if (marks.read(encoded) == mark) {
+                checkpoints.insideStore(encoded)
+                local.put(encoded, value, options.ttl)
+            }
         }
         checkpoints.afterStore(encoded)
     }
@@ -201,11 +199,6 @@ internal class DefaultSmartCache<K : Any, V : Any>(
         require(encoded.isNotEmpty()) { "A key cannot be converted to an empty text" }
         return encoded
     }
-
-    private class Loaded<V>(
-        val value: V?,
-        val error: Throwable?,
-    )
 
     private companion object {
         fun closedException() = IllegalStateException("SmartCaches is closed")

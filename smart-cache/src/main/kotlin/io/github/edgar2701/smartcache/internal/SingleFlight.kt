@@ -3,19 +3,29 @@ package io.github.edgar2701.smartcache.internal
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
 
 /**
  * One load per key and instance. The first caller starts it in [scope], which is the cache's own and not the caller's:
  * cancelling a caller only stops that caller from waiting. The rest wait for the same result, a value or an error
  * that they all receive as the very same instance (the result is held as data, so the coroutines library never
  * copies the exception).
+ *
+ * The deadline [loadTimeout] is enforced here and not inside the load: a source that blocks its thread never reaches a
+ * suspension point, so it could not be cancelled, but its waiters and its key must be released all the same. When the
+ * deadline expires, [onTimeout] runs first (the cache uses it to change the mark, so that the late load stores nothing),
+ * then every waiter receives [timeoutError], the key is freed and the load is cancelled as far as it can be.
  */
 internal class SingleFlight(
     private val scope: CoroutineScope,
+    private val loadTimeout: Duration,
+    private val onTimeout: (key: String) -> Unit,
+    private val timeoutError: () -> Throwable,
     private val closedError: () -> Throwable,
 ) {
     private sealed interface Outcome {
@@ -74,16 +84,28 @@ internal class SingleFlight(
                     }
                 finish(key, flight, outcome)
             }
-        // A load cancelled before it ran never reaches `finish`.
-        job.invokeOnCompletion { finish(key, flight, Outcome.Failure(closedError())) }
+        val timer =
+            scope.launch {
+                delay(loadTimeout)
+                if (!flight.outcome.isCompleted) {
+                    onTimeout(key)
+                    if (finish(key, flight, Outcome.Failure(timeoutError()))) job.cancel()
+                }
+            }
+        job.invokeOnCompletion {
+            timer.cancel()
+            // A load cancelled before it ran never reaches `finish`.
+            if (!flight.outcome.isCompleted) finish(key, flight, Outcome.Failure(closedError()))
+        }
     }
 
+    /** Frees the key (only if it still holds [flight]) and completes the waiters. `false` if it was already complete. */
     private fun finish(
         key: String,
         flight: Flight,
         outcome: Outcome,
-    ) {
+    ): Boolean {
         flights.remove(key, flight)
-        flight.outcome.complete(outcome)
+        return flight.outcome.complete(outcome)
     }
 }
