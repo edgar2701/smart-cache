@@ -67,6 +67,15 @@ class ValkeyConfigTest {
     }
 
     @Test
+    fun `a username without a password is rejected without values in the message`() {
+        val error = assertThrows<IllegalArgumentException> { ValkeyConfig("h", username = "svc-account") }
+        assertFalse(error.message!!.contains("svc-account"), error.message)
+        assertThrows<IllegalArgumentException> { ValkeyConfig("h", username = "svc", password = null) }
+        ValkeyConfig("h", username = "svc", password = CREDENTIAL)
+        ValkeyConfig("h", password = CREDENTIAL)
+    }
+
+    @Test
     fun `an invalid password is never in the exception of a bad configuration`() {
         val error = assertThrows<IllegalArgumentException> { ValkeyConfig("", password = CREDENTIAL) }
         assertFalse(error.message!!.contains("hunter2"))

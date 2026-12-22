@@ -90,6 +90,9 @@ public class SmartCaches internal constructor(
         return cache as SmartCache<K, V>
     }
 
+    /** Test probe: the timer thread of this instance. */
+    internal fun timerThread(): Thread? = runtime.timerThread()
+
     /** Test probe: entries held in memory by the cache [name], after pending maintenance. */
     internal fun localEntryCount(name: String): Long = synchronized(lock) { caches[name] }?.entryCount() ?: 0L
 

@@ -37,6 +37,9 @@ internal class CacheRuntime(
     /** Tasks waiting in the owned timer's queue, cancelled ones included. Used by tests; 0 for an injected timer. */
     fun timerQueueSize(): Int = ownedTimer?.queue?.size ?: 0
 
+    /** Test probe: the `smart-cache-timer` thread of this runtime, once it exists. */
+    fun timerThread(): Thread? = TODO("fix round 2")
+
     /** Stops the timer thread if this runtime created it. Call it after the caches are closed. */
     fun shutdownTimer() {
         ownedTimer?.shutdownNow()

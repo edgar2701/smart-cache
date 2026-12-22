@@ -212,6 +212,34 @@ abstract class RemoteModeContract {
         }
 
     @Test
+    fun `close stops the timer thread of this remote SmartCaches`() {
+        val caches = open(prefix())
+        val other = open(prefix())
+        try {
+            val texts = caches.cache<String, String>("texts", source = { "loaded" }) { ttl = 5.minutes }
+            val others = other.cache<String, String>("texts", source = { "loaded" }) { ttl = 5.minutes }
+            runBlocking {
+                texts.get("k")
+                others.get("k")
+            }
+            val thread = caches.timerThread()
+            assertNotNull(thread, "a load started the timer")
+            assertEquals("smart-cache-timer", thread!!.name)
+            val otherThread = other.timerThread()!!
+            assertTrue(thread !== otherThread, "each SmartCaches has its own thread")
+
+            caches.close()
+            thread.join(10_000)
+
+            assertFalse(thread.isAlive, "close() stopped the timer thread")
+            assertTrue(otherThread.isAlive, "the other instance keeps its thread")
+        } finally {
+            caches.close()
+            other.close()
+        }
+    }
+
+    @Test
     fun `String and ByteArray values are stored as they are`() =
         runBlocking {
             val prefix = prefix()
