@@ -12,16 +12,18 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.reflect.KType
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 
 /**
- * The options of one cache after validation. `localTtl` joins them in the task of `tiered`. [outageTtl] is validated in
- * `remote` and unused until task 6.
+ * The options of one cache after validation. [localTtl] is set only in `tiered`, the one mode with L1 and L2. [outageTtl]
+ * is validated in `remote` and `tiered` and unused until task 6.
  */
 internal class ResolvedOptions(
     val ttl: Duration,
     val maxEntries: Long,
     val loadTimeout: Duration,
     val outageTtl: Duration? = null,
+    val localTtl: Duration? = null,
 ) {
     companion object {
         /** Validates [builder] for `local` mode. Messages never contain keys or values. */
@@ -44,6 +46,23 @@ internal class ResolvedOptions(
             return ResolvedOptions(ttl, builder.maxEntries, builder.loadTimeout, outageTtl)
         }
 
+        /**
+         * Validates [builder] for `tiered` mode. `localTtl` defaults to the smaller of `ttl` and one minute, `outageTtl` to
+         * `localTtl`; both must be above zero and not above `ttl`.
+         */
+        fun forTiered(builder: CacheOptionsBuilder): ResolvedOptions {
+            val ttl = commonOptions(builder)
+            val localTtl = builder.localTtl ?: minOf(ttl, DEFAULT_LOCAL_TTL)
+            require(localTtl > Duration.ZERO) { "localTtl must be greater than zero" }
+            require(localTtl <= ttl) { "localTtl must not be greater than ttl" }
+            val outageTtl = builder.outageTtl ?: localTtl
+            require(outageTtl > Duration.ZERO) { "outageTtl must be greater than zero" }
+            require(outageTtl <= ttl) { "outageTtl must not be greater than ttl" }
+            return ResolvedOptions(ttl, builder.maxEntries, builder.loadTimeout, outageTtl, localTtl)
+        }
+
+        private val DEFAULT_LOCAL_TTL = 1.minutes
+
         /** The rules of every mode; returns `ttl`. */
         private fun commonOptions(builder: CacheOptionsBuilder): Duration {
             val ttl = requireNotNull(builder.ttl) { "ttl is required" }
@@ -52,6 +71,25 @@ internal class ResolvedOptions(
             require(builder.loadTimeout > Duration.ZERO) { "loadTimeout must be greater than zero" }
             return ttl
         }
+    }
+}
+
+/**
+ * Checks the text of a key before anything else runs: not empty, and no lone UTF-16 surrogate (a high one not followed
+ * by a low one, or a low one not preceded by a high one). In UTF-8 a lone surrogate becomes `?`, so two different keys
+ * would share one entry in Valkey. The messages are fixed text: they never hold the key.
+ */
+internal fun requireValidKeyText(encoded: String) {
+    require(encoded.isNotEmpty()) { "A key cannot be converted to an empty text" }
+    var i = 0
+    while (i < encoded.length) {
+        val c = encoded[i]
+        if (Character.isHighSurrogate(c) && i + 1 < encoded.length && Character.isLowSurrogate(encoded[i + 1])) {
+            i += 2
+            continue
+        }
+        require(!Character.isSurrogate(c)) { "A key cannot contain an unpaired UTF-16 surrogate" }
+        i++
     }
 }
 
@@ -229,7 +267,7 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     private fun encode(key: K): String {
         if (closed.get()) throw closedException()
         val encoded = keyFunction(key)
-        require(encoded.isNotEmpty()) { "A key cannot be converted to an empty text" }
+        requireValidKeyText(encoded)
         return encoded
     }
 

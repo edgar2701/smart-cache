@@ -59,10 +59,10 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 - **`invalidate`:** para ese caso y para cambios de los que el servicio se entera por otra vía (un *webhook*, un evento). Borra de L1 y L2 y, en `tiered`, avisa por pub/sub.
 - **`put`:** opcional, para quien ya tiene el valor nuevo completo. Escribe solo en la caché, nunca en la fuente, y también avisa.
 - **`null` de la fuente:** se devuelve y no se guarda; el siguiente `get` vuelve a consultarla.
-- **Claves:** `String`, `Int`, `Long` y `UUID` se escriben con `toString()`. Cualquier otro tipo exige una función `key` al crear la caché; sin ella, se rechaza (decisión H). Una clave vacía lanza `IllegalArgumentException`.
+- **Claves:** `String`, `Int`, `Long` y `UUID` se escriben con `toString()`. Cualquier otro tipo exige una función `key` al crear la caché; sin ella, se rechaza (decisión H). Una clave vacía, o con un *surrogate* UTF-16 suelto (media pareja; en UTF-8 sería `?` y dos claves compartirían entrada), lanza `IllegalArgumentException` en todos los modos y operaciones, antes de tocar la fuente, la memoria, Valkey o el canal; `write` no ejecuta el bloque. Una pareja válida (un emoji) se admite. El mensaje no lleva la clave.
 - **Cierre:** `close()` se puede repetir. Después, cualquier operación lanza `IllegalStateException`, y `write` no ejecuta la escritura.
 - **Errores propios:** `SmartCacheException` y su subclase `LoadTimeoutException`. Los de la fuente y los de `write` llegan sin envolver, salvo una `CancellationException` de la fuente que no venga de `close()` ni de `loadTimeout` (un `withTimeout` dentro de ella o una fuente que cancela su propia carga): llega como `SmartCacheException` con la original como causa (§3.1). La de `write` no se envuelve, porque el bloque corre en la corrutina de quien llama. La cancelación de quien llama tampoco se envuelve.
-- **Nombres de caché y `prefix`:** `[A-Za-z0-9_.-]{1,64}`. Un nombre repetido se rechaza.
+- **Nombres de caché y `prefix`:** `[A-Za-z0-9_.-]{1,64}`, solo ASCII (forman las claves de Valkey, el canal y los avisos; un *surrogate* no pasa). Un nombre repetido se rechaza. El mensaje no lleva el valor.
 - **`ValkeyConfig`:** `host`, `port` = 6379, `username`, `password`, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. `username` sin `password` lanza `IllegalArgumentException`. `toString()` no muestra la contraseña.
 - **Arranque:** `remote` y `tiered` bloquean hasta conectar (y suscribirse, en `tiered`). Si Valkey no está disponible, arrancan en modo caído (§3.2). Una configuración o contraseña errónea lanza.
 - **Valores en memoria:** se comparte el mismo objeto; deben ser inmutables.
@@ -180,7 +180,7 @@ aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 | No se puede publicar el aviso | Aviso en el log; la operación termina bien |
 | El valor no se puede codificar | Tras una carga: se devuelve sin guardarlo, con aviso en el log. En `put`: `SmartCacheException` |
 | Bytes ilegibles en L2 | Se trata como ausente y se sobrescribe |
-| La fuente lanza o vence `loadTimeout` (cuenta solo la llamada a la fuente) | La excepción (`LoadTimeoutException` si venció) llega a todos los que esperan; no se guarda nada |
+| La fuente lanza o vence `loadTimeout` (cuenta solo la llamada a la fuente) | La excepción (`LoadTimeoutException` si venció) llega a todos los que esperan. Si lanza, no se guarda nada. Si vence justo cuando la fuente responde, la carga puede haber pasado ya la comprobación de la marca y enviar su `SET NX` a L2 (sin `NX` si los bytes eran ilegibles) con el valor recién leído, y L1 puede guardarlo o no según quién gane el empate. En ambos casos es el valor recién leído de la fuente: no deja datos viejos |
 | La fuente lanza `CancellationException` que no viene de `close()` ni de `loadTimeout`, también si la fuente cancela su propia carga | Llega a todos los que esperan como una misma `SmartCacheException`, con la original como causa; no se guarda nada. Si se cancela quien espera, recibe su propia `CancellationException`, sin envolver, y la carga sigue |
 
 Log con `System.Logger` (sin dependencias). Nunca incluye claves, valores ni contraseñas.
@@ -214,6 +214,7 @@ Lo que ya estaba en L1 conserva su `localTtl`. Mientras dura la caída no hay av
 - Tras un cambio hecho con Valkey caído, L2 conserva el valor viejo hasta que la instancia que hizo el cambio se recupera (unos 5 s después de volver Valkey), o hasta `ttl` si esa instancia se reinició antes.
 - La pérdida de avisos es real: en una reconexión de GLIDE se midieron unos 3 s sin entregas.
 - Un cambio hecho **sin pasar por `write` ni `invalidate`** (otra aplicación, o la propia API externa) no se detecta: se ve cuando vence el TTL, como mucho `ttl` + `localTtl`. Con APIs externas, `ttl` es el retraso que el servicio acepta.
+- **Un `put` puede perderse** si en L2 había bytes ilegibles: la carga que los encontró hace `SET` sin `NX` y, si su `SET` llega después del del `put` (de otra instancia, o de la misma si la carga ya había comprobado su marca), L2 guarda el valor que la carga leyó de la fuente en lugar del del `put`, hasta `ttl`. En `tiered`, esa carga no lo deja en L1 (si es de la instancia del `put`, su marca cambió; si es de otra, el aviso del `put` lo borra, salvo que se pierda), pero cualquier instancia, también la de la carga y la del `put`, puede leerlo después de L2 y servirlo de L1: en total, hasta `ttl` + `localTtl`. Lo fijan pruebas de regresión en `remote` y `tiered`.
 - Si se usa `invalidate` directamente, debe llamarse **después** de confirmar el cambio en la fuente.
 - Si el dato no admite estas ventanas, esta librería no es la adecuada para él.
 
@@ -223,7 +224,7 @@ Además de las ventanas de §3.3, vienen del plan anterior y siguen vigentes:
 
 - **Seguridad de Valkey:** los valores se guardan en claro, y quien pueda escribir en las claves o en el canal de este `prefix` puede falsear datos o avisos. Se limita con TLS y permisos (ACL) por servicio, a cargo de quien opera Valkey.
 - **Cambio de servidor primario en Valkey:** puede perderse el último borrado, y el valor viejo reaparece hasta `ttl`.
-- **Texto con caracteres UTF-16 sueltos:** protobuf los guarda como `?`.
+- **Valores con caracteres UTF-16 sueltos:** protobuf los guarda como `?`. Solo afecta a los valores: las claves con un *surrogate* suelto se rechazan (§2).
 - **Sin revisión externa del código:** hay un solo mantenedor.
 
 ## 4. Decisiones
@@ -471,13 +472,13 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 **Detalle**
 - Canal y mensaje de §3. Al leerlo se separa en tres partes como máximo: la clave puede contener saltos de línea.
 - `originId` es un UUID por cada `SmartCaches`. Un solo canal para todas sus cachés.
-- Se usa *callback*, nunca *polling*. Comprobar en GLIDE 2.6.0 si un mismo cliente puede suscribirse y enviar comandos; si no, dos clientes.
+- Se usa *callback*, nunca *polling*. Comprobar en GLIDE 2.6.0 si un mismo cliente puede suscribirse y enviar comandos; si no, dos clientes. Hecho: con RESP3 un solo cliente hace las dos cosas (lo prueba `GlideInvalidationBusTest`, solo y en cluster), y `tiered` usa uno por instancia.
 - `tiered` no termina de arrancar hasta tener la suscripción activa.
 - Se avisa después de escribir o borrar en L2. Un fallo al avisar se registra y no hace fallar la operación.
 - L1 guarda con `localTtl`.
-- Con bytes ilegibles en L2, una carga hace `SET` sin `NX` y puede pisar un `put`. Pasa con un `put` de otra instancia B (las marcas no se comparten y en `remote` no hay avisos) y también con uno de la misma instancia: el `put` incrementa la marca antes de su `SET`, pero una carga que ya comprobó su marca y aún no ha enviado su `SET` (entre la comprobación y el envío) lo sobrescribe después del `put`. Comprobado con un punto de control antes del `SET`; falta una prueba de regresión para esa ventana: añadirla en esta tarea o quitar la frase. Evaluar un `SET` condicional (por ejemplo `SET … IFEQ`, Valkey ≥ 8.1) si GLIDE 2.6.0 lo admite. Ampliar §3.3 para cubrir `put` exige decisión de Edgar.
+- Con bytes ilegibles en L2, una carga hace `SET` sin `NX` y puede pisar un `put`. Pasa con un `put` de otra instancia B (las marcas no se comparten y en `remote` no hay avisos) y también con uno de la misma instancia: el `put` incrementa la marca antes de su `SET`, pero una carga que ya comprobó su marca y aún no ha enviado su `SET` (entre la comprobación y el envío) lo sobrescribe después del `put`. Lo fija una prueba de regresión con un punto de control antes del `SET` de la carga, en `remote` y en `tiered` (en `tiered`, L1 no guarda ese valor porque la marca cambió). GLIDE 2.6.0 admite `SET … IFEQ` con su API tipada (`conditionalSetOnlyIfEqualTo`), pero exige Valkey ≥ 8.1 y no se adopta. Decidido por Edgar: la ventana se acepta y §3.3 la acota.
 - `loadTimeout` mide solo la fuente. Antes y después de ella, una carga solo está acotada por el `requestTimeout` de GLIDE. El `GET` a L2 en `tiered` debe conservar ese límite: ninguna llamada a L2 sin límite, y `requestTimeout` no se sustituye.
-- En `SmartCaches.remote`, si construir `SmartCaches` o su *runtime* falla después de que `connect` tenga éxito, el cliente no se cierra. Cerrar el almacén en ese camino al tocar ese constructor.
+- En `SmartCaches.remote`, si construir `SmartCaches` o su *runtime* falla después de que `connect` tenga éxito, el cliente no se cierra. Cerrar el almacén en ese camino al tocar ese constructor. Hecho, en `remote` y en `tiered`.
 
 **Pruebas**
 - Con dobles: un `write` o `invalidate` en A borra L2 y la L1 de A y de B, y el siguiente `get` en B consulta la fuente. `put` en A hace que B lea el valor nuevo.
@@ -507,6 +508,8 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - `GlideL2Store` relanza cualquier `CancellationException`, también la de un `CompletableFuture` cancelado por otro. Debe relanzarla solo si la corrutina está cancelada; si no, traducirla a `L2StoreException`.
 - El modo caído depende de que `requestTimeout` sea finito, para que ninguna operación espere a Valkey sin límite: mantenerlo validado > 0 y nunca sin límite.
 - Todo incremento de `marks`, también el de la recuperación, se hace bajo el cerrojo de su marca. En la recuperación: incrementar todos los `marks`, cada uno bajo el cerrojo de su marca, y después vaciar la memoria. Al revés, una carga de la caída que compruebe su marca aún sin cambiar guarda entre el vaciado y el incremento, y su valor sobrevive.
+- Regla provisional de la tarea 5: en `tiered`, L1 guarda un valor cargado solo si L2 lo tiene (no si el `SET` falla ni si `NX` encuentra otro valor). No vale en modo caído: §3.2 guarda en L1 con `outageTtl`.
+- Los puntos de control no significan lo mismo en cada modo: `beforeStore` va antes del `SET` en L2 en `remote` y `tiered` (en `local`, antes de guardar en L1); `afterStore` va tras el `SET` en `remote` y tras guardar en L1 en `tiered`, donde no se ejecuta si el `SET` no escribió. Las pruebas que fuercen un paso usan un punto con el mismo sentido en ambos modos (por ejemplo, uno propio para el `SET` en L2).
 
 **Pruebas**
 - Con dobles y tiempo virtual: `tiered` lee y escribe en memoria, y vence en `outageTtl`. Lo que ya estaba en L1 conserva `localTtl`.

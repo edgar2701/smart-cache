@@ -34,11 +34,13 @@ public final class io/github/edgar2701/smartcache/SmartCaches : java/lang/AutoCl
 	public final fun createCache (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/reflect/KType;Lkotlin/reflect/KType;)Lio/github/edgar2701/smartcache/SmartCache;
 	public static final fun local ()Lio/github/edgar2701/smartcache/SmartCaches;
 	public static final fun remote (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;
+	public static final fun tiered (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;
 }
 
 public final class io/github/edgar2701/smartcache/SmartCaches$Companion {
 	public final fun local ()Lio/github/edgar2701/smartcache/SmartCaches;
 	public final fun remote (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;
+	public final fun tiered (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;
 }
 
 public final class io/github/edgar2701/smartcache/ValkeyConfig {

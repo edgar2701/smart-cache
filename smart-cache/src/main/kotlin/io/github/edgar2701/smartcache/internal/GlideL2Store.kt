@@ -8,10 +8,13 @@ import glide.api.models.GlideString
 import glide.api.models.GlideString.gs
 import glide.api.models.commands.SetOptions
 import glide.api.models.configuration.BaseClientConfiguration
+import glide.api.models.configuration.BaseSubscriptionConfiguration
+import glide.api.models.configuration.ClusterSubscriptionConfiguration
 import glide.api.models.configuration.GlideClientConfiguration
 import glide.api.models.configuration.GlideClusterClientConfiguration
 import glide.api.models.configuration.NodeAddress
 import glide.api.models.configuration.ServerCredentials
+import glide.api.models.configuration.StandaloneSubscriptionConfiguration
 import io.github.edgar2701.smartcache.ValkeyConfig
 import kotlinx.coroutines.future.await
 import java.util.concurrent.CompletableFuture
@@ -21,13 +24,13 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 
 /**
- * [L2Store] over a GLIDE client, standalone or cluster. This is the only file that imports GLIDE: loading `BaseClient`
- * loads GLIDE's native library, and `local` mode must never do that (PLAN §5.1).
+ * [L2Store] over a GLIDE client, standalone or cluster. Only this file and [GlideInvalidationBus] import GLIDE: loading
+ * `BaseClient` loads GLIDE's native library, and `local` mode must never do that (PLAN §5.1).
  *
  * GLIDE error messages can hold keys, values or the password, so a failure keeps only the simple class name of the
  * error ([L2StoreException.reason]); the original is neither the cause nor part of the message.
  */
-internal class GlideL2Store private constructor(
+internal class GlideL2Store internal constructor(
     private val client: BaseClient,
 ) : L2Store {
     override suspend fun get(key: String): ByteArray? = call { client.get(gs(key)) }?.bytes
@@ -70,10 +73,17 @@ internal class GlideL2Store private constructor(
         }
 
     companion object {
-        private val CONNECT_TIMEOUT: java.time.Duration = java.time.Duration.ofSeconds(30)
+        val CONNECT_TIMEOUT: java.time.Duration = java.time.Duration.ofSeconds(30)
 
-        /** The GLIDE configuration for [config]: a cluster client if `cluster`, TLS unless `tls = false`. */
-        fun configurationOf(config: ValkeyConfig): BaseClientConfiguration {
+        /**
+         * The GLIDE configuration for [config]: a cluster client if `cluster`, TLS unless `tls = false`. With [onMessage]
+         * the client gets a subscription configuration with that callback and no channel yet: [GlideInvalidationBus]
+         * subscribes afterwards and waits for the confirmation.
+         */
+        fun configurationOf(
+            config: ValkeyConfig,
+            onMessage: BaseSubscriptionConfiguration.MessageCallback? = null,
+        ): BaseClientConfiguration {
             val address =
                 NodeAddress
                     .builder()
@@ -100,7 +110,9 @@ internal class GlideL2Store private constructor(
                     .useTLS(config.tls)
                     .requestTimeout(timeoutMillis)
                     .credentials(credentials)
-                    .build()
+                    .apply {
+                        onMessage?.let { subscriptionConfiguration(ClusterSubscriptionConfiguration.builder().callback(it).build()) }
+                    }.build()
             } else {
                 GlideClientConfiguration
                     .builder()
@@ -108,7 +120,9 @@ internal class GlideL2Store private constructor(
                     .useTLS(config.tls)
                     .requestTimeout(timeoutMillis)
                     .credentials(credentials)
-                    .build()
+                    .apply {
+                        onMessage?.let { subscriptionConfiguration(StandaloneSubscriptionConfiguration.builder().callback(it).build()) }
+                    }.build()
             }
         }
 
@@ -120,10 +134,17 @@ internal class GlideL2Store private constructor(
         fun connect(
             config: ValkeyConfig,
             connectTimeout: java.time.Duration = CONNECT_TIMEOUT,
-        ): GlideL2Store {
+        ): GlideL2Store = GlideL2Store(connectClient(config, connectTimeout, onMessage = null))
+
+        /** Like [connect], but returns the bare client, with the callback [onMessage] when it is given. */
+        fun connectClient(
+            config: ValkeyConfig,
+            connectTimeout: java.time.Duration,
+            onMessage: BaseSubscriptionConfiguration.MessageCallback?,
+        ): BaseClient {
             val future: CompletableFuture<out BaseClient> =
                 try {
-                    when (val configuration = configurationOf(config)) {
+                    when (val configuration = configurationOf(config, onMessage)) {
                         is GlideClusterClientConfiguration -> GlideClusterClient.createClient(configuration)
                         else -> GlideClient.createClient(configuration as GlideClientConfiguration)
                     }
@@ -133,17 +154,15 @@ internal class GlideL2Store private constructor(
                     // The native library did not load on this platform.
                     throw L2StoreException(failure.javaClass.simpleName)
                 }
-            val client =
-                try {
-                    awaitOrCloseLate(future, connectTimeout, { late -> late.close() })
-                } catch (failure: ExecutionException) {
-                    throw L2StoreException((failure.cause ?: failure).javaClass.simpleName)
-                } catch (failure: TimeoutException) {
-                    throw L2StoreException(failure.javaClass.simpleName)
-                } catch (interrupted: InterruptedException) {
-                    throw L2StoreException(interrupted.javaClass.simpleName)
-                }
-            return GlideL2Store(client)
+            return try {
+                awaitOrCloseLate(future, connectTimeout, { late -> late.close() })
+            } catch (failure: ExecutionException) {
+                throw L2StoreException((failure.cause ?: failure).javaClass.simpleName)
+            } catch (failure: TimeoutException) {
+                throw L2StoreException(failure.javaClass.simpleName)
+            } catch (interrupted: InterruptedException) {
+                throw L2StoreException(interrupted.javaClass.simpleName)
+            }
         }
     }
 }

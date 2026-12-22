@@ -192,6 +192,12 @@ internal interface ValkeyFixture : AutoCloseable {
         password: String? = null,
         requestTimeout: java.time.Duration = java.time.Duration.ofSeconds(5),
     ): ValkeyConfig
+
+    /** Runs a command with `valkey-cli` on the server (on the first node of a cluster). */
+    fun cli(vararg command: String): String
+
+    /** Runs a command with `valkey-cli` on every node (one for a standalone server); one output per node. */
+    fun cliOnEveryNode(vararg command: String): List<String>
 }
 
 /**
@@ -245,7 +251,9 @@ internal class StandaloneValkey private constructor(
     }
 
     /** Runs a command with `valkey-cli` inside the container, for example `cli("GET", "k")`. */
-    fun cli(vararg command: String): String = cli(container, port, *command)
+    override fun cli(vararg command: String): String = cli(container, port, *command)
+
+    override fun cliOnEveryNode(vararg command: String): List<String> = listOf(cli(*command))
 
     override fun config(
         password: String?,
@@ -325,7 +333,12 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
     val port: Int get() = ports.first()
 
     /** Runs a command with `valkey-cli` on the first node, inside the container. */
-    fun cli(vararg command: String): String = Docker.runOk("exec", container, "valkey-cli", "-p", "$port", *command, timeout = 30.seconds)
+    override fun cli(vararg command: String): String =
+        Docker.runOk("exec", container, "valkey-cli", "-p", "$port", *command, timeout = 30.seconds)
+
+    /** Runs a command with `valkey-cli` on each of the three nodes, inside the container; one output per node. */
+    override fun cliOnEveryNode(vararg command: String): List<String> =
+        ports.map { Docker.runOk("exec", container, "valkey-cli", "-p", "$it", *command, timeout = 30.seconds) }
 
     override fun config(
         password: String?,
