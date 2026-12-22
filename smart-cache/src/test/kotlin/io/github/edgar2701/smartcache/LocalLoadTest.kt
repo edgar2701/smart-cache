@@ -6,6 +6,7 @@ import io.github.edgar2701.smartcache.internal.CacheRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -16,6 +17,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -128,6 +130,70 @@ class LocalLoadTest {
             assertEquals(2, source.calls)
             caches.close()
         }
+
+    @Test
+    fun `a withTimeout that expires inside the source reaches every waiter wrapped in SmartCacheException`() =
+        runTest {
+            val caches = localCaches()
+            var hang = true
+            val source =
+                CountingSource {
+                    if (hang) withTimeout(1.milliseconds) { awaitCancellation() } else UserDto("1", "ok")
+                }
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+
+            val waiters = List(3) { async { runCatching { users.get(1) } } }
+            val errors = waiters.awaitAll().map { it.exceptionOrNull() }
+
+            assertSourceCancellationWrapped(errors)
+            assertTrue(errors.first()?.cause is TimeoutCancellationException, "got ${errors.first()?.cause}")
+            assertEquals(1, source.calls)
+
+            hang = false
+            assertEquals(UserDto("1", "ok"), users.get(1), "the key is free and nothing was stored")
+            assertEquals(2, source.calls)
+            caches.close()
+        }
+
+    @Test
+    fun `a CancellationException thrown by the source reaches every waiter wrapped in SmartCacheException`() =
+        runTest {
+            val caches = localCaches()
+            val thrown = CancellationException("x")
+            val gate = CompletableDeferred<Unit>()
+            var failing = true
+            val source =
+                CountingSource {
+                    gate.await()
+                    if (failing) throw thrown
+                    UserDto("1", "ok")
+                }
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+
+            val waiters = List(3) { async { runCatching { users.get(1) } } }
+            runCurrent()
+            gate.complete(Unit)
+            val errors = waiters.awaitAll().map { it.exceptionOrNull() }
+
+            assertSourceCancellationWrapped(errors)
+            assertSame(thrown, errors.first()?.cause)
+            assertEquals(1, source.calls)
+
+            failing = false
+            assertEquals(UserDto("1", "ok"), users.get(1), "the key is free and nothing was stored")
+            assertEquals(2, source.calls)
+            caches.close()
+        }
+
+    /** Every waiter got the same [SmartCacheException], none a cancellation, and its message names no key or value. */
+    private fun assertSourceCancellationWrapped(errors: List<Throwable?>) {
+        assertTrue(errors.size >= 2)
+        assertTrue(errors.none { it is CancellationException }, "got $errors")
+        assertTrue(errors.all { it is SmartCacheException && it !is LoadTimeoutException }, "got $errors")
+        assertTrue(errors.all { it === errors.first() }, "every waiter gets the same instance")
+        val message = errors.first()?.message.orEmpty()
+        assertFalse(message.contains("1") || message.contains("users"), "the message is fixed: $message")
+    }
 
     @Test
     fun `loadTimeout gives every waiter a LoadTimeoutException and frees the key`() =
@@ -283,6 +349,9 @@ class LocalLoadTest {
 
             assertEquals(UserDto("1", "one"), survivor.await())
             assertTrue(cancelled.isCancelled)
+            val own = runCatching { cancelled.await() }.exceptionOrNull()
+            assertTrue(own is CancellationException && own !is SmartCacheException, "got $own")
+            assertTrue(own?.cause !is SmartCacheException, "the caller's own cancellation is not wrapped")
             assertEquals(1, source.calls)
             caches.close()
         }

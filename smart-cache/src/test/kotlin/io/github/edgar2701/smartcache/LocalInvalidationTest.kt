@@ -2,6 +2,7 @@
 package io.github.edgar2701.smartcache
 
 import io.github.edgar2701.smartcache.internal.Checkpoints
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -223,6 +224,26 @@ class LocalInvalidationTest {
             advanceUntilIdle()
 
             assertTrue(writing.isCancelled)
+            users.get(1)
+            users.get(2)
+            assertEquals(4, source.calls)
+            caches.close()
+        }
+
+    @Test
+    fun `write passes on unwrapped a CancellationException of the block when the caller was not cancelled, and invalidates`() =
+        runTest {
+            val caches = localCaches()
+            val source = CountingSource()
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+            users.get(1)
+            users.get(2)
+            val failure = CancellationException("x")
+
+            val thrown = assertThrowsSuspend<CancellationException> { users.write(1, 2) { throw failure } }
+
+            // §2: the block runs in the caller's coroutine, so its errors arrive as they are, cancellations included.
+            assertSame(failure, thrown)
             users.get(1)
             users.get(2)
             assertEquals(4, source.calls)
