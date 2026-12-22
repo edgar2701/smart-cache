@@ -11,6 +11,8 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -191,9 +193,43 @@ class LocalLoadTest {
         assertTrue(errors.none { it is CancellationException }, "got $errors")
         assertTrue(errors.all { it is SmartCacheException && it !is LoadTimeoutException }, "got $errors")
         assertTrue(errors.all { it === errors.first() }, "every waiter gets the same instance")
-        val message = errors.first()?.message.orEmpty()
-        assertFalse(message.contains("1") || message.contains("users"), "the message is fixed: $message")
+        assertEquals(SOURCE_CANCELLED_MESSAGE, errors.first()?.message, "the message is fixed, without key or value")
     }
+
+    @Test
+    fun `a source that cancels its own load and throws reaches every waiter wrapped in SmartCacheException`() =
+        runTest {
+            val caches = localCaches()
+            val thrown = CancellationException("self")
+            val gate = CompletableDeferred<Unit>()
+            var failing = true
+            val source =
+                CountingSource {
+                    gate.await()
+                    if (failing) {
+                        // The load's own job, not the caller's: neither close() nor loadTimeout cancelled it.
+                        currentCoroutineContext().job.cancel()
+                        throw thrown
+                    }
+                    UserDto("1", "ok")
+                }
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+
+            val waiters = List(3) { async { runCatching { users.get(1) } } }
+            runCurrent()
+            gate.complete(Unit)
+            val errors = waiters.awaitAll().map { it.exceptionOrNull() }
+
+            assertSourceCancellationWrapped(errors)
+            assertSame(thrown, errors.first()?.cause)
+            assertEquals(1, source.calls)
+            assertEquals(0, caches.loadsInFlight("users"), "the key is free")
+
+            failing = false
+            assertEquals(UserDto("1", "ok"), users.get(1), "nothing was stored: the source is asked again")
+            assertEquals(2, source.calls)
+            caches.close()
+        }
 
     @Test
     fun `loadTimeout gives every waiter a LoadTimeoutException and frees the key`() =
@@ -445,5 +481,8 @@ class LocalLoadTest {
     private companion object {
         /** Only so that a broken test fails instead of hanging; never what the test waits for. */
         const val SAFETY_SECONDS = 30L
+
+        /** The fixed message of the wrapper, written out so that a change to it is deliberate. */
+        const val SOURCE_CANCELLED_MESSAGE = "The source of truth threw a CancellationException while the load was active"
     }
 }

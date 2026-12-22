@@ -231,6 +231,65 @@ class LocalInvalidationTest {
         }
 
     @Test
+    fun `write finishes a suspended invalidation even when the caller is cancelled during the block`() =
+        runTest {
+            val gate = Gate()
+            val caches = localCaches(Checkpoints(beforeInvalidate = { gate.pass() }))
+            val source = CountingSource()
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+            users.get(1)
+            users.get(2)
+            var thrown: Throwable? = null
+
+            val writing =
+                launch {
+                    try {
+                        users.write(1, 2) { awaitCancellation() }
+                    } catch (failure: Throwable) {
+                        thrown = failure
+                        throw failure
+                    }
+                }
+            runCurrent()
+            writing.cancel()
+            gate.reached.await()
+            // The caller is cancelled and the invalidation is suspended: only NonCancellable lets it go on.
+            gate.release.complete(Unit)
+            advanceUntilIdle()
+
+            assertTrue(writing.isCancelled)
+            assertTrue(thrown is CancellationException, "the caller gets its cancellation, got $thrown")
+            users.get(1)
+            users.get(2)
+            assertEquals(4, source.calls, "both keys were dropped")
+            caches.close()
+        }
+
+    @Test
+    fun `write finishes a suspended invalidation when the caller is cancelled during it`() =
+        runTest {
+            val gate = Gate()
+            val caches = localCaches(Checkpoints(beforeInvalidate = { gate.pass() }))
+            val source = CountingSource()
+            val users = caches.cache<Long, UserDto>("users", source = source::invoke) { ttl = 10.minutes }
+            users.get(1)
+            users.get(2)
+            val writing = launch { users.write(1, 2) { "written" } }
+            gate.reached.await()
+            writing.cancel()
+            runCurrent()
+            gate.release.complete(Unit)
+            advanceUntilIdle()
+
+            // The block and the invalidation have both run; the caller's coroutine still ends cancelled.
+            assertTrue(writing.isCancelled, "the caller keeps its cancellation")
+            users.get(1)
+            users.get(2)
+            assertEquals(4, source.calls, "both keys were dropped")
+            caches.close()
+        }
+
+    @Test
     fun `write passes on unwrapped a CancellationException of the block when the caller was not cancelled, and invalidates`() =
         runTest {
             val caches = localCaches()
