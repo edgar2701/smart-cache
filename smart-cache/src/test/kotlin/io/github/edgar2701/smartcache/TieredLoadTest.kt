@@ -94,15 +94,23 @@ class TieredLoadTest {
             long.get("k")
             short.get("k")
 
+            // Every read that misses L1 is a GET in L2: the count tells whether L1 still had the entry.
+            fun readsOf(name: String) = l2.events.count { it == "GET app:$name:k" }
+
             advance(30.seconds - 1.milliseconds)
-            assertEquals(1L, caches.localEntryCount("short"))
+            short.get("k")
+            assertEquals(1, readsOf("short"), "still in L1")
             advance(1.milliseconds)
-            assertEquals(0L, caches.localEntryCount("short"), "ttl 30 s: L1 for 30 s")
-            assertEquals(1L, caches.localEntryCount("long"))
+            short.get("k")
+            assertEquals(2, readsOf("short"), "ttl 30 s: L1 for 30 s")
+            long.get("k")
+            assertEquals(1, readsOf("long"))
             advance(30.seconds - 1.milliseconds)
-            assertEquals(1L, caches.localEntryCount("long"))
+            long.get("k")
+            assertEquals(1, readsOf("long"), "still in L1")
             advance(1.milliseconds)
-            assertEquals(0L, caches.localEntryCount("long"), "ttl 10 min: L1 for 1 min")
+            long.get("k")
+            assertEquals(2, readsOf("long"), "ttl 10 min: L1 for 1 min")
             caches.close()
         }
 

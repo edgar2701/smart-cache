@@ -471,13 +471,13 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 **Detalle**
 - Canal y mensaje de §3. Al leerlo se separa en tres partes como máximo: la clave puede contener saltos de línea.
 - `originId` es un UUID por cada `SmartCaches`. Un solo canal para todas sus cachés.
-- Se usa *callback*, nunca *polling*. Comprobar en GLIDE 2.6.0 si un mismo cliente puede suscribirse y enviar comandos; si no, dos clientes.
+- Se usa *callback*, nunca *polling*. Comprobar en GLIDE 2.6.0 si un mismo cliente puede suscribirse y enviar comandos; si no, dos clientes. Hecho: con RESP3 un solo cliente hace las dos cosas (lo prueba `GlideInvalidationBusTest`, solo y en cluster), y `tiered` usa uno por instancia.
 - `tiered` no termina de arrancar hasta tener la suscripción activa.
 - Se avisa después de escribir o borrar en L2. Un fallo al avisar se registra y no hace fallar la operación.
 - L1 guarda con `localTtl`.
-- Con bytes ilegibles en L2, una carga hace `SET` sin `NX` y puede pisar un `put`. Pasa con un `put` de otra instancia B (las marcas no se comparten y en `remote` no hay avisos) y también con uno de la misma instancia: el `put` incrementa la marca antes de su `SET`, pero una carga que ya comprobó su marca y aún no ha enviado su `SET` (entre la comprobación y el envío) lo sobrescribe después del `put`. Comprobado con un punto de control antes del `SET`; falta una prueba de regresión para esa ventana: añadirla en esta tarea o quitar la frase. Evaluar un `SET` condicional (por ejemplo `SET … IFEQ`, Valkey ≥ 8.1) si GLIDE 2.6.0 lo admite. Ampliar §3.3 para cubrir `put` exige decisión de Edgar.
+- Con bytes ilegibles en L2, una carga hace `SET` sin `NX` y puede pisar un `put`. Pasa con un `put` de otra instancia B (las marcas no se comparten y en `remote` no hay avisos) y también con uno de la misma instancia: el `put` incrementa la marca antes de su `SET`, pero una carga que ya comprobó su marca y aún no ha enviado su `SET` (entre la comprobación y el envío) lo sobrescribe después del `put`. Lo fija una prueba de regresión con un punto de control antes del `SET` de la carga, en `remote` y en `tiered` (en `tiered`, L1 no guarda ese valor porque la marca cambió). GLIDE 2.6.0 admite `SET … IFEQ` con su API tipada (`conditionalSetOnlyIfEqualTo`), pero exige Valkey ≥ 8.1 y no se adopta. Ampliar §3.3 para cubrir `put` exige decisión de Edgar.
 - `loadTimeout` mide solo la fuente. Antes y después de ella, una carga solo está acotada por el `requestTimeout` de GLIDE. El `GET` a L2 en `tiered` debe conservar ese límite: ninguna llamada a L2 sin límite, y `requestTimeout` no se sustituye.
-- En `SmartCaches.remote`, si construir `SmartCaches` o su *runtime* falla después de que `connect` tenga éxito, el cliente no se cierra. Cerrar el almacén en ese camino al tocar ese constructor.
+- En `SmartCaches.remote`, si construir `SmartCaches` o su *runtime* falla después de que `connect` tenga éxito, el cliente no se cierra. Cerrar el almacén en ese camino al tocar ese constructor. Hecho, en `remote` y en `tiered`.
 
 **Pruebas**
 - Con dobles: un `write` o `invalidate` en A borra L2 y la L1 de A y de B, y el siguiente `get` en B consulta la fuente. `put` en A hace que B lea el valor nuevo.

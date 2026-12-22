@@ -12,16 +12,18 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.reflect.KType
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 
 /**
- * The options of one cache after validation. `localTtl` joins them in the task of `tiered`. [outageTtl] is validated in
- * `remote` and unused until task 6.
+ * The options of one cache after validation. [localTtl] is set only in `tiered`, the one mode with L1 and L2. [outageTtl]
+ * is validated in `remote` and `tiered` and unused until task 6.
  */
 internal class ResolvedOptions(
     val ttl: Duration,
     val maxEntries: Long,
     val loadTimeout: Duration,
     val outageTtl: Duration? = null,
+    val localTtl: Duration? = null,
 ) {
     companion object {
         /** Validates [builder] for `local` mode. Messages never contain keys or values. */
@@ -43,6 +45,23 @@ internal class ResolvedOptions(
             }
             return ResolvedOptions(ttl, builder.maxEntries, builder.loadTimeout, outageTtl)
         }
+
+        /**
+         * Validates [builder] for `tiered` mode. `localTtl` defaults to the smaller of `ttl` and one minute, `outageTtl` to
+         * `localTtl`; both must be above zero and not above `ttl`.
+         */
+        fun forTiered(builder: CacheOptionsBuilder): ResolvedOptions {
+            val ttl = commonOptions(builder)
+            val localTtl = builder.localTtl ?: minOf(ttl, DEFAULT_LOCAL_TTL)
+            require(localTtl > Duration.ZERO) { "localTtl must be greater than zero" }
+            require(localTtl <= ttl) { "localTtl must not be greater than ttl" }
+            val outageTtl = builder.outageTtl ?: localTtl
+            require(outageTtl > Duration.ZERO) { "outageTtl must be greater than zero" }
+            require(outageTtl <= ttl) { "outageTtl must not be greater than ttl" }
+            return ResolvedOptions(ttl, builder.maxEntries, builder.loadTimeout, outageTtl, localTtl)
+        }
+
+        private val DEFAULT_LOCAL_TTL = 1.minutes
 
         /** The rules of every mode; returns `ttl`. */
         private fun commonOptions(builder: CacheOptionsBuilder): Duration {

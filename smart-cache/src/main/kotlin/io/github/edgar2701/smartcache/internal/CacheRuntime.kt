@@ -72,11 +72,17 @@ internal class Checkpoints(
     val afterMark: suspend (key: String) -> Unit = {},
     /** In the load, right after the source returned a value. */
     val afterSource: suspend (key: String) -> Unit = {},
-    /** In `guardarEnL1`, after the first mark check and before storing. */
+    /**
+     * In `local`, in `guardarEnL1`, after the first mark check and before storing. In `remote` and `tiered`, after the
+     * mark check of a load and before its SET in L2.
+     */
     val beforeStore: suspend (key: String) -> Unit = {},
     /** In `tiered`, in `guardarEnL1`, after the first mark check and before the lock. */
     val beforeLocalStore: suspend (key: String) -> Unit = {},
-    /** In `guardarEnL1`, after storing and after the lock of the mark is released. */
+    /**
+     * In `local` and `tiered`, in `guardarEnL1`, after storing and after the lock of the mark is released. In `remote`,
+     * which has no L1, after the SET of a load.
+     */
     val afterStore: suspend (key: String) -> Unit = {},
     /**
      * In `guardarEnL1`, inside the lock of the mark, after the check and before the store. Not `suspend`: nothing may

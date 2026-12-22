@@ -4,7 +4,7 @@ package io.github.edgar2701.smartcache
 import java.time.Duration
 
 /**
- * How to reach Valkey, for [SmartCaches.remote].
+ * How to reach Valkey, for [SmartCaches.remote] and [SmartCaches.tiered].
  *
  * It is a plain class and not a `data class` on purpose: the generated `toString`, `copy` and `componentN` of a data
  * class would expose [password]. [toString] shows `password=***` when one is set and nothing else about it.

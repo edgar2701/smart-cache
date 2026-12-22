@@ -3,8 +3,10 @@ package io.github.edgar2701.smartcache
 
 import io.github.edgar2701.smartcache.internal.CacheRuntime
 import io.github.edgar2701.smartcache.internal.DefaultSmartCache
+import io.github.edgar2701.smartcache.internal.GlideInvalidationBus
 import io.github.edgar2701.smartcache.internal.GlideL2Store
 import io.github.edgar2701.smartcache.internal.InvalidationBus
+import io.github.edgar2701.smartcache.internal.InvalidationMessage
 import io.github.edgar2701.smartcache.internal.L2Store
 import io.github.edgar2701.smartcache.internal.L2StoreException
 import io.github.edgar2701.smartcache.internal.ManagedCache
@@ -24,7 +26,8 @@ import kotlin.reflect.KType
 import kotlin.reflect.typeOf
 
 /**
- * Factory and owner of the caches of one application. Create it with [local] or [remote] and close it with [close].
+ * Factory and owner of the caches of one application. Create it with [local], [remote] or [tiered] and close it with
+ * [close].
  *
  * Each instance owns one daemon thread, `smart-cache-timer`, that enforces `loadTimeout`. Only [close] stops it: an
  * instance that is never closed keeps that thread alive until the JVM exits.
@@ -34,7 +37,9 @@ public class SmartCaches internal constructor(
     private val l2: L2Store? = null,
     private val prefix: String = "",
     private val codecFactory: (KType) -> ValueCodec<*> = { valueCodecFor<Any>(it) },
+    /** Only in `tiered`; then [l2] is set too. */
     private val bus: InvalidationBus? = null,
+    /** Identifies the notices of this instance on the channel, so that it ignores its own (§3). */
     internal val originId: String = UUID.randomUUID().toString(),
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
@@ -77,13 +82,14 @@ public class SmartCaches internal constructor(
                 val resolved = ResolvedOptions.forLocal(builder)
                 DefaultSmartCache(keyFunctionFor(keyType, key), source, resolved, runtime, scope, closed)
             } else {
-                val resolved = ResolvedOptions.forRemote(builder)
+                val resolved = if (bus == null) ResolvedOptions.forRemote(builder) else ResolvedOptions.forTiered(builder)
                 val keyFunction = keyFunctionFor(keyType, key)
 
                 // Built once, now: a type that cannot be stored is rejected at creation, not at the first `get`.
                 @Suppress("UNCHECKED_CAST")
                 val codec = codecFactory(valueType) as ValueCodec<V>
-                RemoteSmartCache(keyFunction, source, resolved, runtime, scope, closed, l2, "$prefix:$name:", codec)
+                val notify: suspend (String) -> Unit = if (bus == null) NO_NOTICE else { encoded -> publish(bus, name, encoded) }
+                RemoteSmartCache(keyFunction, source, resolved, runtime, scope, closed, l2, "$prefix:$name:", codec, notify)
             }
         synchronized(lock) {
             check(!closed.get()) { "SmartCaches is closed" }
@@ -92,6 +98,38 @@ public class SmartCaches internal constructor(
         }
         @Suppress("UNCHECKED_CAST")
         return cache as SmartCache<K, V>
+    }
+
+    init {
+        // Last in the constructor: every field the listener uses is set. Before this, nothing of ours could be dropped.
+        bus?.listen(::onNotice)
+    }
+
+    /** Publishes the notice of [encoded] in the cache [name]. A failure is logged with its class name and swallowed (§3.1). */
+    private suspend fun publish(
+        bus: InvalidationBus,
+        name: String,
+        encoded: String,
+    ) {
+        try {
+            bus.publish(InvalidationMessage(originId, name, encoded).encode())
+        } catch (failure: Exception) {
+            // Never the message of the failure: it could hold the key. Callers run this inside NonCancellable.
+            val reason = (failure as? L2StoreException)?.reason ?: failure.javaClass.simpleName
+            runtime.logger.log(System.Logger.Level.WARNING, "Publishing an invalidation notice failed: $reason")
+        }
+    }
+
+    /**
+     * §3's "aviso recibido", on a thread of the Valkey client: ignores its own notices, malformed ones and those of a
+     * cache it does not have; otherwise drops the key in that cache. It never throws and never logs the message.
+     */
+    private fun onNotice(payload: String) {
+        if (closed.get()) return
+        val message = InvalidationMessage.parse(payload) ?: return
+        if (message.originId == originId) return
+        val cache = synchronized(lock) { caches[message.cache] } ?: return
+        cache.onNotice(message.key)
     }
 
     /** Test probe: the timer thread of this instance. */
@@ -122,14 +160,7 @@ public class SmartCaches internal constructor(
         scope.cancel()
         toClear.forEach { it.clear() }
         runtime.shutdownTimer()
-        if (l2 != null) {
-            try {
-                runBlocking { l2.close() }
-            } catch (failure: Exception) {
-                // Closing never throws; the log holds the class name of the failure and nothing else.
-                runtime.logger.log(System.Logger.Level.WARNING, "Closing the Valkey client failed: ${failure.javaClass.simpleName}")
-            }
-        }
+        closeConnections(l2, bus, runtime.logger)
     }
 
     public companion object {
@@ -172,20 +203,91 @@ public class SmartCaches internal constructor(
                     // Only the class name of GLIDE's error: its message could hold the password.
                     throw SmartCacheException("Could not connect to Valkey: ${failure.reason}")
                 }
-            return SmartCaches(CacheRuntime(), store, prefix)
+            return buildOrClose(store, null) { SmartCaches(CacheRuntime(), store, prefix) }
         }
 
+        /**
+         * A [SmartCaches] that keeps its entries in memory (L1) and in Valkey (L2), shared by every instance that uses the
+         * same [prefix]. A `get` reads memory first, then Valkey, then the source of truth. After `put`, `invalidate` or
+         * `write` changes Valkey, the other instances are told through the pub/sub channel `prefix:inv` and drop their copy
+         * from memory. It connects now and blocks until it is connected and subscribed to that channel.
+         *
+         * A notice can be lost (for example, while the client reconnects): then another instance can keep serving the old
+         * value from memory for `localTtl` at most. Memory keeps an entry for `localTtl` (by default the smaller of `ttl`
+         * and one minute); Valkey keeps it for `ttl`. `put` does not write to memory: the next `get` reads Valkey.
+         *
+         * Values are stored as in [remote]: under `prefix:cache:key`, as protobuf, `String` and `ByteArray` as they are.
+         * **`ByteArray` values are not copied**, in memory or in Valkey: do not modify an array after `put` or `get`.
+         *
+         * Each instance owns one Valkey client, which also receives the notices, and one daemon thread,
+         * `smart-cache-timer`; [close] releases both.
+         *
+         * Provisional behavior until the outage mode arrives, as in [remote]: if Valkey fails when a value is read or
+         * stored by a load, the source of truth is used and its value returned (and kept in memory only if Valkey has
+         * it); if it fails in `put`, `invalidate` or `write`'s invalidation, the notice is still published and
+         * [SmartCacheException] is thrown after trying. A notice that cannot be published is logged and the operation
+         * succeeds. Neither the messages nor the logs hold keys, values or passwords.
+         *
+         * @param config how to reach Valkey. Its password never leaves it.
+         * @param prefix `[A-Za-z0-9_.-]{1,64}`: the namespace of the keys and of the channel of this application.
+         * @throws IllegalArgumentException if [prefix] does not match the pattern.
+         * @throws SmartCacheException if Valkey cannot be reached, refuses the credentials or the subscription fails.
+         */
         @JvmStatic
         public fun tiered(
             config: ValkeyConfig,
             prefix: String,
-        ): SmartCaches = TODO()
+        ): SmartCaches {
+            require(NAME_PATTERN.matches(prefix)) { "A prefix must match [A-Za-z0-9_.-]{1,64}" }
+            val connection =
+                try {
+                    GlideInvalidationBus.connect(config, "$prefix:inv")
+                } catch (failure: L2StoreException) {
+                    // Only the class name of GLIDE's error: its message could hold the password.
+                    throw SmartCacheException("Could not connect to Valkey: ${failure.reason}")
+                }
+            return buildOrClose(connection.store, connection.bus) {
+                SmartCaches(CacheRuntime(), connection.store, prefix, bus = connection.bus)
+            }
+        }
 
+        /**
+         * Runs [build] over a [store] (and [bus]) that already connected. If it throws, they are closed before the error
+         * goes on: nobody else holds them, and an open client would leak.
+         */
         internal fun buildOrClose(
             store: L2Store,
             bus: InvalidationBus?,
             build: () -> SmartCaches,
-        ): SmartCaches = TODO()
+        ): SmartCaches =
+            try {
+                build()
+            } catch (failure: Throwable) {
+                closeConnections(store, bus, System.getLogger(CacheRuntime.LOGGER_NAME))
+                throw failure
+            }
+
+        /** Closes [bus] and then [l2]. Never throws; a failure is logged with its class name and nothing else. */
+        private fun closeConnections(
+            l2: L2Store?,
+            bus: InvalidationBus?,
+            logger: System.Logger,
+        ) {
+            if (l2 == null && bus == null) return
+            try {
+                runBlocking {
+                    try {
+                        bus?.close()
+                    } finally {
+                        l2?.close()
+                    }
+                }
+            } catch (failure: Exception) {
+                logger.log(System.Logger.Level.WARNING, "Closing the Valkey client failed: ${failure.javaClass.simpleName}")
+            }
+        }
+
+        private val NO_NOTICE: suspend (String) -> Unit = {}
 
         private val NAME_PATTERN = Regex("[A-Za-z0-9_.-]{1,64}")
     }
