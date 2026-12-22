@@ -48,7 +48,7 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 | `localTtl` | el menor de `ttl` y 1 minuto | > 0 y ≤ `ttl`. Solo se admite en `tiered` |
 | `outageTtl` | en `tiered`, igual que `localTtl`; en `remote`, sin valor | > 0 y ≤ `ttl`. Vida en memoria de lo que se guarda con Valkey caído (§3.2). No se admite en `local` |
 | `maxEntries` | 10 000 | > 0. Entradas en memoria |
-| `loadTimeout` | 30 s | > 0. Evita que una carga colgada bloquee su clave |
+| `loadTimeout` | 30 s | > 0. Evita que una carga colgada bloquee su clave. Mide solo la consulta a la fuente, no la lectura ni la escritura en Valkey (las acota `requestTimeout`) |
 
 - **Fuente de la verdad (`source`):** obligatoria al crear la caché, en los tres modos. Es una función del consumidor, solo de lectura, que recibe la clave y devuelve el valor: un `GET` a una API externa o una consulta a la base de datos. La librería no escribe en ella por su cuenta: solo ejecuta la función que recibe `write`. Todo `get` que no encuentra el dato en la caché acude a ella; no hay lectura que se quede solo en la caché.
 - **Operaciones:** `get(key)`, `write(key) { … }`, `invalidate(key)`, `put(key, value)`. Nada más.
@@ -63,7 +63,7 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 - **Cierre:** `close()` se puede repetir. Después, cualquier operación lanza `IllegalStateException`, y `write` no ejecuta la escritura.
 - **Errores propios:** `SmartCacheException` y su subclase `LoadTimeoutException`. Los de la fuente y los de `write` llegan sin envolver, salvo una `CancellationException` de la fuente que no venga de `close()` ni de `loadTimeout` (un `withTimeout` dentro de ella o una fuente que cancela su propia carga): llega como `SmartCacheException` con la original como causa (§3.1). La de `write` no se envuelve, porque el bloque corre en la corrutina de quien llama. La cancelación de quien llama tampoco se envuelve.
 - **Nombres de caché y `prefix`:** `[A-Za-z0-9_.-]{1,64}`. Un nombre repetido se rechaza.
-- **`ValkeyConfig`:** `host`, `port` = 6379, `username`, `password`, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. `toString()` no muestra la contraseña.
+- **`ValkeyConfig`:** `host`, `port` = 6379, `username`, `password`, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. `username` sin `password` lanza `IllegalArgumentException`. `toString()` no muestra la contraseña.
 - **Arranque:** `remote` y `tiered` bloquean hasta conectar (y suscribirse, en `tiered`). Si Valkey no está disponible, arrancan en modo caído (§3.2). Una configuración o contraseña errónea lanza.
 - **Valores en memoria:** se comparte el mismo objeto; deben ser inmutables.
 
@@ -180,7 +180,7 @@ aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 | No se puede publicar el aviso | Aviso en el log; la operación termina bien |
 | El valor no se puede codificar | Tras una carga: se devuelve sin guardarlo, con aviso en el log. En `put`: `SmartCacheException` |
 | Bytes ilegibles en L2 | Se trata como ausente y se sobrescribe |
-| La fuente lanza o vence `loadTimeout` | La excepción (`LoadTimeoutException` si venció) llega a todos los que esperan; no se guarda nada |
+| La fuente lanza o vence `loadTimeout` (cuenta solo la llamada a la fuente) | La excepción (`LoadTimeoutException` si venció) llega a todos los que esperan; no se guarda nada |
 | La fuente lanza `CancellationException` que no viene de `close()` ni de `loadTimeout`, también si la fuente cancela su propia carga | Llega a todos los que esperan como una misma `SmartCacheException`, con la original como causa; no se guarda nada. Si se cancela quien espera, recibe su propia `CancellationException`, sin envolver, y la carga sigue |
 
 Log con `System.Logger` (sin dependencias). Nunca incluye claves, valores ni contraseñas.
@@ -452,7 +452,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Los contenedores llevan una etiqueta propia de la ejecución y se borran siempre, también si la prueba falla. No se toca ningún otro contenedor, imagen ni volumen.
 - CI: job `valkey` con JDK 21, que ejecuta `valkeyTest` con el Docker del *runner*. Se añade a `needs` del job `ci`.
 - En `ci.yml`, el job `ci` ejecutaba `./gradlew classes` antes de las pruebas de `build-logic` porque AT-M09 lee el bytecode compilado: una dependencia de orden que no se veía. Hecho: se quitó ese paso y la tarea `test` de `build-logic` compila el módulo antes (`compileModuleForBytecodeTest`).
-- `ValkeyConfig` solo expone el constructor y `toString()`; sus campos son `internal`. `username` solo se usa junto con `password`. `remote` espera hasta 30 s a conectar y lanza `SmartCacheException` con el nombre de la clase del error de GLIDE, nunca con su mensaje. `outageTtl` se valida (> 0 y ≤ `ttl`) y no se usa hasta la tarea 6. Una contraseña errónea falla al conectar (medido con Valkey 9.2.1 y GLIDE 2.6.0).
+- `ValkeyConfig` solo expone el constructor y `toString()`; sus campos son `internal`. `username` sin `password` lanza `IllegalArgumentException`. `remote` espera hasta 30 s a conectar (un cliente que conecta después se cierra) y lanza `SmartCacheException` con el nombre de la clase del error de GLIDE, nunca con su mensaje. `outageTtl` se valida (> 0 y ≤ `ttl`) y no se usa hasta la tarea 6. Una contraseña errónea falla al conectar (medido con Valkey 9.2.1 y GLIDE 2.6.0).
 
 **Pruebas**
 - Con dobles: carga una vez y la segunda lectura sale de L2; `NX` que encuentra otro valor devuelve lo cargado y no lo pisa; bytes ilegibles se recargan y se sobrescriben; un valor que no se puede codificar se devuelve sin guardarse; formato exacto de la clave en Valkey.
@@ -475,7 +475,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - `tiered` no termina de arrancar hasta tener la suscripción activa.
 - Se avisa después de escribir o borrar en L2. Un fallo al avisar se registra y no hace fallar la operación.
 - L1 guarda con `localTtl`.
-- Con bytes ilegibles en L2, una carga en A hace `SET` sin `NX` y puede pisar un `put` que B hizo entretanto: las marcas no se comparten y en `remote` no hay avisos. Evaluar un `SET` condicional (por ejemplo `SET … IFEQ`, Valkey ≥ 8.1) si GLIDE 2.6.0 lo admite. Ampliar §3.3 para cubrir `put` exige decisión de Edgar.
+- Con bytes ilegibles en L2, una carga hace `SET` sin `NX` y puede pisar un `put`. Pasa con un `put` de otra instancia B (las marcas no se comparten y en `remote` no hay avisos) y también con uno de la misma instancia: el `put` incrementa la marca antes de su `SET`, pero una carga que ya comprobó su marca y aún no ha enviado su `SET` (entre la comprobación y el envío) lo sobrescribe después del `put`. Comprobado con un punto de control antes del `SET`. Evaluar un `SET` condicional (por ejemplo `SET … IFEQ`, Valkey ≥ 8.1) si GLIDE 2.6.0 lo admite. Ampliar §3.3 para cubrir `put` exige decisión de Edgar.
 
 **Pruebas**
 - Con dobles: un `write` o `invalidate` en A borra L2 y la L1 de A y de B, y el siguiente `get` en B consulta la fuente. `put` en A hace que B lea el valor nuevo.

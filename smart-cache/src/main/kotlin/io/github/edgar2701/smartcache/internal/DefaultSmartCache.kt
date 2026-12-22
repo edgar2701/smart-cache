@@ -106,7 +106,7 @@ internal class DefaultSmartCache<K : Any, V : Any>(
         @Suppress("UNCHECKED_CAST")
         (local.getIfPresent(encoded) as V?)?.let { return it }
         @Suppress("UNCHECKED_CAST")
-        return flights.join(encoded) { load(encoded, key) } as V?
+        return flights.join(encoded) { deadline -> load(encoded, key, deadline) } as V?
     }
 
     override suspend fun <R> write(
@@ -195,10 +195,11 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     private suspend fun load(
         encoded: String,
         key: K,
+        deadline: SourceDeadline,
     ): V? {
         val mark = marks.read(encoded)
         checkpoints.afterMark(encoded)
-        val loaded = source(key)
+        val loaded = deadline.around { source(key) }
         checkpoints.afterSource(encoded)
         val value = loaded ?: return null
         storeInLocal(encoded, value, mark)

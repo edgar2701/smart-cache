@@ -24,7 +24,8 @@ class TimerThreadTest {
 
         val thread = caches.timerThread()
         assertNotNull(thread, "a load that ran the source started the timer")
-        assertEquals("smart-cache-timer", thread!!.name)
+        // While a coroutine runs on it, kotlinx appends " @coroutine#n" to the name (debug mode under -ea).
+        assertTrue(thread!!.name.startsWith("smart-cache-timer"), thread.name)
         assertTrue(thread.isAlive)
         assertTrue(Thread.getAllStackTraces().keys.any { it === thread }, "the thread is in the JVM")
 

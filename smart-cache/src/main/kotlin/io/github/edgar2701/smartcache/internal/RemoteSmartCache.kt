@@ -53,7 +53,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     override suspend fun get(key: K): V? {
         val encoded = encode(key)
         @Suppress("UNCHECKED_CAST")
-        return flights.join(encoded) { load(encoded, key) } as V?
+        return flights.join(encoded) { deadline -> load(encoded, key, deadline) } as V?
     }
 
     override suspend fun <R> write(
@@ -165,6 +165,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     private suspend fun load(
         encoded: String,
         key: K,
+        deadline: SourceDeadline,
     ): V? {
         val mark = marks.read(encoded)
         checkpoints.afterMark(encoded)
@@ -187,7 +188,8 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                 overwrite = true
             }
         }
-        val loaded = source(key)
+        // loadTimeout covers only this call: the reads and writes of L2 are bounded by GLIDE's requestTimeout.
+        val loaded = deadline.around { source(key) }
         checkpoints.afterSource(encoded)
         val value = loaded ?: return null
         if (marks.read(encoded) != mark) return value

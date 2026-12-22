@@ -224,7 +224,7 @@ abstract class RemoteModeContract {
             }
             val thread = caches.timerThread()
             assertNotNull(thread, "a load started the timer")
-            assertEquals("smart-cache-timer", thread!!.name)
+            assertTrue(thread!!.name.startsWith("smart-cache-timer"), thread.name)
             val otherThread = other.timerThread()!!
             assertTrue(thread !== otherThread, "each SmartCaches has its own thread")
 

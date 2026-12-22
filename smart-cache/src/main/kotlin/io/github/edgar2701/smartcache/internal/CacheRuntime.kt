@@ -8,6 +8,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import java.util.concurrent.Executor
 import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * What a [io.github.edgar2701.smartcache.SmartCaches] needs from its surroundings. Tests replace all of it:
@@ -29,7 +30,8 @@ internal class CacheRuntime(
     timerDispatcher: CoroutineDispatcher? = null,
     val logger: System.Logger = System.getLogger(LOGGER_NAME),
 ) {
-    private val ownedTimer: ScheduledThreadPoolExecutor? = if (timerDispatcher == null) newTimerThread() else null
+    private val timerThreadRef = AtomicReference<Thread?>()
+    private val ownedTimer: ScheduledThreadPoolExecutor? = if (timerDispatcher == null) newTimerThread(timerThreadRef) else null
 
     val timerDispatcher: CoroutineDispatcher =
         timerDispatcher ?: ownedTimer!!.asCoroutineDispatcher()
@@ -38,7 +40,7 @@ internal class CacheRuntime(
     fun timerQueueSize(): Int = ownedTimer?.queue?.size ?: 0
 
     /** Test probe: the `smart-cache-timer` thread of this runtime, once it exists. */
-    fun timerThread(): Thread? = TODO("fix round 2")
+    fun timerThread(): Thread? = timerThreadRef.get()
 
     /** Stops the timer thread if this runtime created it. Call it after the caches are closed. */
     fun shutdownTimer() {
@@ -48,9 +50,12 @@ internal class CacheRuntime(
     internal companion object {
         const val LOGGER_NAME = "io.github.edgar2701.smartcache"
 
-        fun newTimerThread(): ScheduledThreadPoolExecutor =
+        fun newTimerThread(created: AtomicReference<Thread?>): ScheduledThreadPoolExecutor =
             ScheduledThreadPoolExecutor(1) { task ->
-                Thread(task, "smart-cache-timer").apply { isDaemon = true }
+                Thread(task, "smart-cache-timer").apply {
+                    isDaemon = true
+                    created.set(this)
+                }
             }.apply {
                 // A load that finishes cancels its timer: the cancelled task must leave the queue at once and not stay
                 // there, holding the flight, until its deadline. It has to be a ScheduledThreadPoolExecutor itself:

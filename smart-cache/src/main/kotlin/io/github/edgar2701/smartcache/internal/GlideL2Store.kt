@@ -16,7 +16,6 @@ import io.github.edgar2701.smartcache.ValkeyConfig
 import kotlinx.coroutines.future.await
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -71,7 +70,7 @@ internal class GlideL2Store private constructor(
         }
 
     companion object {
-        private const val CONNECT_TIMEOUT_SECONDS = 30L
+        private val CONNECT_TIMEOUT: java.time.Duration = java.time.Duration.ofSeconds(30)
 
         /** The GLIDE configuration for [config]: a cluster client if `cluster`, TLS unless `tls = false`. */
         fun configurationOf(config: ValkeyConfig): BaseClientConfiguration {
@@ -118,7 +117,10 @@ internal class GlideL2Store private constructor(
          *
          * @throws L2StoreException when it cannot connect; it holds the simple class name of the error and nothing else.
          */
-        fun connect(config: ValkeyConfig): GlideL2Store {
+        fun connect(
+            config: ValkeyConfig,
+            connectTimeout: java.time.Duration = CONNECT_TIMEOUT,
+        ): GlideL2Store {
             val future: CompletableFuture<out BaseClient> =
                 try {
                     when (val configuration = configurationOf(config)) {
@@ -133,17 +135,12 @@ internal class GlideL2Store private constructor(
                 }
             val client =
                 try {
-                    future.get(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    awaitOrCloseLate(future, connectTimeout, { late -> late.close() })
                 } catch (failure: ExecutionException) {
                     throw L2StoreException((failure.cause ?: failure).javaClass.simpleName)
                 } catch (failure: TimeoutException) {
-                    // If it connects after all, nobody would close it.
-                    future.whenComplete { late, _ -> late?.close() }
-                    future.cancel(true)
                     throw L2StoreException(failure.javaClass.simpleName)
                 } catch (interrupted: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    future.whenComplete { late, _ -> late?.close() }
                     throw L2StoreException(interrupted.javaClass.simpleName)
                 }
             return GlideL2Store(client)

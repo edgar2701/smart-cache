@@ -13,7 +13,8 @@ import java.time.Duration
  *
  * @param host the host name or address. Not blank.
  * @param port 1 to 65535.
- * @param username for servers with ACL users; `null` for the default user.
+ * @param username for servers with ACL users; `null` for the default user. It needs a [password]: a username without one
+ * is rejected with [IllegalArgumentException].
  * @param password the password, or `null`. It is never logged, never part of an exception and never part of [toString].
  * @param tls whether to connect over TLS.
  * @param cluster `true` for a Valkey Cluster: [host] and [port] are the address of any node, the rest is discovered.
@@ -40,6 +41,7 @@ public class ValkeyConfig
 
         init {
             require(host.isNotBlank()) { "host must not be blank" }
+            require(username == null || password != null) { "username needs a password" }
             require(port in 1..65535) { "port must be between 1 and 65535" }
             require(!requestTimeout.isZero && !requestTimeout.isNegative) { "requestTimeout must be greater than zero" }
         }
