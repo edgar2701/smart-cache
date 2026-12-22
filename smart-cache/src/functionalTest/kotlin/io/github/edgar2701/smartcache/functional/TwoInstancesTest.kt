@@ -23,10 +23,13 @@ import java.util.concurrent.TimeUnit
 class TwoInstancesTest {
     private val open = ArrayDeque<AutoCloseable>()
     private val prefix = "f-${UUID.randomUUID().toString().take(8)}"
-    private val api = FakeApi().also(open::addFirst)
-    private val valkey = StandaloneValkey.start().also(open::addFirst)
 
-    private fun start(id: String): Instance = Instance.start(id, valkey.port, prefix, api.url).also(open::addFirst)
+    // First: if Docker is missing this throws, and nothing else is open yet.
+    private val valkey = StandaloneValkey.start().also(open::addFirst)
+    private val api = FakeApi().also(open::addFirst)
+
+    /** Starts an instance and waits until it uses Valkey: on a slow machine it can start in outage mode, as §2 allows. */
+    private fun start(id: String): Instance = Instance.start(id, valkey.port, prefix, api.url).also(open::addFirst).also(::awaitNormalMode)
 
     /** Closes everything, the last thing opened first, even if one fails. */
     @AfterEach
@@ -96,8 +99,11 @@ class TwoInstancesTest {
         assertEquals(1, api.reads(a, key))
 
         assertInMemory(a, LONG, key, "v1")
+        val before = valkeyReads()
         assertEquals("v1", b.read(LONG, key))
         assertEquals(1, api.reads(key), "B finds the value in Valkey")
+        // Also proves that the counter behind assertInMemory moves when an instance reads Valkey.
+        assertEquals(before + 1, valkeyReads(), "B reads Valkey once")
     }
 
     @Test
@@ -127,11 +133,13 @@ class TwoInstancesTest {
 
         val answers = instances.flatMap { instance -> List(100) { instance.readAsync(LONG, key) } }
         instances.forEach { awaitCondition("the 100 reads of ${it.id} are waiting") { it.reading() == 100 } }
+        // Both loads are past Valkey, which is still empty. Without this, A could store the value before B looks for it.
+        instances.forEach { awaitCondition("${it.id} asked the API") { api.reads(it, key) >= 1 } }
         api.release(key)
         CompletableFuture.allOf(*answers.toTypedArray()).get(60, TimeUnit.SECONDS)
 
         assertEquals(List(200) { "v1" }, answers.map { it.join() })
-        // Exactly one, not at most one: while the API holds its answer, no instance can find the value in Valkey.
+        // Exactly one, not at most one: both loads reached the API before it answered.
         instances.forEach { assertEquals(1, api.reads(it, key), "reads of ${it.id}") }
     }
 
@@ -151,8 +159,8 @@ class TwoInstancesTest {
         // 4. Valkey down.
         val port = valkey.port
         valkey.stop()
-        for (instance in listOf(a, b)) {
-            val key = newKey()
+        val onlyInMemory = listOf(a, b).associateWith { newKey() }
+        onlyInMemory.forEach { (instance, key) ->
             api[key] = "v1"
             assertEquals("v1", instance.read(LONG, key), "${instance.id} serves a key it never had")
         }
@@ -167,7 +175,7 @@ class TwoInstancesTest {
         assertNotEquals(readsOfB, api.reads(b, expiring), "B asked the API")
 
         // 5. The old value is still in Valkey. It is checked on a port that A and B do not know, before A can delete it.
-        valkey.restart(onPort = Docker.freePort())
+        valkey.restart(onPort = generateSequence { Docker.freePort() }.first { it != port })
         assertEquals("old", stored(LONG, lasting), "without the old value in Valkey the recovery would prove nothing")
         valkey.restart(onPort = port)
         // No read in B before the DEL of A: B could recover first, take the old value and miss the notice.
@@ -175,9 +183,16 @@ class TwoInstancesTest {
         awaitValue(b, LONG, lasting, "new")
         assertEquals("new", a.read(LONG, lasting))
 
-        // The notices work again.
         awaitNormalMode(a)
         awaitNormalMode(b)
+        // The recovery empties the memory. These keys never reached Valkey and nobody announces this change, so an
+        // instance that kept its memory would answer "v1".
+        onlyInMemory.forEach { (instance, key) ->
+            api[key] = "v2"
+            assertEquals("v2", instance.read(LONG, key), "${instance.id} emptied its memory on recovery")
+        }
+
+        // The notices work again.
         awaitSubscribers(2)
         a.read(LONG, lasting)
         assertInMemory(a, LONG, lasting, "new")

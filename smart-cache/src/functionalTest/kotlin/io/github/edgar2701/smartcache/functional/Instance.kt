@@ -2,6 +2,7 @@
 package io.github.edgar2701.smartcache.functional
 
 import io.github.edgar2701.smartcache.valkey.awaitCondition
+import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -20,6 +21,7 @@ internal class Instance private constructor(
 ) : AutoCloseable {
     private val output = CopyOnWriteArrayList<String>()
     private val base: String
+    private var killed = false
 
     init {
         Thread({ process.inputStream.bufferedReader().useLines { lines -> lines.forEach { output += it } } }, "output-$id")
@@ -27,11 +29,11 @@ internal class Instance private constructor(
             .start()
         try {
             awaitCondition("instance $id is ready or has ended", timeout = 60.seconds) { readyLine() != null || !process.isAlive }
-            val ready = readyLine() ?: throw AssertionError("instance $id did not start:\n${output.joinToString("\n")}")
+            val ready = readyLine() ?: throw AssertionError("it ended before being ready")
             base = "http://127.0.0.1:${ready.removePrefix(READY)}"
         } catch (failure: Throwable) {
             process.destroyForcibly()
-            throw failure
+            throw AssertionError("instance $id did not start:\n${output.joinToString("\n")}", failure)
         }
     }
 
@@ -41,7 +43,7 @@ internal class Instance private constructor(
     fun read(
         cache: CacheName,
         key: String,
-    ): String = body(http.send(request("/${cache.path}/$key").GET().build(), TEXT))
+    ): String = call(request("/${cache.path}/$key").GET())
 
     fun readAsync(
         cache: CacheName,
@@ -54,13 +56,21 @@ internal class Instance private constructor(
         key: String,
         value: String,
     ) {
-        body(http.send(request("/${cache.path}/$key").POST(HttpRequest.BodyPublishers.ofString(value)).build(), TEXT))
+        call(request("/${cache.path}/$key").POST(HttpRequest.BodyPublishers.ofString(value)))
     }
 
     /** Calls to `get` that have not returned yet. */
-    fun reading(): Int = body(http.send(request("/reading").GET().build(), TEXT)).toInt()
+    fun reading(): Int = call(request("/reading").GET()).toInt()
 
     private fun request(path: String) = HttpRequest.newBuilder(URI("$base$path")).timeout(Duration.ofSeconds(40))
+
+    /** An instance that does not answer fails at once, with its output: no wait should hide it. */
+    private fun call(request: HttpRequest.Builder): String =
+        try {
+            body(http.send(request.build(), TEXT))
+        } catch (failure: IOException) {
+            throw AssertionError("instance $id (alive: ${process.isAlive}) did not answer:\n${output.joinToString("\n")}", failure)
+        }
 
     private fun body(response: HttpResponse<String>): String {
         if (response.statusCode() == 200) return response.body()
@@ -71,17 +81,28 @@ internal class Instance private constructor(
 
     /** Ends the process without letting it close anything, like a crash. */
     fun kill() {
+        killed = true
         process.destroyForcibly()
         check(process.waitFor(20, TimeUnit.SECONDS)) { "instance $id is still alive after being killed" }
     }
 
-    /** Lets the instance close its caches and end by itself; kills it, and fails, if it does not. */
+    /** Lets the instance close its caches and end by itself. Fails if it does not, or if it had ended before. */
     override fun close() {
-        if (!process.isAlive) return
-        process.outputStream.close()
-        if (process.waitFor(30, TimeUnit.SECONDS)) return
-        process.destroyForcibly()
-        throw AssertionError("instance $id did not end by itself:\n${output.joinToString("\n")}")
+        if (killed) return
+        val alive = process.isAlive
+        runCatching { process.outputStream.close() }
+        val ended = process.waitFor(30, TimeUnit.SECONDS)
+        if (!ended) process.destroyForcibly()
+        if (alive && ended && process.exitValue() == 0) return
+        val how =
+            if (!alive) {
+                "had crashed"
+            } else if (!ended) {
+                "did not end by itself"
+            } else {
+                "ended with ${process.exitValue()}"
+            }
+        throw AssertionError("instance $id $how:\n${output.joinToString("\n")}")
     }
 
     companion object {
