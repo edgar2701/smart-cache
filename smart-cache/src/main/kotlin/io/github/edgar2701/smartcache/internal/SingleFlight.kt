@@ -100,6 +100,11 @@ internal class SingleFlight(
         flights.remove(key)
     }
 
+    /** [forget] for every key. */
+    fun forgetAll() {
+        flights.clear()
+    }
+
     private fun start(
         key: String,
         flight: Flight,

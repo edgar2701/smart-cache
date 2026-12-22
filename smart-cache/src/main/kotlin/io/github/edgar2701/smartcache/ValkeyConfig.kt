@@ -18,7 +18,9 @@ import java.time.Duration
  * @param password the password, or `null`. It is never logged, never part of an exception and never part of [toString].
  * @param tls whether to connect over TLS.
  * @param cluster `true` for a Valkey Cluster: [host] and [port] are the address of any node, the rest is discovered.
- * @param requestTimeout how long a command may take before it fails. Greater than zero.
+ * @param requestTimeout how long a command may take before it fails. Greater than zero; a value above
+ * `Integer.MAX_VALUE` milliseconds (about 24.8 days) is capped to that, the most the Valkey client accepts. It also bounds
+ * the wait of each operation when Valkey does not answer, before the outage mode starts.
  */
 public class ValkeyConfig
     @JvmOverloads
@@ -38,6 +40,14 @@ public class ValkeyConfig
         internal val tls: Boolean = tls
         internal val cluster: Boolean = cluster
         internal val requestTimeout: Duration = requestTimeout
+
+        /** [requestTimeout] in milliseconds, at least 1 and at most `Int.MAX_VALUE`: never unbounded, never an overflow. */
+        internal val requestTimeoutMillis: Int =
+            if (requestTimeout > Duration.ofMillis(Int.MAX_VALUE.toLong())) {
+                Int.MAX_VALUE
+            } else {
+                requestTimeout.toMillis().coerceAtLeast(1).toInt()
+            }
 
         init {
             require(host.isNotBlank()) { "host must not be blank" }

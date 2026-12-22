@@ -63,8 +63,14 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 - **Cierre:** `close()` se puede repetir. Después, cualquier operación lanza `IllegalStateException`, y `write` no ejecuta la escritura.
 - **Errores propios:** `SmartCacheException` y su subclase `LoadTimeoutException`. Los de la fuente y los de `write` llegan sin envolver, salvo una `CancellationException` de la fuente que no venga de `close()` ni de `loadTimeout` (un `withTimeout` dentro de ella o una fuente que cancela su propia carga): llega como `SmartCacheException` con la original como causa (§3.1). La de `write` no se envuelve, porque el bloque corre en la corrutina de quien llama. La cancelación de quien llama tampoco se envuelve.
 - **Nombres de caché y `prefix`:** `[A-Za-z0-9_.-]{1,64}`, solo ASCII (forman las claves de Valkey, el canal y los avisos; un *surrogate* no pasa). Un nombre repetido se rechaza. El mensaje no lleva el valor.
-- **`ValkeyConfig`:** `host`, `port` = 6379, `username`, `password`, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. `username` sin `password` lanza `IllegalArgumentException`. `toString()` no muestra la contraseña.
-- **Arranque:** `remote` y `tiered` bloquean hasta conectar (y suscribirse, en `tiered`). Si Valkey no está disponible, arrancan en modo caído (§3.2). Una configuración o contraseña errónea lanza.
+- **`ValkeyConfig`:** `host`, `port` = 6379, `username`, `password`, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. `username` sin `password` lanza `IllegalArgumentException`. `toString()` no muestra la contraseña. `requestTimeout` debe ser > 0; por encima de `Integer.MAX_VALUE` ms (unos 24,8 días, lo más que admite GLIDE) se recorta a ese valor, para que ninguna orden espere a Valkey sin límite.
+- **Arranque:** `remote` y `tiered` bloquean hasta que Valkey responde (y confirma la suscripción, en `tiered`) o hasta comprobar que no responde. Si no responde, arrancan en modo caído (§3.2), con un aviso `WARNING` en el log que dice qué revisar (*host*, puerto, TLS y permisos ACL), sin contraseña ni usuario. Una contraseña errónea, o ninguna cuando el servidor la pide (`NOAUTH`), lanza `SmartCacheException` con solo el nombre de la clase del error. Cómo se distingue (GLIDE 2.6.0 da el mismo tipo de error al conectar en los dos casos; medido con Valkey 9.2.1):
+  - *Standalone:* el cliente conecta de forma perezosa y la primera orden es un `PING`. Un `TimeoutException` es "no responde"; un `RequestException`, "rechaza". Un *host*, un puerto o un TLS erróneos parecen Valkey caído: arrancan en modo caído y el aviso del log lo indica.
+  - *Cluster:* antes de crear el cliente se prueba por TCP cada dirección a la que resuelve `host`, en `port`, con `requestTimeout` como límite cada una. Si ninguna contesta, arranca en modo caído sin cliente, y el cliente se crea en la recuperación. Si alguna contesta y el cliente no conecta, lanza `SmartCacheException`. Por eso, en cluster, un TLS erróneo lanza en vez de arrancar caído, y un nodo que acepta TCP pero tarda más de 30 s en responder (arrancando o saturado) también lanza.
+- **Permisos de Valkey (ACL), medidos con Valkey 9.2.1 y GLIDE 2.6.0:** el usuario necesita `PING` e `INFO` (GLIDE ejecuta `INFO` al conectar), y `GET`, `SET` y `DEL` sobre las claves `prefix:*`. En `tiered`, además, `PUBLISH` y `SUBSCRIBE` sobre el canal `prefix:inv`.
+  - Sin `INFO` o sin `PING`, el arranque lanza `SmartCacheException`. Un usuario con solo `GET`, `SET`, `DEL`, `PUBLISH`, `SUBSCRIBE` y `PING` no basta, porque le falta `INFO`.
+  - Sin acceso a las claves, arranca, pero cada orden falla como "Valkey rechaza la orden" (§3.1).
+  - En `tiered`, sin `SUBSCRIBE` o sin acceso al canal, Valkey no confirma la suscripción y GLIDE da `TimeoutException`: la instancia se queda en modo caído, con el aviso del log, mientras no cambien los permisos. Sin `PUBLISH` en el canal, los avisos fallan y se registran (§3.1).
 - **Valores en memoria:** se comparte el mismo objeto; deben ser inmutables.
 
 ### 2.1 Tipos de valor
@@ -177,6 +183,7 @@ aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 | Fallo | Resultado |
 |---|---|
 | Valkey no responde en cualquier operación | Modo caído (§3.2). La operación termina sin error |
+| Valkey rechaza la orden (permisos o datos: `RequestException` de GLIDE en *standalone*, o en cluster con alguna semilla que contesta por TCP) | No es modo caído; se registra con el nombre de la clase. En una carga, se usa la fuente y L1 no guarda el valor si L2 no lo tiene; en `put`, `invalidate` y `write`, `SmartCacheException` después de intentarlo, y en `tiered` se publica el aviso igualmente |
 | No se puede publicar el aviso | Aviso en el log; la operación termina bien |
 | El valor no se puede codificar | Tras una carga: se devuelve sin guardarlo, con aviso en el log. En `put`: `SmartCacheException` |
 | Bytes ilegibles en L2 | Se trata como ausente y se sobrescribe |
@@ -189,7 +196,9 @@ Log con `System.Logger` (sin dependencias). Nunca incluye claves, valores ni con
 
 En `tiered`, una caída de Valkey deja cada instancia funcionando como una caché L1 simple, con expiración por tiempo.
 
-**Entrada.** El primer error de conexión o `requestTimeout` en una lectura o escritura pone la instancia en modo caído. Desde ahí ninguna operación espera a Valkey; se prueba la conexión cada 5 s en segundo plano. Una sola regla, sin umbrales que configurar: el coste es que un fallo aislado también activa el modo unos segundos.
+**Entrada.** El primer error de conexión o `requestTimeout` en una lectura o escritura pone la instancia en modo caído, también al arrancar (§2). Desde ahí ninguna operación espera a Valkey; se prueba la conexión cada 5 s en segundo plano (`PING` y, en `tiered`, la suscripción si falta). Una sola regla, sin umbrales que configurar: el coste es que un fallo aislado también activa el modo unos segundos. Un aviso `WARNING` en el log al entrar y un `INFO` al salir.
+
+El error se clasifica por su tipo en GLIDE, nunca por su mensaje. `TimeoutException`, `ConnectionException`, `ClosingException` y `CircuitBreakerException` son "no responde". `RequestException` es "rechaza la orden" (§3.1). En cluster, con el cluster parado, GLIDE da `RequestException` ("connection in recovery") al instante (medido). Por eso un `RequestException` en cluster hace la prueba TCP de las semillas de §2, una sola a la vez: las órdenes que fallan juntas esperan la misma prueba. Si ninguna semilla contesta, es modo caído; si alguna contesta, es un fallo de esa orden. Un `put`, `invalidate` o `write` cuya orden no recibe respuesta queda pendiente: pudo aplicarse o no.
 
 | Operación | `tiered` | `remote` |
 |---|---|---|
@@ -197,13 +206,22 @@ En `tiered`, una caída de Valkey deja cada instancia funcionando como una cach�
 | `put` | Guarda en L1 con `outageTtl` y anota la clave como pendiente | Anota la clave como pendiente; guarda en memoria solo si se fijó `outageTtl` |
 | `invalidate`, y `write` tras escribir en la fuente | Borra de L1 y anota la clave como pendiente | Borra de memoria, si la hay, y anota la clave como pendiente |
 
-Lo que ya estaba en L1 conserva su `localTtl`. Mientras dura la caída no hay avisos: otra instancia puede servir el valor anterior hasta que venza en su memoria.
+Lo que ya estaba en L1 conserva su `localTtl`. Mientras dura la caída no hay avisos: otra instancia puede servir el valor anterior hasta que venza en su memoria. En `remote`, la memoria solo existe si se fijó `outageTtl` y solo se lee durante la caída.
 
 **Recuperación**, en este orden:
 
 1. Borrar de L2 las claves pendientes y publicar sus avisos. Se borran, no se reescriben: otra instancia pudo cambiar el dato después, y la siguiente lectura trae el valor bueno de la fuente.
 2. Incrementar todos los `marks`, cada uno bajo el cerrojo de su marca, y después vaciar la memoria, para que una carga iniciada durante la caída no guarde nada.
 3. Volver al modo normal, solo si no han entrado claves pendientes nuevas; si las hay, repetir desde 1. Comprobar que no quedan y cambiar de modo es una sola operación bajo el mismo cerrojo que usa quien anota. Si algo falla, se sigue en modo caído y se conservan las pendientes.
+
+Si la instancia arrancó caída, en `tiered` se suscribe en la recuperación, después del `PING` y antes del paso 1. Si la suscripción falla, sigue caída. En cluster arrancado caído, el cliente se crea en la recuperación, cuando contesta una semilla. En el paso 1, si Valkey no responde, se para y las claves que faltan vuelven a pendientes. Si rechaza el `DEL` o el aviso de una clave (permisos), se registra y esa clave se da por terminada: en modo normal fallaría igual.
+
+**Un solo primario caído en cluster** (medido con GLIDE 2.6.0, tres primarios sin réplicas):
+- Las órdenes a las claves de ese primario vencen (`TimeoutException`), así que la instancia entera entra en modo caído. A los pocos segundos el cluster pasa a `CLUSTERDOWN` y vencen las de todos los primarios.
+- Las lecturas van a memoria y a la fuente. `put`, `invalidate` y `write` terminan sin error y sus claves quedan pendientes.
+- El `PING` de la prueba sigue respondiendo, así que la recuperación lo intenta cada 5 s. Mientras haya claves pendientes de ese primario, su `DEL` vence y la instancia sigue caída; sin pendientes, vuelve a modo normal y entra de nuevo con la siguiente orden que venza: un aviso al entrar y otro al salir por cada vez.
+- Cuando el primario vuelve, la recuperación borra las pendientes. La ventana de dato viejo es la de cualquier caída (§3.3).
+- Si en lugar de vencer una orden diera `RequestException` con las semillas contestando, sería un fallo de esa orden. El llamante recibe `SmartCacheException`, la clave no queda pendiente (en `tiered` se publica el aviso igualmente) y L2 puede conservar el valor viejo hasta `ttl` (y otra instancia servirlo hasta `ttl` + `localTtl`). Lo cubren pruebas con dobles; con Valkey real no se observó.
 
 **Límites de las claves pendientes.** Viven en memoria, hasta 100 000 por instancia. Si la instancia se reinicia durante la caída, o supera ese número (se avisa en el log), L2 puede conservar el valor viejo hasta `ttl`.
 
@@ -444,7 +462,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 **Detalle**
 - Puerto: leer, escribir con TTL y con o sin `NX`, borrar y cerrar. Todo `suspend`.
 - *Standalone* y cluster según `cluster`. TLS activo salvo `tls = false`. El cliente se crea al llamar a `remote`.
-- Comportamiento provisional hasta la tarea 6: si Valkey falla al arrancar, se lanza `SmartCacheException`; si falla al leer o al guardar una carga, se usa la fuente; si falla en `put`, `invalidate` o `write`, se lanza `SmartCacheException` después de intentarlo.
+- Si Valkey no responde, al arrancar o en una operación: §3.2 (tarea 6). Si rechaza una orden: §3.1.
 - Un tipo no admitido por §2.1 se rechaza al crear la caché.
 - El códec de valores se construye una vez por caché, al crearla, no en cada operación.
 - Los `ByteArray` no se copian: la KDoc documenta que no deben modificarse después de `put` ni tras leerlos.
@@ -453,7 +471,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Los contenedores llevan una etiqueta propia de la ejecución y se borran siempre, también si la prueba falla. No se toca ningún otro contenedor, imagen ni volumen.
 - CI: job `valkey` con JDK 21, que ejecuta `valkeyTest` con el Docker del *runner*. Se añade a `needs` del job `ci`.
 - En `ci.yml`, el job `ci` ejecutaba `./gradlew classes` antes de las pruebas de `build-logic` porque AT-M09 lee el bytecode compilado: una dependencia de orden que no se veía. Hecho: se quitó ese paso y la tarea `test` de `build-logic` compila el módulo antes (`compileModuleForBytecodeTest`).
-- `ValkeyConfig` solo expone el constructor y `toString()`; sus campos son `internal`. `username` sin `password` lanza `IllegalArgumentException`. `remote` espera hasta 30 s a conectar (un cliente que conecta después se cierra) y lanza `SmartCacheException` con el nombre de la clase del error de GLIDE, nunca con su mensaje. `outageTtl` se valida (> 0 y ≤ `ttl`) y no se usa hasta la tarea 6. Una contraseña errónea falla al conectar (medido con Valkey 9.2.1 y GLIDE 2.6.0).
+- `ValkeyConfig` solo expone el constructor y `toString()`; sus campos son `internal`. `username` sin `password` lanza `IllegalArgumentException`. `remote` espera hasta 30 s a conectar (un cliente que conecta después se cierra) y, si lanza, `SmartCacheException` lleva el nombre de la clase del error de GLIDE, nunca su mensaje. `outageTtl` se valida (> 0 y ≤ `ttl`). Una contraseña errónea lanza al arrancar (§2, "Arranque").
 
 **Pruebas**
 - Con dobles: carga una vez y la segunda lectura sale de L2; `NX` que encuentra otro valor devuelve lo cargado y no lo pisa; bytes ilegibles se recargan y se sobrescriben; un valor que no se puede codificar se devuelve sin guardarse; formato exacto de la clave en Valkey.
@@ -494,7 +512,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 
 **Objetivo:** el comportamiento de §3.2, en `tiered` y `remote`. Sustituye al provisional de la tarea 4.
 
-**Archivos:** en `internal/`, `OutageMode.kt` (estado, claves pendientes y recuperación) y su uso en `DefaultSmartCache.kt`.
+**Archivos:** en `internal/`, `OutageMode.kt` (estado, claves pendientes y recuperación) y su uso en `RemoteSmartCache.kt` y `SmartCaches.kt`, que sirven a `remote` y `tiered` desde las tareas 4 y 5. `GlideErrors.kt` clasifica los errores de GLIDE y hace la prueba TCP de las semillas.
 
 **Detalle**
 - Un estado por cada `SmartCaches`, compartido por sus cachés. Las pendientes son un conjunto de (caché, clave).
@@ -508,7 +526,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - `GlideL2Store` relanza cualquier `CancellationException`, también la de un `CompletableFuture` cancelado por otro. Debe relanzarla solo si la corrutina está cancelada; si no, traducirla a `L2StoreException`.
 - El modo caído depende de que `requestTimeout` sea finito, para que ninguna operación espere a Valkey sin límite: mantenerlo validado > 0 y nunca sin límite.
 - Todo incremento de `marks`, también el de la recuperación, se hace bajo el cerrojo de su marca. En la recuperación: incrementar todos los `marks`, cada uno bajo el cerrojo de su marca, y después vaciar la memoria. Al revés, una carga de la caída que compruebe su marca aún sin cambiar guarda entre el vaciado y el incremento, y su valor sobrevive.
-- Regla provisional de la tarea 5: en `tiered`, L1 guarda un valor cargado solo si L2 lo tiene (no si el `SET` falla ni si `NX` encuentra otro valor). No vale en modo caído: §3.2 guarda en L1 con `outageTtl`.
+- Regla de la tarea 5: en `tiered` y en modo normal, L1 guarda un valor cargado solo si L2 lo tiene (no si Valkey rechaza el `SET` ni si `NX` encuentra otro valor). No vale en modo caído: §3.2 guarda en L1 con `outageTtl`.
 - Los puntos de control no significan lo mismo en cada modo: `beforeStore` va antes del `SET` en L2 en `remote` y `tiered` (en `local`, antes de guardar en L1); `afterStore` va tras el `SET` en `remote` y tras guardar en L1 en `tiered`, donde no se ejecuta si el `SET` no escribió. Las pruebas que fuercen un paso usan un punto con el mismo sentido en ambos modos (por ejemplo, uno propio para el `SET` en L2).
 
 **Pruebas**

@@ -212,9 +212,11 @@ class OutageValkeyTest {
 
     @Test
     fun `ACL users - without INFO it throws, without SUBSCRIBE tiered stays in outage mode, NOAUTH throws`() {
-        StandaloneValkey.start(password = "admin-pw").use { valkey ->
-            valkey.cli("ACL", "SETUSER", "noinfo", "on", ">pw", "~*", "&*", "+@all", "-info")
-            valkey.cli("ACL", "SETUSER", "nosub", "on", ">pw", "~*", "&*", "+@all", "-subscribe")
+        val admin = UUID.randomUUID().toString()
+        val userCredential = UUID.randomUUID().toString()
+        StandaloneValkey.start(password = admin).use { valkey ->
+            valkey.cli("ACL", "SETUSER", "noinfo", "on", ">$userCredential", "~*", "&*", "+@all", "-info")
+            valkey.cli("ACL", "SETUSER", "nosub", "on", ">$userCredential", "~*", "&*", "+@all", "-subscribe")
             val base = valkey.config()
 
             fun user(name: String) =
@@ -222,7 +224,7 @@ class OutageValkeyTest {
                     "127.0.0.1",
                     base.port,
                     username = name,
-                    password = "pw",
+                    password = userCredential,
                     tls = false,
                     requestTimeout = java.time.Duration.ofSeconds(1),
                 )

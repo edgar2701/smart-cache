@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.internal
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -8,6 +12,204 @@ import kotlin.time.Duration.Companion.seconds
 internal enum class RecoveryStep { DELETE_PENDING, BUMP_MARKS, CLEAR_MEMORY, SWITCH }
 
 internal object OutageLimits {
+    /** How often the probe asks Valkey while it is down (§3.2). */
     val PROBE_INTERVAL: Duration = 5.seconds
+
+    /** The most pending keys an instance keeps (§3.2). */
     const val PENDING_LIMIT = 100_000
+}
+
+/**
+ * The outage mode of §3.2, one per [io.github.edgar2701.smartcache.SmartCaches], shared by its caches.
+ *
+ * **State.** [isDown], and the pending keys: a set of (cache, key) changed while Valkey was down (or by an order whose
+ * answer timed out, which may or may not have been applied), at most [OutageLimits.PENDING_LIMIT]. One lock guards
+ * both: noting a pending key ([notePending], [recordFailure]) and switching back to normal mode are one step each under
+ * it, so a key noted while the recovery runs is never lost. Nothing calls Valkey, the source or a listener with the
+ * lock held, and nothing suspends inside it.
+ *
+ * **Probe.** On entering, a coroutine in the scope of the instance waits [OutageLimits.PROBE_INTERVAL], asks [probe]
+ * (`PING`, and in `tiered` the subscription when it is missing), and if Valkey answers runs the recovery; otherwise it
+ * waits again. `close()` cancels the scope, and with it the probe.
+ *
+ * **Recovery**, in the order of §3.2:
+ * 1. Take the pending keys (the set is emptied), and for each one `DEL` it in L2 and publish its notice. If Valkey does
+ *    not answer, the keys not yet done go back to the set and the instance stays down. An order Valkey refuses (data or
+ *    permissions) is logged and that key is dropped: it would fail the same way in normal mode.
+ * 2. Increment every mark of every cache, each under its own lock, and only then empty the memories and detach the
+ *    loads in flight: a load that began during the outage no longer stores anything.
+ * 3. Under the lock: if no key was noted meanwhile, go back to normal mode; otherwise repeat from 1.
+ *
+ * One line in the log on entering (WARNING) and one on leaving (INFO), and one WARNING if the pending keys overflow.
+ * None holds a key, a value or a password.
+ */
+internal class OutageMode(
+    private val scope: CoroutineScope,
+    private val l2: L2Store,
+    private val bus: InvalidationBus?,
+    /** `prefix:`; the key in Valkey of a pending key is this, its cache, `:` and its text. */
+    private val keyPrefix: String,
+    /** The notice of a pending key, as [InvalidationMessage.encode] gives it. */
+    private val notice: (cache: String, encoded: String) -> String,
+    /** Every cache of the instance, for step 2. */
+    private val caches: () -> List<ManagedCache>,
+    private val checkpoints: Checkpoints,
+    private val logger: System.Logger,
+) {
+    private data class Pending(
+        val cache: String,
+        val encoded: String,
+    )
+
+    private val lock = Any()
+
+    @Volatile private var down = false
+    private val pending = LinkedHashSet<Pending>()
+    private var overflowLogged = false
+
+    /** Whether the instance is in outage mode. Read without the lock: [notePending] checks it again under the lock. */
+    val isDown: Boolean get() = down
+
+    val pendingCount: Int get() = synchronized(lock) { pending.size }
+
+    /** Enters outage mode after a failure of class [reason], or at startup when Valkey did not answer. */
+    fun enter(
+        reason: String,
+        atStartup: Boolean = false,
+    ) {
+        synchronized(lock) { enterLocked(reason, atStartup) }
+    }
+
+    /** An order to L2 about [encoded] of [cache] got no answer: enter outage mode and keep the key as pending. */
+    fun recordFailure(
+        cache: String,
+        encoded: String,
+        reason: String,
+    ) {
+        synchronized(lock) {
+            enterLocked(reason, atStartup = false)
+            addLocked(Pending(cache, encoded))
+        }
+    }
+
+    /**
+     * Keeps [encoded] of [cache] as pending if the instance is still down, and says so. `false` means that the recovery
+     * already switched to normal mode: the caller must go to Valkey instead.
+     */
+    fun notePending(
+        cache: String,
+        encoded: String,
+    ): Boolean =
+        synchronized(lock) {
+            if (!down) return false
+            addLocked(Pending(cache, encoded))
+            true
+        }
+
+    private fun enterLocked(
+        reason: String,
+        atStartup: Boolean,
+    ) {
+        if (down) return
+        down = true
+        val message =
+            if (atStartup) {
+                "Valkey did not answer at startup ($reason): starting in outage mode, with memory only, and trying again " +
+                    "every ${OutageLimits.PROBE_INTERVAL.inWholeSeconds} s. If it never recovers, check host, port, tls " +
+                    "and the ACL permissions of the user"
+            } else {
+                "Valkey did not answer ($reason): entering outage mode, with memory only, and trying again every " +
+                    "${OutageLimits.PROBE_INTERVAL.inWholeSeconds} s"
+            }
+        logger.log(System.Logger.Level.WARNING, message)
+        // Launching only schedules the probe: it runs later, on the dispatcher of the instance, without this lock.
+        scope.launch { probeUntilRecovered() }
+    }
+
+    private fun addLocked(key: Pending) {
+        if (pending.size >= OutageLimits.PENDING_LIMIT && key !in pending) {
+            if (!overflowLogged) {
+                overflowLogged = true
+                logger.log(
+                    System.Logger.Level.WARNING,
+                    "More than ${OutageLimits.PENDING_LIMIT} keys changed during the outage: the later ones are not " +
+                        "tracked, and Valkey may keep their old values until ttl",
+                )
+            }
+            return
+        }
+        pending += key
+    }
+
+    private suspend fun probeUntilRecovered() {
+        while (true) {
+            delay(OutageLimits.PROBE_INTERVAL)
+            try {
+                l2.probe()
+                bus?.subscribe()
+                if (recover()) return
+            } catch (cancelled: CancellationException) {
+                // Only close() cancels this coroutine: the stores translate any other cancellation (GlideErrors).
+                throw cancelled
+            } catch (_: Exception) {
+                // Still down: nothing is logged until it recovers (one line on entering, one on leaving).
+            }
+        }
+    }
+
+    /** Steps 1 to 3; `true` once back in normal mode. Throws while Valkey does not answer, keeping the pending keys. */
+    private suspend fun recover(): Boolean {
+        while (true) {
+            checkpoints.beforeRecoveryStep(RecoveryStep.DELETE_PENDING)
+            val batch = synchronized(lock) { pending.toList().also { pending.clear() } }
+            var done = 0
+            try {
+                for (key in batch) {
+                    deletePending(key)
+                    done++
+                }
+            } catch (failure: Throwable) {
+                synchronized(lock) { batch.subList(done, batch.size).forEach(::addLocked) }
+                throw failure
+            }
+            checkpoints.beforeRecoveryStep(RecoveryStep.BUMP_MARKS)
+            val all = caches()
+            all.forEach { it.bumpAllMarks() }
+            checkpoints.beforeRecoveryStep(RecoveryStep.CLEAR_MEMORY)
+            all.forEach { it.clearAfterOutage() }
+            checkpoints.beforeRecoveryStep(RecoveryStep.SWITCH)
+            synchronized(lock) {
+                if (pending.isEmpty()) {
+                    down = false
+                    overflowLogged = false
+                    logger.log(System.Logger.Level.INFO, "Valkey answers again: the outage mode ended")
+                    return true
+                }
+            }
+        }
+    }
+
+    /** Step 1 for one key: `DEL` in L2, then its notice. Only a Valkey that does not answer stops the recovery. */
+    private suspend fun deletePending(key: Pending) {
+        try {
+            l2.delete("$keyPrefix${key.cache}:${key.encoded}")
+        } catch (failure: L2StoreException) {
+            if (failure.unavailable) throw failure
+            warnRefused("Deleting a key changed during the outage", failure.reason)
+        }
+        if (bus == null) return
+        try {
+            bus.publish(notice(key.cache, key.encoded))
+        } catch (failure: L2StoreException) {
+            if (failure.unavailable) throw failure
+            warnRefused("Publishing the notice of a key changed during the outage", failure.reason)
+        }
+    }
+
+    private fun warnRefused(
+        what: String,
+        reason: String,
+    ) {
+        logger.log(System.Logger.Level.WARNING, "$what failed: $reason")
+    }
 }

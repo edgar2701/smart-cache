@@ -24,8 +24,10 @@ public class CacheOptionsBuilder internal constructor() {
     public var localTtl: Duration? = null
 
     /**
-     * Greater than zero and not above [ttl]. `local` rejects it; `remote` and `tiered` validate it (in `tiered` it
-     * defaults to [localTtl]), but it has no effect until the outage mode arrives.
+     * Greater than zero and not above [ttl]; `local` rejects it. While Valkey does not answer (the outage mode of
+     * [SmartCaches.remote] and [SmartCaches.tiered]), what a `get` loads or a `put` stores stays in memory this long.
+     * In `tiered` it defaults to [localTtl]. In `remote` it has no default: without it, every `get` of the outage asks
+     * the source of truth and nothing is kept in memory.
      */
     public var outageTtl: Duration? = null
 

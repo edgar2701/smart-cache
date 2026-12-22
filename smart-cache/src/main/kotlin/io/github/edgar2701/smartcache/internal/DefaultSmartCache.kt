@@ -16,7 +16,7 @@ import kotlin.time.Duration.Companion.minutes
 
 /**
  * The options of one cache after validation. [localTtl] is set only in `tiered`, the one mode with L1 and L2. [outageTtl]
- * is validated in `remote` and `tiered` and unused until task 6.
+ * is the lifetime in memory of what is stored while Valkey is down (§3.2): always set in `tiered`, optional in `remote`.
  */
 internal class ResolvedOptions(
     val ttl: Duration,
