@@ -3,6 +3,7 @@
 
 package io.github.edgar2701.smartcache.internal
 
+import com.google.protobuf.MessageLite
 import com.google.protobuf.Timestamp
 import io.github.edgar2701.smartcache.UserDto
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -24,6 +25,44 @@ private data class WithNullable(
     @ProtoNumber(1) val id: String,
     @ProtoNumber(2) val note: String?,
 )
+
+@Serializable
+private sealed class Shape {
+    @Serializable
+    class Circle(
+        @ProtoNumber(1) val r: Int,
+    ) : Shape()
+}
+
+@Serializable
+private class ShapeHolder(
+    @ProtoNumber(1) val shape: Shape,
+)
+
+@Serializable
+private class RawNumber(
+    @ProtoNumber(1) val n: Int,
+)
+
+@Serializable
+private class GuardedNumber(
+    @ProtoNumber(1) val n: Int,
+) {
+    init {
+        check(n != -5) { "bad number $n" }
+        if (n == 99) throw TestError()
+    }
+}
+
+private class TestError : Error()
+
+/** A protoc-like class whose getDefaultInstance fails: a real MessageLite subclass that cannot be used. */
+abstract class BrokenMessage : MessageLite {
+    companion object {
+        @JvmStatic
+        fun getDefaultInstance(): BrokenMessage = throw IllegalStateException("boom")
+    }
+}
 
 @Serializable
 private data class ProfileV1(
@@ -163,6 +202,8 @@ class ValueCodecTest {
         e: Throwable,
         bytes: ByteArray,
     ) {
+        assertNull(e.cause, "the cause must never be attached")
+        assertEquals(UnreadableValueException.MESSAGE, e.message)
         var t: Throwable? = e
         while (t != null) {
             val m = t.message.orEmpty()
@@ -211,17 +252,97 @@ class ValueCodecTest {
         assertNoLeak(e, invalid)
     }
 
-    @Test
-    fun `the cause is dropped when its message holds the bytes`() {
-        val bytes = "topsecret".toByteArray()
-        val leaky = RuntimeException("bad input topsecret")
-        assertNull(UnreadableValueException.of(leaky, bytes).cause)
+    // --- Fix round 1: no cause, every RuntimeException is unreadable, rejection at creation ---
+
+    private fun discriminator(name: String): ByteArray {
+        val n = name.toByteArray()
+        return byteArrayOf(0x0A, n.size.toByte()) + n + byteArrayOf(0x12, 0x00)
     }
 
     @Test
-    fun `the cause is kept when its message holds no bytes`() {
-        val bytes = "topsecret".toByteArray()
-        val harmless = RuntimeException("Unexpected end of input")
-        assertSame(harmless, UnreadableValueException.of(harmless, bytes).cause)
+    fun `unknown sealed discriminator raises a fixed exception without cause`() {
+        val bytes = discriminator("LeakyDiscriminatorName")
+        val e = assertThrows<UnreadableValueException> { codec<Shape>().decode(bytes) }
+        assertNoLeak(e, bytes)
+        assertFalse("LeakyDiscriminatorName" in e.message.orEmpty())
+    }
+
+    @Test
+    fun `a failure with a field value in its message raises a fixed exception without cause`() {
+        val bytes = byteArrayOf(0x0A, (2 + 17 + 2).toByte()) + discriminator("FieldValueLeakName")
+        val e = assertThrows<UnreadableValueException> { codec<ShapeHolder>().decode(bytes) }
+        assertNoLeak(e, bytes)
+        assertFalse("FieldValueLeakName" in e.message.orEmpty())
+    }
+
+    @Test
+    fun `truncated protoc payload raises a fixed exception without cause`() {
+        val ts =
+            Timestamp
+                .newBuilder()
+                .setSeconds(1_700_000_000L)
+                .setNanos(123456)
+                .build()
+                .toByteArray()
+        val truncated = ts.copyOf(ts.size - 2)
+        val e = assertThrows<UnreadableValueException> { codec<Timestamp>().decode(truncated) }
+        assertNoLeak(e, truncated)
+    }
+
+    @Test
+    fun `malformed payloads raise UnreadableValueException`() {
+        val payloads =
+            listOf(
+                ByteArray(10) { 0xFF.toByte() },
+                byteArrayOf(0x0A, 0x7F),
+                byteArrayOf(0x0A, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x0F),
+                byteArrayOf(0x0A),
+            )
+        for (bytes in payloads) {
+            assertThrows<UnreadableValueException>(bytes.contentToString()) { codec<UserDto>().decode(bytes) }
+            assertThrows<UnreadableValueException>(bytes.contentToString()) { codec<List<UserDto>>().decode(bytes) }
+        }
+    }
+
+    @Test
+    fun `an exception thrown by an init block is unreadable bytes`() {
+        val bytes = codec<RawNumber>().encode(RawNumber(-5))
+        val e = assertThrows<UnreadableValueException> { codec<GuardedNumber>().decode(bytes) }
+        assertNoLeak(e, bytes)
+        assertFalse("bad number" in e.message.orEmpty())
+    }
+
+    @Test
+    fun `an Error during decode is rethrown untouched`() {
+        val bytes = codec<RawNumber>().encode(RawNumber(99))
+        assertThrows<TestError> { codec<GuardedNumber>().decode(bytes) }
+    }
+
+    @Test
+    fun `rejects Set of Serializable class`() = assertRejected(typeOf<Set<UserDto>>(), "Set")
+
+    @Test
+    fun `rejects ArrayList of Serializable class`() = assertRejected(typeOf<ArrayList<UserDto>>(), "ArrayList")
+
+    @Test
+    fun `rejects List with nullable elements`() = assertRejected(typeOf<List<UserDto?>>(), "UserDto")
+
+    @Test
+    fun `rejects List of List`() = assertRejected(typeOf<List<List<UserDto>>>(), "List")
+
+    @Test
+    fun `rejects List of String`() = assertRejected(typeOf<List<String>>(), "String")
+
+    @Test
+    fun `rejects List of Map`() = assertRejected(typeOf<List<Map<String, String>>>(), "Map")
+
+    @Test
+    fun `rejects a nullable Serializable class`() = assertRejected(typeOf<UserDto?>(), "UserDto")
+
+    @Test
+    fun `a MessageLite class that cannot be used is rejected naming the class and keeping the cause`() {
+        val e = assertThrows<IllegalArgumentException> { valueCodecFor<Any>(typeOf<BrokenMessage>()) }
+        assertTrue("BrokenMessage" in e.message.orEmpty(), e.message)
+        assertTrue(e.cause != null)
     }
 }
