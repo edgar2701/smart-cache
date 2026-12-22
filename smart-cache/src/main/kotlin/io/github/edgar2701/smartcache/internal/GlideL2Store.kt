@@ -43,6 +43,8 @@ internal class GlideConnection internal constructor(
     val receiver: GlideInvalidationBus.Receiver?,
     private val seeds: SeedCheck,
     initial: BaseClient?,
+    /** Creates the cluster client on recovery; tests replace it. */
+    private val connector: () -> BaseClient = { GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver) },
 ) {
     @Volatile private var client: BaseClient? = initial
 
@@ -88,7 +90,7 @@ internal class GlideConnection internal constructor(
             if (!seeds.anyAnswers()) throw L2StoreException("ConnectException", unavailable = true)
             val created =
                 try {
-                    withContext(Dispatchers.IO) { GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver) }
+                    withContext(Dispatchers.IO) { connector() }
                 } catch (failure: L2StoreException) {
                     throw L2StoreException(failure.reason, unavailable = true)
                 }

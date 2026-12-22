@@ -3,6 +3,7 @@ package io.github.edgar2701.smartcache
 
 import io.github.edgar2701.smartcache.internal.Checkpoints
 import io.github.edgar2701.smartcache.internal.RecoveryStep
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -453,4 +454,173 @@ class OutageTieredTest {
             assertEquals(listOf("1"), seen)
             caches.close()
         }
+
+    // Fix round 1, H1: a probe that fails for any reason other than "Valkey does not answer" is logged, and the probe
+    // never dies. Every test of this round closes in `use`: an instance left open keeps its probe looping in virtual time.
+
+    @Test
+    fun `a probe that Valkey refuses is logged once with its class name, and the instance keeps probing`() =
+        runTest {
+            val env = Env()
+            open(env).use { caches ->
+                val users = caches.users(CountingSource())
+                env.l2.goDown()
+                users.get(1)
+                env.l2.failAll(L2Op.PROBE, InMemoryL2Store.rejected("RequestException"))
+
+                repeat(3) { step(5.seconds) }
+
+                assertTrue(caches.isInOutage())
+                assertEquals(3, env.l2.events.count { it == "PROBE" })
+                val refused = env.logger.messages.filter { it.startsWith("WARNING") && "RequestException" in it }
+                assertEquals(1, refused.size, env.logger.messages.toString())
+                env.l2.recover()
+                step(5.seconds)
+                assertFalse(caches.isInOutage())
+            }
+        }
+
+    @Test
+    fun `a subscription that Valkey refuses during the recovery is logged once`() =
+        runTest {
+            val env = Env()
+            env.l2.goDown()
+            open(env, startDown = "TimeoutException").use { caches ->
+                env.l2.recover()
+                env.hub.subscribeFailure = InMemoryL2Store.rejected("RequestException")
+
+                repeat(2) { step(5.seconds) }
+
+                assertTrue(caches.isInOutage())
+                val refused = env.logger.messages.count { it.startsWith("WARNING") && "RequestException" in it }
+                assertEquals(1, refused, env.logger.messages.toString())
+                env.hub.subscribeFailure = null
+                step(5.seconds)
+                assertFalse(caches.isInOutage())
+            }
+        }
+
+    @Test
+    fun `an unexpected exception of the probe is logged with its class name only`() =
+        runTest {
+            val env = Env()
+            open(env).use { caches ->
+                val users = caches.users(CountingSource())
+                env.l2.goDown()
+                users.get(1)
+                env.l2.failAll(L2Op.PROBE, IllegalStateException("password=hunter2 key=app:users:1"))
+
+                step(5.seconds)
+
+                assertTrue(
+                    env.logger.messages.any { it.startsWith("WARNING") && "IllegalStateException" in it },
+                    env.logger.messages.toString(),
+                )
+                assertFalse(env.logger.text().contains("hunter2"), env.logger.text())
+                assertFalse(env.logger.text().contains("app:users"), env.logger.text())
+            }
+        }
+
+    @Test
+    fun `an Error in the probe does not stop it`() =
+        runTest {
+            val env = Env()
+            open(env).use { caches ->
+                val users = caches.users(CountingSource())
+                env.l2.goDown()
+                users.get(1)
+                env.l2.failAll(L2Op.PROBE, NotImplementedError("boom"))
+
+                repeat(2) { step(5.seconds) }
+
+                assertEquals(2, env.l2.events.count { it == "PROBE" }, "the probe ran again after the Error")
+                assertTrue(
+                    env.logger.messages.any { it.startsWith("WARNING") && "NotImplementedError" in it },
+                    env.logger.messages.toString(),
+                )
+                env.l2.recover()
+                step(5.seconds)
+                assertFalse(caches.isInOutage())
+            }
+        }
+
+    // Fix round 1, I1: the marks are bumped before the memory is emptied.
+
+    @ParameterizedTest
+    @EnumSource(RecoveryStep::class)
+    internal fun `a load of the outage held before its store and released at each step of the recovery leaves nothing in memory`(
+        at: RecoveryStep,
+    ) = runTest {
+        val env = Env()
+        val gate = Gate()
+        lateinit var loading: Deferred<Result<UserDto?>>
+        val checkpoints =
+            Checkpoints(
+                beforeLocalStore = { if (it == "1") gate.pass() },
+                beforeRecoveryStep = { step ->
+                    if (step == at) {
+                        gate.release.complete(Unit)
+                        loading.await()
+                    }
+                },
+            )
+        open(env, checkpoints).use { caches ->
+            val users = caches.users(CountingSource())
+            env.l2.goDown()
+            users.get(9)
+            loading = async { runCatching { users.get(1) } }
+            gate.reached.await()
+            env.l2.recover()
+
+            step(5.seconds)
+
+            assertFalse(caches.isInOutage())
+            assertTrue(loading.isCompleted)
+            assertEquals(UserDto("1", "name-1"), loading.await().getOrThrow())
+            assertEquals(0L, caches.localEntryCount("users"), "the load of the outage kept its value after the recovery")
+        }
+    }
+
+    // Fix round 1, I2: a put or an invalidate that read "down", and then finds the recovery finished, goes to Valkey.
+
+    private suspend fun TestScope.recoveredBetweenCheckAndNote(
+        operation: suspend (SmartCache<Long, UserDto>) -> Unit,
+        expected: List<String>,
+    ) {
+        val env = Env()
+        val gate = Gate()
+        open(env, Checkpoints(beforeNotePending = { if (it == "5") gate.pass() })).use { caches ->
+            val users = caches.users(CountingSource())
+            env.l2.goDown()
+            users.get(9)
+            val running = async { runCatching { operation(users) } }
+            runCurrent()
+            try {
+                assertTrue(gate.reached.isCompleted, "the operation did not reach the checkpoint")
+                env.l2.recover()
+                step(5.seconds)
+                assertFalse(caches.isInOutage())
+                val from = env.l2.events.size
+
+                gate.release.complete(Unit)
+                runCurrent()
+
+                assertTrue(running.isCompleted)
+                running.await().getOrThrow()
+                assertEquals(expected, env.l2.events.drop(from))
+                assertEquals(0, caches.pendingCount())
+            } finally {
+                gate.release.complete(Unit)
+                running.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `an invalidate that finds the recovery finished before noting its key deletes it and publishes`() =
+        runTest { recoveredBetweenCheckAndNote({ it.invalidate(5) }, listOf("DEL app:users:5", "PUBLISH app:inv")) }
+
+    @Test
+    fun `a put that finds the recovery finished before noting its key writes it and publishes`() =
+        runTest { recoveredBetweenCheckAndNote({ it.put(5, UserDto("5", "put")) }, listOf("SET app:users:5", "PUBLISH app:inv")) }
 }
