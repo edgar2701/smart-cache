@@ -180,7 +180,7 @@ aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 | No se puede publicar el aviso | Aviso en el log; la operación termina bien |
 | El valor no se puede codificar | Tras una carga: se devuelve sin guardarlo, con aviso en el log. En `put`: `SmartCacheException` |
 | Bytes ilegibles en L2 | Se trata como ausente y se sobrescribe |
-| La fuente lanza o vence `loadTimeout` (cuenta solo la llamada a la fuente) | La excepción (`LoadTimeoutException` si venció) llega a todos los que esperan. Si lanza, no se guarda nada. Si vence justo cuando la fuente responde, la carga puede haber pasado ya la comprobación de la marca y enviar su `SET NX` a L2 con el valor recién leído; L1 no guarda nada (la marca cambió bajo su cerrojo). No deja datos viejos |
+| La fuente lanza o vence `loadTimeout` (cuenta solo la llamada a la fuente) | La excepción (`LoadTimeoutException` si venció) llega a todos los que esperan. Si lanza, no se guarda nada. Si vence justo cuando la fuente responde, la carga puede haber pasado ya la comprobación de la marca y enviar su `SET NX` a L2 (sin `NX` si los bytes eran ilegibles) con el valor recién leído, y L1 puede guardarlo o no según quién gane el empate. En ambos casos es el valor recién leído de la fuente: no deja datos viejos |
 | La fuente lanza `CancellationException` que no viene de `close()` ni de `loadTimeout`, también si la fuente cancela su propia carga | Llega a todos los que esperan como una misma `SmartCacheException`, con la original como causa; no se guarda nada. Si se cancela quien espera, recibe su propia `CancellationException`, sin envolver, y la carga sigue |
 
 Log con `System.Logger` (sin dependencias). Nunca incluye claves, valores ni contraseñas.
@@ -214,7 +214,7 @@ Lo que ya estaba en L1 conserva su `localTtl`. Mientras dura la caída no hay av
 - Tras un cambio hecho con Valkey caído, L2 conserva el valor viejo hasta que la instancia que hizo el cambio se recupera (unos 5 s después de volver Valkey), o hasta `ttl` si esa instancia se reinició antes.
 - La pérdida de avisos es real: en una reconexión de GLIDE se midieron unos 3 s sin entregas.
 - Un cambio hecho **sin pasar por `write` ni `invalidate`** (otra aplicación, o la propia API externa) no se detecta: se ve cuando vence el TTL, como mucho `ttl` + `localTtl`. Con APIs externas, `ttl` es el retraso que el servicio acepta.
-- **Un `put` puede perderse** si en L2 había bytes ilegibles: la carga que los encontró hace `SET` sin `NX` y, si su `SET` llega después del del `put` (de otra instancia, o de la misma si la carga ya había comprobado su marca), L2 guarda el valor que la carga leyó de la fuente en lugar del del `put`, hasta `ttl`. En `tiered`, la instancia de esa carga no lo conserva en L1 (si es la del `put`, su marca cambió; si es otra, el aviso del `put` lo borra, salvo que se pierda); las demás instancias pueden leerlo de L2 y servirlo de L1, en total hasta `ttl` + `localTtl`. Lo fijan pruebas de regresión en `remote` y `tiered`.
+- **Un `put` puede perderse** si en L2 había bytes ilegibles: la carga que los encontró hace `SET` sin `NX` y, si su `SET` llega después del del `put` (de otra instancia, o de la misma si la carga ya había comprobado su marca), L2 guarda el valor que la carga leyó de la fuente en lugar del del `put`, hasta `ttl`. En `tiered`, esa carga no lo deja en L1 (si es de la instancia del `put`, su marca cambió; si es de otra, el aviso del `put` lo borra, salvo que se pierda), pero cualquier instancia, también la de la carga y la del `put`, puede leerlo después de L2 y servirlo de L1: en total, hasta `ttl` + `localTtl`. Lo fijan pruebas de regresión en `remote` y `tiered`.
 - Si se usa `invalidate` directamente, debe llamarse **después** de confirmar el cambio en la fuente.
 - Si el dato no admite estas ventanas, esta librería no es la adecuada para él.
 
@@ -224,7 +224,7 @@ Además de las ventanas de §3.3, vienen del plan anterior y siguen vigentes:
 
 - **Seguridad de Valkey:** los valores se guardan en claro, y quien pueda escribir en las claves o en el canal de este `prefix` puede falsear datos o avisos. Se limita con TLS y permisos (ACL) por servicio, a cargo de quien opera Valkey.
 - **Cambio de servidor primario en Valkey:** puede perderse el último borrado, y el valor viejo reaparece hasta `ttl`.
-- **Texto con caracteres UTF-16 sueltos:** protobuf los guarda como `?`.
+- **Valores con caracteres UTF-16 sueltos:** protobuf los guarda como `?`. Solo afecta a los valores: las claves con un *surrogate* suelto se rechazan (§2).
 - **Sin revisión externa del código:** hay un solo mantenedor.
 
 ## 4. Decisiones
