@@ -446,7 +446,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Comportamiento provisional hasta la tarea 6: si Valkey falla al arrancar, se lanza `SmartCacheException`; si falla al leer o al guardar una carga, se usa la fuente; si falla en `put`, `invalidate` o `write`, se lanza `SmartCacheException` después de intentarlo.
 - Un tipo no admitido por §2.1 se rechaza al crear la caché.
 - El códec de valores se construye una vez por caché, al crearla, no en cada operación.
-- Los valores `ByteArray` no se copian: o se copian en `put` y al leer de L2, o el KDoc dice que no deben modificarse. Se decide en esta tarea.
+- Los `ByteArray` no se copian: la KDoc documenta que no deben modificarse después de `put` ni tras leerlos.
 - `valkeyTest`: tarea de Gradle con su propio *source set*, fuera de `check`. Usa Docker con la imagen oficial `valkey/valkey` 9.2.1, fijada por *digest*, y llama a la orden `docker` desde un ayudante de pruebas, sin dependencias nuevas.
 - El ayudante arranca un servidor solo o un cluster de tres primarios, y sabe pararlo y volver a arrancarlo con los mismos datos (`appendonly yes`), en el mismo puerto o en otro libre. Publica solo en puertos libres de `127.0.0.1`. El cluster va en un único contenedor, con los mismos puertos dentro y fuera, para que las direcciones que anuncian los nodos sirvan desde la máquina.
 - Los contenedores llevan una etiqueta propia de la ejecución y se borran siempre, también si la prueba falla. No se toca ningún otro contenedor, imagen ni volumen.
