@@ -61,7 +61,7 @@ internal class Checkpoints(
     val afterSource: suspend (key: String) -> Unit = {},
     /** In `guardarEnL1`, after the first mark check and before storing. */
     val beforeStore: suspend (key: String) -> Unit = {},
-    /** In `guardarEnL1`, after storing and before the second mark check. */
+    /** In `guardarEnL1`, after storing and after the lock of the mark is released. */
     val afterStore: suspend (key: String) -> Unit = {},
     /**
      * In `guardarEnL1`, inside the lock of the mark, after the check and before the store. Not `suspend`: nothing may

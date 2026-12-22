@@ -12,12 +12,12 @@ public interface SmartCache<K : Any, V : Any> {
      * Returns the cached value, loading it from the source of truth when it is not cached.
      *
      * Concurrent calls for the same key share a single load. A `null` from the source is returned and not
-     * stored. If the source throws, every caller waiting on that load gets the same exception, unwrapped; if the
-     * load exceeds `loadTimeout` they get a [LoadTimeoutException]. Nothing is stored in either case.
-     * A `CancellationException` thrown by the source (a `withTimeout` inside it, say) is the one error that arrives
-     * wrapped: callers get the same [SmartCacheException], with that exception as its `cause`, so that they do not
-     * take it for a cancellation of their own. Cancelling one caller throws its own `CancellationException`, unwrapped,
-     * and does not cancel the load.
+     * stored. If the source throws, every caller waiting on that load gets the same exception the source threw,
+     * unwrapped; if the load exceeds `loadTimeout` they get a [LoadTimeoutException]. Nothing is stored in either
+     * case. A `CancellationException` thrown by the source (a `withTimeout` inside it, or a cancel of the load's own
+     * job) is the one exception that arrives wrapped: callers get the same [SmartCacheException], with that exception
+     * as its `cause`, so that they do not take it for a cancellation of their own. Cancelling one caller throws its
+     * own `CancellationException`, unwrapped, and does not cancel the load.
      */
     public suspend fun get(key: K): V?
 

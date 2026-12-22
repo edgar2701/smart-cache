@@ -15,6 +15,9 @@ import kotlin.reflect.typeOf
 
 /**
  * Factory and owner of the caches of one application. Create it with [local] and close it with [close].
+ *
+ * Each instance owns one daemon thread, `smart-cache-timer`, that enforces `loadTimeout`. Only [close] stops it: an
+ * instance that is never closed keeps that thread alive until the JVM exits.
  */
 public class SmartCaches internal constructor(
     private val runtime: CacheRuntime,
@@ -78,7 +81,10 @@ public class SmartCaches internal constructor(
         encodedKey: String,
     ): Boolean = synchronized(lock) { caches[name] }?.hasThreadWaitingForMark(encodedKey) ?: false
 
-    /** Releases everything and cancels the loads in flight. Calling it again has no effect. */
+    /**
+     * Releases everything, cancels the loads in flight and stops the `smart-cache-timer` thread of this instance.
+     * Without it that daemon thread stays alive until the JVM exits. Calling it again has no effect.
+     */
     override fun close() {
         val toClear =
             synchronized(lock) {

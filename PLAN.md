@@ -202,7 +202,7 @@ Lo que ya estaba en L1 conserva su `localTtl`. Mientras dura la caída no hay av
 **Recuperación**, en este orden:
 
 1. Borrar de L2 las claves pendientes y publicar sus avisos. Se borran, no se reescriben: otra instancia pudo cambiar el dato después, y la siguiente lectura trae el valor bueno de la fuente.
-2. Incrementar todos los `marks` y después vaciar la memoria, para que una carga iniciada durante la caída no guarde nada.
+2. Incrementar todos los `marks`, cada uno bajo el cerrojo de su marca, y después vaciar la memoria, para que una carga iniciada durante la caída no guarde nada.
 3. Volver al modo normal, solo si no han entrado claves pendientes nuevas; si las hay, repetir desde 1. Comprobar que no quedan y cambiar de modo es una sola operación bajo el mismo cerrojo que usa quien anota. Si algo falla, se sigue en modo caído y se conservan las pendientes.
 
 **Límites de las claves pendientes.** Viven en memoria, hasta 100 000 por instancia. Si la instancia se reinicia durante la caída, o supera ese número (se avisa en el log), L2 puede conservar el valor viejo hasta `ttl`.
@@ -496,7 +496,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Un `put`, `invalidate` o `write` cuya orden a L2 vence queda pendiente: pudo aplicarse o no.
 - Arranque con Valkey parado: se entra en modo caído y se sigue intentando conectar. Una contraseña o configuración errónea lanza. Comprobar que GLIDE los distingue; si no, parar y consultar a Edgar.
 - Un único aviso en el log al entrar y otro al salir.
-- Todo incremento de `marks`, también el de la recuperación, se hace bajo el cerrojo de su marca y antes de vaciar L1 o a la vez, nunca después: si no, una carga de la caída que compruebe su marca aún sin cambiar guarda entre el vaciado y el incremento, y su valor sobrevive.
+- Todo incremento de `marks`, también el de la recuperación, se hace bajo el cerrojo de su marca. En la recuperación: incrementar todos los `marks`, cada uno bajo el cerrojo de su marca, y después vaciar la memoria. Al revés, una carga de la caída que compruebe su marca aún sin cambiar guarda entre el vaciado y el incremento, y su valor sobrevive.
 
 **Pruebas**
 - Con dobles y tiempo virtual: `tiered` lee y escribe en memoria, y vence en `outageTtl`. Lo que ya estaba en L1 conserva `localTtl`.
@@ -565,6 +565,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Comparación breve con JetCache, Redisson y la caché de cliente de GLIDE. Cada dato se comprueba en su documentación oficial ese día y la enlaza. Los dominios nuevos se añaden a `allowed-doc-hosts.txt`.
 - Los ejemplos viven en `src/test` como pruebas; una comprobación asegura que el texto del README coincide con ellos.
 - Decir que `kotlinx-serialization-protobuf` es experimental según su documentación.
+- Avisar de que las cargas corren por defecto en `Dispatchers.Default`: una fuente que bloquea (JDBC, un cliente HTTP bloqueante) ocupa sus hilos. Hay que envolverla en `withContext(Dispatchers.IO)` o usar un cliente no bloqueante. `loadTimeout` libera la clave igualmente, porque su temporizador corre en un hilo propio.
 
 **Terminada cuando** los ejemplos se ejecutan en `./gradlew build` y pasan `check-oss-docs.sh` y las pruebas de `build-logic`.
 

@@ -24,7 +24,7 @@ import kotlin.time.Duration
  * deadline runs on [timerDispatcher] and only completes waiters and frees the key: it never calls the source or blocks.
  *
  * A [CancellationException] that the load throws while neither `close()` nor the deadline cancelled it comes from the
- * source itself. The waiters receive [sourceCancelledError] instead, with the original as its cause: a waiter that
+ * source itself, even when the source cancelled the load's own job. The waiters receive [sourceCancelledError] instead, with the original as its cause: a waiter that
  * rethrew a cancellation it did not suffer would stop as if it had been cancelled. A waiter whose own coroutine is
  * cancelled still gets its own cancellation, from `await`, and that changes nothing for the load or the others.
  */
@@ -52,6 +52,9 @@ internal class SingleFlight(
     }
 
     private val flights = ConcurrentHashMap<String, Flight>()
+
+    /** Whether [scope], shared by every load, was cancelled: only `close()` does that. Not the scope of one load. */
+    private val cacheClosed: Boolean get() = !scope.isActive
 
     /** Number of loads in flight. */
     val size: Int get() = flights.size
@@ -88,14 +91,15 @@ internal class SingleFlight(
                             when {
                                 failure !is CancellationException -> failure
 
-                                // Cancellation of the scope is `close()`: waiters must not mistake it for their own.
-                                !scope.isActive -> closedError()
+                                // The library cancelled every load: `close()`. Waiters must not mistake it for their own.
+                                cacheClosed -> closedError()
 
-                                // The timer cancelled this load and has already answered its waiters.
-                                !isActive -> failure
+                                // The library cancelled this load: the timer of `loadTimeout`, which completed the flight
+                                // before cancelling it. `finish` below keeps that answer and discards this one.
+                                flight.outcome.isCompleted -> failure
 
-                                // Nobody cancelled the load: it is the source's own (a `withTimeout` inside it, say).
-                                // Thrown as is, each waiter would take it for a cancellation of its own coroutine.
+                                // The library did not cancel the load: the source did (a `withTimeout` inside it, or a
+                                // cancel of its own job). Thrown as is, each waiter would take it for its own cancellation.
                                 else -> sourceCancelledError(failure)
                             },
                         )
