@@ -150,6 +150,7 @@ internal class DefaultSmartCache<K : Any, V : Any>(
 
     /** Invalidates every key even if `NonCancellable` code fails; returns the first failure, with the rest suppressed. */
     private suspend fun invalidateAll(encoded: List<String>): Throwable? =
+        // Caller's dispatcher kept: invalidation completes and `write` returns its result; a new dispatcher would not.
         withContext(NonCancellable) {
             var failure: Throwable? = null
             for (key in encoded) {
