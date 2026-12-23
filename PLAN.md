@@ -130,14 +130,14 @@ Para Java (tarea 7), con `CompletableFuture`:
 ```kotlin
 public interface SmartCachesAsync : AutoCloseable {
     public fun <K : Any, V : Any> cache(name: String, keyType: Class<K>, valueType: Class<V>,
-        source: Function<K, CompletionStage<V?>>, options: CacheOptions): SmartCacheAsync<K, V>
-    // y una sobrecarga con `key: Function<K, String>` después de `valueType`
+        source: Function<in K, out CompletionStage<out V?>>, options: CacheOptions): SmartCacheAsync<K, V>
+    // y una sobrecarga con `key: Function<in K, String>` después de `valueType`
 }
 
 public interface SmartCacheAsync<K : Any, V : Any> {
     public fun get(key: K): CompletableFuture<V?>
-    public fun <R> write(key: K, block: Supplier<CompletionStage<R>>): CompletableFuture<R>
-    public fun <R> writeAll(keys: Collection<K>, block: Supplier<CompletionStage<R>>): CompletableFuture<R>
+    public fun <R> write(key: K, block: Supplier<out CompletionStage<out R>>): CompletableFuture<R>
+    public fun <R> writeAll(keys: Collection<K>, block: Supplier<out CompletionStage<out R>>): CompletableFuture<R>
     public fun invalidate(key: K): CompletableFuture<Void>
     public fun put(key: K, value: V): CompletableFuture<Void>
 }
@@ -603,6 +603,10 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Con un primario de cluster caído, la instancia puede alternar entre modo normal y caído cada 5 s: vacía L1 en cada vuelta y escribe dos líneas de log por vuelta (§3.2).
 - Durante el reinicio normal de un cluster arrancado caído puede salir una vez el `WARNING` de «no es una caída, revisa credenciales y configuración», si una semilla acepta TCP antes de que el cluster esté listo. La instancia sigue reintentando.
 - Los permisos ACL que pide §2.
+- Sección Java del README:
+  - Desde Java, `source` y el bloque de `write` corren en hilos de la librería (`Dispatchers.Default`) y no deben bloquear; el trabajo bloqueante va en un *executor* propio.
+  - Con `-ea`, el error puede llegar como una copia de la misma clase cuya causa es la original: comparar por tipo o recorrer las causas.
+  - Cancelar el futuro de `write`/`writeAll` lo cancela en el acto para quien llama, pero la invalidación ocurre cuando termina la etapa del consumidor; si esa etapa no termina nunca, no se invalida. `close()` con una etapa pendiente puede no enviar el `DEL` (L2 conserva el valor hasta `ttl`).
 - Corregir la KDoc de `maxEntries` en `CacheOptionsBuilder.kt` («`remote` keeps no entries in memory» ya no es cierto con `outageTtl`) y el comentario de `GlideErrors.kt` que cita el informe de la tarea 6, que no está versionado.
 
 **Terminada cuando** los ejemplos se ejecutan en `./gradlew build` y pasan `check-oss-docs.sh` y las pruebas de `build-logic`.
