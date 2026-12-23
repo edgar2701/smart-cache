@@ -2,7 +2,9 @@
 package io.github.edgar2701.smartcache
 
 import io.github.edgar2701.smartcache.internal.L2StoreException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -129,6 +131,74 @@ class OrderDeliveryTest {
 
                 assertFalse(env.caches.isInOutage())
                 assertEquals(3, env.hub.published.size - before)
+            }
+        }
+
+    @Test
+    fun `a cancelled put whose SET gets no answer later does not bring its value back over an invalidation`() =
+        runTest {
+            val l2 = InMemoryL2Store()
+            val answer = CompletableDeferred<Unit>()
+            var held = false
+            l2.hook = { op, _ ->
+                if (op == L2Op.SET && !held) {
+                    held = true
+                    answer.await()
+                    throw InMemoryL2Store.unavailable()
+                }
+            }
+            var current = "v1"
+            val caches = tieredCaches(l2, InMemoryBusHub().bus(), logger = CapturingLogger())
+            val users = caches.cache<Long, UserDto>("users", source = { id -> UserDto("$id", current) }) { ttl = 10.minutes }
+            caches.use {
+                val put = async { users.put(1, UserDto("1", "v1")) }
+                runCurrent()
+                put.cancel()
+                runCurrent()
+                // The outage starts, the source changes and the key is invalidated.
+                l2.failAll(L2Op.PROBE)
+                l2.failAll(L2Op.GET)
+                users.get(99)
+                current = "v2"
+                users.invalidate(1)
+                assertEquals("v2", users.get(1)?.name)
+
+                answer.complete(Unit)
+                runCurrent()
+
+                assertEquals("v2", users.get(1)?.name)
+            }
+        }
+
+    @Test
+    fun `an order that fails after its caller stopped waiting logs one warning with class names only`() =
+        runTest {
+            for ((thrown, name) in listOf<Pair<Throwable, String>>(
+                InMemoryL2Store.rejected("RequestException") to "RequestException",
+                AssertionError("app:users:1") to "AssertionError",
+            )) {
+                val env = Env(this)
+                val answer = CompletableDeferred<Unit>()
+                env.l2.hook = { op, _ ->
+                    if (op == L2Op.DELETE) {
+                        answer.await()
+                        throw thrown
+                    }
+                }
+                env.caches.use {
+                    val invalidation = async { env.users.invalidate(1) }
+                    runCurrent()
+                    invalidation.cancel()
+                    runCurrent()
+                    assertEquals(emptyList<String>(), env.warnings)
+
+                    answer.complete(Unit)
+                    runCurrent()
+
+                    assertEquals(1, env.warnings.size, env.logger.text())
+                    assertTrue(name in env.warnings.single(), env.warnings.single())
+                    assertFalse("users" in env.warnings.single(), env.warnings.single())
+                }
             }
         }
 

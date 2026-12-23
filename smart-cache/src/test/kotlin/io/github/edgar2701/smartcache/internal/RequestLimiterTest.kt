@@ -7,6 +7,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -16,6 +17,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * The limit of requests of task 9.1: a turn lasts as long as GLIDE counts the request, which is until the future it
@@ -237,4 +242,69 @@ class RequestLimiterTest {
             val late = runCatching { withContext(RecoveryTraffic) { limiter.send(sent::request) } }
             assertEquals("ClosingException", (late.exceptionOrNull() as L2StoreException).reason)
         }
+
+    /**
+     * A limit of two with both turns taken and `SET` in line; the thread that serves it stops inside it, before it is
+     * sent. [meanwhile] runs then, and the answer is the order in which the requests of the line were sent.
+     */
+    private fun sentWhileOneIsBeingSent(meanwhile: (RequestLimiter, CompletableFuture<String>, (String) -> Unit) -> Unit): List<String> {
+        val limiter = RequestLimiter(2)
+        val first = CompletableFuture<String>()
+        val second = CompletableFuture<String>()
+        val sent = CopyOnWriteArrayList<String>()
+        val inside = CountDownLatch(1)
+        val goOn = CountDownLatch(1)
+        val note: (String) -> Unit = { sent += it }
+        runBlocking {
+            limiter.send { first }
+            limiter.send { second }
+            limiter.send {
+                inside.countDown()
+                goOn.await(10, TimeUnit.SECONDS)
+                note("SET")
+                CompletableFuture<String>()
+            }
+        }
+        val server = thread { first.complete("") }
+        assertTrue(inside.await(10, TimeUnit.SECONDS))
+        try {
+            meanwhile(limiter, second, note)
+        } finally {
+            goOn.countDown()
+            server.join(10_000)
+        }
+        return sent.toList()
+    }
+
+    @Test
+    fun `a request in line is not sent before the one ahead of it, whoever frees the turn`() {
+        val order =
+            sentWhileOneIsBeingSent { limiter, second, note ->
+                runBlocking {
+                    limiter.send {
+                        note("DEL")
+                        CompletableFuture<String>()
+                    }
+                }
+                thread { second.complete("") }.join(10_000)
+            }
+
+        assertEquals(listOf("SET", "DEL"), order)
+    }
+
+    @Test
+    fun `a new request is not sent before one that is leaving the line`() {
+        val order =
+            sentWhileOneIsBeingSent { limiter, second, note ->
+                thread { second.complete("") }.join(10_000)
+                runBlocking {
+                    limiter.send {
+                        note("DEL")
+                        CompletableFuture<String>()
+                    }
+                }
+            }
+
+        assertEquals(listOf("SET", "DEL"), order)
+    }
 }

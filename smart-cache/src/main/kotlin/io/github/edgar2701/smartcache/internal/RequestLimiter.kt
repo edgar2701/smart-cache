@@ -48,10 +48,13 @@ internal object RecoveryTraffic : CoroutineContext.Element, CoroutineContext.Key
 internal class RequestLimiter(
     maxRequests: Int = MAX_REQUESTS,
 ) {
-    /** Guards [free], [line] and the change of [closed]. Nothing is sent or completed while it is held. */
+    /** Guards [free], [line], [serving] and the change of [closed]. Nothing is sent or completed while it is held. */
     private val lock = Any()
     private var free = maxRequests
     private val line = ArrayDeque<Waiting<*>>()
+
+    /** Whether a thread is sending what was in line; only one does at a time, so the line is sent in its order. */
+    private var serving = false
 
     @Volatile var gate: OutageGate = OutageGate.None
 
@@ -71,7 +74,7 @@ internal class RequestLimiter(
         val waits =
             synchronized(lock) {
                 if (closed) throw closedFailure()
-                val full = free == 0 || line.isNotEmpty()
+                val full = free == 0 || line.isNotEmpty() || serving
                 if (full) line.addLast(Waiting(request, outcome)) else free--
                 full
             }
@@ -114,25 +117,36 @@ internal class RequestLimiter(
     }
 
     /**
-     * Gives a turn back and serves the line. A loop, and not one call inside another, for the requests that are over at
-     * once (refused, or a future complete on return): a long line of them must not overflow the stack.
+     * Gives a turn back and serves the line, unless another call is already doing it: that one takes the turn too. A
+     * loop, and not one call inside another, for the requests that are over at once (refused, or a future complete on
+     * return): a long line of them must not overflow the stack.
      */
     private fun release() {
-        synchronized(lock) { free++ }
-        if (serving.get() == true) return
-        serving.set(true)
+        synchronized(lock) {
+            free++
+            if (serving) return
+            serving = true
+        }
+        var done = false
         try {
             while (true) {
-                val next = synchronized(lock) { if (free > 0) line.removeFirstOrNull()?.also { free-- } else null } ?: return
+                val next =
+                    synchronized(lock) {
+                        val waiting = if (free > 0) line.removeFirstOrNull() else null
+                        if (waiting == null) {
+                            serving = false
+                            done = true
+                        } else {
+                            free--
+                        }
+                        waiting
+                    } ?: return
                 serve(next)
             }
         } finally {
-            serving.set(false)
+            if (!done) synchronized(lock) { serving = false }
         }
     }
-
-    /** Whether this thread is already in the loop of [release]. */
-    private val serving = ThreadLocal<Boolean>()
 
     private fun <T> serve(waiting: Waiting<T>) {
         var started = false

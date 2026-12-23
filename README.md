@@ -404,7 +404,7 @@ It is always bounded, but the windows are real:
 ## Security and logging
 
 - TLS is on by default. **`tls = false` with a password sends the password in clear text**: use it only on a trusted local network.
-- The library logs through `System.Logger` (name `io.github.edgar2701.smartcache`). Its logs and exceptions never hold keys, values or passwords.
+- The library logs through `System.Logger` (name `io.github.edgar2701.smartcache`). Its logs and exceptions never hold keys, values or passwords. Some lines are written on GLIDE's threads: the handler behind your `System.Logger` **must not block**, or it delays the requests to Valkey.
 - GLIDE has its own **native logger, which writes to standard output and can show addresses**. The library does not change it; you configure it with `glide.api.logging.Logger` (to call it, add `io.valkey:valkey-glide:2.6.0`, the version this library uses, to your compile dependencies). The check that the password does not leak covers GLIDE's default log level: if you turn on its debug or trace log, that is your responsibility.
 
 <!-- example: GlideLogging.kt -->

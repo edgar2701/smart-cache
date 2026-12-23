@@ -8,8 +8,10 @@ import io.github.edgar2701.smartcache.ValkeyConfig
 import io.github.edgar2701.smartcache.internal.CacheRuntime
 import io.github.edgar2701.smartcache.internal.Checkpoints
 import io.github.edgar2701.smartcache.internal.GlideConnection
+import io.github.edgar2701.smartcache.internal.GlideInvalidationBus
 import io.github.edgar2701.smartcache.internal.GlideL2Store
 import io.github.edgar2701.smartcache.internal.L2StoreException
+import io.github.edgar2701.smartcache.internal.OutageGate
 import io.github.edgar2701.smartcache.internal.RequestLimiter
 import io.github.edgar2701.smartcache.internal.SeedCheck
 import kotlinx.coroutines.CoroutineStart
@@ -25,6 +27,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -309,6 +312,77 @@ class LoadValkeyTest {
         }
     }
 
+    private val tenKeys = (1..10).map { "k$it" }
+
+    private suspend fun SmartCache<String, String>.writeTenKeys(block: suspend () -> Unit) {
+        write(tenKeys.first(), *tenKeys.drop(1).toTypedArray()) { block() }
+    }
+
+    @Test
+    fun `close on the only thread of a write of ten keys deletes them all`() {
+        StandaloneValkey.start().use { valkey ->
+            val logger = LinesLogger()
+            val caches = SmartCaches.connectRemote(patientConfig(valkey), prefix(), CacheRuntime(logger = logger))
+            try {
+                val texts = caches.texts { "value" }
+                runBlocking {
+                    tenKeys.forEach { texts.put(it, "OLD") }
+                    valkey.cli("CLIENT", "PAUSE", "300", "WRITE")
+                    val write = async(start = CoroutineStart.UNDISPATCHED) { texts.writeTenKeys {} }
+                    caches.close()
+                    write.await()
+                }
+                assertEquals(0, keysIn(valkey), "no stale key stays in Valkey")
+                assertEquals(emptyList<String>(), logger.lines.filter { it.startsWith("WARNING") })
+            } finally {
+                caches.close()
+            }
+        }
+    }
+
+    @Test
+    fun `close that runs out of time counts every key of a write`() {
+        StandaloneValkey.start().use { valkey ->
+            val logger = LinesLogger()
+            val entered = AtomicInteger()
+            val checkpoints = Checkpoints(beforeInvalidate = { entered.incrementAndGet() })
+            val runtime = CacheRuntime(logger = logger, checkpoints = checkpoints, closeWait = 500.milliseconds)
+            val caches = SmartCaches.connectRemote(patientConfig(valkey), prefix(), runtime)
+            try {
+                val texts = caches.texts { "value" }
+                runBlocking {
+                    valkey.cli("CLIENT", "PAUSE", "4000", "WRITE")
+                    val write = async(Dispatchers.Default) { runCatching { texts.writeTenKeys {} } }
+                    awaitCondition("the invalidation started") { entered.get() > 0 }
+                    caches.close()
+                    withTimeout(20.seconds) { write.await() }
+                }
+                val warnings = logger.lines.filter { it.startsWith("WARNING") }
+                assertEquals(1, warnings.size, warnings.toString())
+                assertTrue("10 changed keys" in warnings.single(), warnings.single())
+            } finally {
+                caches.close()
+            }
+        }
+    }
+
+    @Test
+    fun `a write whose block ends after close warns once that its keys were not sent`() {
+        StandaloneValkey.start().use { valkey ->
+            val logger = LinesLogger()
+            val caches = SmartCaches.connectRemote(config(valkey), prefix(), CacheRuntime(logger = logger))
+            try {
+                val texts = caches.texts { "value" }
+                runBlocking { texts.writeTenKeys { caches.close() } }
+                val warnings = logger.lines.filter { it.startsWith("WARNING") }
+                assertEquals(1, warnings.size, warnings.toString())
+                assertTrue("after close()" in warnings.single(), warnings.single())
+            } finally {
+                caches.close()
+            }
+        }
+    }
+
     @Test
     fun `close with a hung Valkey ends in bounded time and warns once with a count`() {
         StandaloneValkey.start().use { valkey ->
@@ -335,6 +409,36 @@ class LoadValkeyTest {
             } finally {
                 if (paused) valkey.unpause()
                 caches.close()
+            }
+        }
+    }
+}
+
+/** A notice with no answer starts the outage mode, as a read or a write (PLAN §3.2). */
+class NoticeWithoutAnswerTest {
+    @Test
+    fun `a notice with no answer tells the outage mode`() {
+        StandaloneValkey.start().use { valkey ->
+            val reasons = CopyOnWriteArrayList<String>()
+            val connection =
+                GlideInvalidationBus.connect(valkey.config(requestTimeout = java.time.Duration.ofSeconds(1)), "c-notice")
+            connection.store.connection.limiter.gate =
+                object : OutageGate {
+                    override val isDown = false
+
+                    override fun noAnswer(reason: String) {
+                        reasons += reason
+                    }
+                }
+            var paused = false
+            try {
+                valkey.pause()
+                paused = true
+                runBlocking { runCatching { connection.bus.publish("m") } }
+                assertEquals(listOf("TimeoutException"), reasons.toList())
+            } finally {
+                if (paused) valkey.unpause()
+                connection.store.connection.close()
             }
         }
     }

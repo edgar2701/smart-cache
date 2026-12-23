@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.internal
 
+import io.github.edgar2701.smartcache.SmartCacheException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -10,8 +11,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -81,14 +82,15 @@ internal class OutageMode(
     /** Set by [close]: from then on nothing enters outage mode, and no line says so. */
     @Volatile private var closing = false
 
-    /** The invalidations of several keys under way ([tracking]). */
-    private val operations = AtomicInteger()
-
     /** The keys of the orders and notices under way, with how many of each; guarded by [lock]. */
     private val sending = HashMap<Pending, Int>()
 
     /** The keys that the recovery took from [pending] and has not deleted yet; guarded by [lock]. */
     private val recovering = HashSet<Pending>()
+
+    /** Set at the end of [close], and whether its warning, or the one of a later change, was logged; guarded by [lock]. */
+    private var closed = false
+    private var warned = false
 
     /** Where the orders run, so that cancelling a caller does not cancel what it already ordered ([apart]). */
     private val orders = CoroutineScope(SupervisorJob())
@@ -143,17 +145,62 @@ internal class OutageMode(
      * Runs [block], the order about [encoded] of [cache] and what follows it, apart from the caller: a caller that is
      * cancelled stops waiting, and [block] goes on. [block] starts before this first suspends, so its order is given in
      * any case, and resumes on whichever thread completes it: what follows does not wait for a thread of the caller,
-     * which `close()` may be blocking.
+     * which `close()` may be blocking. [block] returns the failure for the caller; if the caller no longer waits, it is
+     * logged. [counted]: the key was already counted ([count]).
      */
-    suspend fun <T> apart(
+    suspend fun apart(
         cache: String,
         encoded: String,
-        block: suspend () -> T,
-    ): T {
+        counted: Boolean = false,
+        block: suspend () -> SmartCacheException?,
+    ): SmartCacheException? {
+        if (!counted) count(cache, encoded)
         val context = currentCoroutineContext().minusKey(Job) + Dispatchers.Unconfined
-        return orders
-            .async(context, CoroutineStart.UNDISPATCHED) { whileSending(Pending(cache, encoded), block) }
-            .await()
+        var result: SmartCacheException? = null
+        val order =
+            orders.async(context, CoroutineStart.UNDISPATCHED) {
+                try {
+                    result = block()
+                } finally {
+                    uncount(cache, encoded)
+                }
+            }
+        try {
+            order.await()
+        } catch (cancelled: CancellationException) {
+            if (!currentCoroutineContext().isActive) order.invokeOnCompletion { reportAbandoned(it, result) }
+            throw cancelled
+        }
+        return result
+    }
+
+    private fun reportAbandoned(
+        thrown: Throwable?,
+        failure: SmartCacheException?,
+    ) {
+        // Both texts hold only class names, never a key or a value.
+        val what =
+            when {
+                thrown is CancellationException -> return
+                thrown != null -> thrown.javaClass.simpleName
+                else -> failure?.message ?: return
+            }
+        logger.log(System.Logger.Level.WARNING, "An order whose caller had stopped waiting failed: $what")
+    }
+
+    /** Counts [encoded] of [cache] as under way, for [close], until [uncount]. */
+    fun count(
+        cache: String,
+        encoded: String,
+    ) {
+        synchronized(lock) { sending.merge(Pending(cache, encoded), 1, Int::plus) }
+    }
+
+    fun uncount(
+        cache: String,
+        encoded: String,
+    ) {
+        synchronized(lock) { sending.computeIfPresent(Pending(cache, encoded)) { _, count -> (count - 1).takeIf { it > 0 } } }
     }
 
     /**
@@ -191,8 +238,8 @@ internal class OutageMode(
         encoded: String,
         notice: suspend () -> Unit,
     ) {
-        val key = Pending(cache, encoded)
-        whileSending(key) {
+        count(cache, encoded)
+        try {
             while (true) {
                 try {
                     notice()
@@ -201,34 +248,14 @@ internal class OutageMode(
                     if (!failure.unavailable) throw failure
                     if (notePending(cache, encoded)) break
                     if (closing) {
-                        synchronized(lock) { addLocked(key) }
+                        synchronized(lock) { addLocked(Pending(cache, encoded)) }
                         break
                     }
                     if (!failure.refusedByOutage) throw failure
                 }
             }
-        }
-    }
-
-    /** Runs [block], an operation on several keys, so that [close] also waits between one key and the next. */
-    suspend fun <T> tracking(block: suspend () -> T): T {
-        operations.incrementAndGet()
-        try {
-            return block()
         } finally {
-            operations.decrementAndGet()
-        }
-    }
-
-    private suspend fun <T> whileSending(
-        key: Pending,
-        block: suspend () -> T,
-    ): T {
-        synchronized(lock) { sending.merge(key, 1, Int::plus) }
-        try {
-            return block()
-        } finally {
-            synchronized(lock) { sending.computeIfPresent(key) { _, count -> (count - 1).takeIf { it > 0 } } }
+            uncount(cache, encoded)
         }
     }
 
@@ -248,7 +275,13 @@ internal class OutageMode(
             }
         }
         if (interrupted) Thread.currentThread().interrupt()
-        val lost = synchronized(lock) { HashSet(sending.keys).apply { addAll(pending) }.apply { addAll(recovering) }.size }
+        val lost =
+            synchronized(lock) {
+                closed = true
+                val keys = HashSet(sending.keys).apply { addAll(pending) }.apply { addAll(recovering) }
+                if (keys.isNotEmpty()) warned = true
+                keys.size
+            }
         if (lost == 0) return
         logger.log(
             System.Logger.Level.WARNING,
@@ -256,7 +289,7 @@ internal class OutageMode(
         )
     }
 
-    private fun underWay(): Boolean = operations.get() > 0 || synchronized(lock) { sending.isNotEmpty() }
+    private fun underWay(): Boolean = synchronized(lock) { sending.isNotEmpty() }
 
     private fun enterLocked(
         reason: String,
@@ -279,6 +312,13 @@ internal class OutageMode(
     }
 
     private fun addLocked(key: Pending) {
+        if (closed && !warned) {
+            warned = true
+            logger.log(
+                System.Logger.Level.WARNING,
+                "A change made after close() was not sent to Valkey, which can keep the old value until ttl",
+            )
+        }
         if (pending.size >= OutageLimits.PENDING_LIMIT && key !in pending) {
             if (!overflowLogged) {
                 overflowLogged = true

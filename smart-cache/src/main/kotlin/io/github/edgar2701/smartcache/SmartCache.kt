@@ -41,6 +41,8 @@ public interface SmartCache<K : Any, V : Any> {
      * permissions; a Valkey that does not answer is not an error). [block] has already run by then, so the change is in
      * the source of truth: do not run it again. Valkey may keep the old value until its `ttl`. Every key is tried even
      * if one fails. If [block] failed too, its error is thrown and this one is added to it as suppressed.
+     *
+     * Cancelling the caller does not stop the invalidation: it happens, and `write` returns after it.
      */
     public suspend fun <R> write(
         key: K,
@@ -53,6 +55,9 @@ public interface SmartCache<K : Any, V : Any> {
      *
      * In `remote` and `tiered` modes, throws [SmartCacheException] when Valkey refuses the order (data or permissions; a
      * Valkey that does not answer is not an error): Valkey may keep the old value until its `ttl`.
+     *
+     * Once the order is given, cancelling the caller only ends its wait: the order is sent all the same, and a later
+     * failure of it is logged.
      */
     public suspend fun invalidate(key: K)
 
@@ -61,6 +66,8 @@ public interface SmartCache<K : Any, V : Any> {
      *
      * In `remote` and `tiered` modes, throws [SmartCacheException] when the value cannot be encoded, or when Valkey
      * refuses the order (data or permissions; a Valkey that does not answer is not an error).
+     *
+     * Once the order is given, cancelling the caller does not undo it: the value is stored all the same.
      */
     public suspend fun put(
         key: K,
