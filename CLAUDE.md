@@ -16,7 +16,7 @@
 - **Solo con permiso de Edgar, cada vez:** `push`, abrir o fusionar un PR, comentar o abrir un *issue* en GitHub y borrar ramas. Una autorización no vale para la siguiente.
 - **Solo Edgar:** publicar (en Maven Central o en otro repositorio), hacer público el repositorio y crear etiquetas. Ningún agente lo hace.
 - Los PR van a `develop`, con *squash*. La única excepción es el PR final `develop` → `main`, con permiso de Edgar (`docs/publicacion.md`).
-- Trabaja en este mismo directorio, sin *worktree*: los agentes de `.claude/agents/` no se versionan y no existirían en otro.
+- Trabaja en este mismo directorio, sin *worktree*. De `.claude/` solo se versiona `agents/cache-consistency-reviewer.md`.
 
 ## Ciclo de cada tarea
 
