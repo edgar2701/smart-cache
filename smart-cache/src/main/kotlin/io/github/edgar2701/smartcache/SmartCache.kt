@@ -36,6 +36,13 @@ public interface SmartCache<K : Any, V : Any> {
      *
      * The change must be committed inside [block]. Inside a transaction that is still open, invalidate after the
      * commit with [invalidate].
+     *
+     * In `remote` and `tiered` modes, throws [SmartCacheException] when Valkey refuses to delete a key (data or
+     * permissions; a Valkey that does not answer is not an error). [block] has already run by then, so the change is in
+     * the source of truth: do not run it again. Valkey may keep the old value until its `ttl`. Every key is tried even
+     * if one fails. If [block] failed too, its error is thrown and this one is added to it as suppressed.
+     *
+     * Cancelling the caller does not stop the invalidation: it happens, and `write` returns after it.
      */
     public suspend fun <R> write(
         key: K,
@@ -43,10 +50,25 @@ public interface SmartCache<K : Any, V : Any> {
         block: suspend () -> R,
     ): R
 
-    /** Removes [key] from the cache and discards any load of it that is in flight. Call it after the change is committed. */
+    /**
+     * Removes [key] from the cache and discards any load of it that is in flight. Call it after the change is committed.
+     *
+     * In `remote` and `tiered` modes, throws [SmartCacheException] when Valkey refuses the order (data or permissions; a
+     * Valkey that does not answer is not an error): Valkey may keep the old value until its `ttl`.
+     *
+     * Once the order is given, cancelling the caller only ends its wait: the order is sent all the same, and a later
+     * failure of it is logged.
+     */
     public suspend fun invalidate(key: K)
 
-    /** Stores [value] under [key] in the cache only, never in the source of truth. A load in flight does not overwrite it. */
+    /**
+     * Stores [value] under [key] in the cache only, never in the source of truth. A load in flight does not overwrite it.
+     *
+     * In `remote` and `tiered` modes, throws [SmartCacheException] when the value cannot be encoded, or when Valkey
+     * refuses the order (data or permissions; a Valkey that does not answer is not an error).
+     *
+     * Once the order is given, cancelling the caller does not undo it: the value is stored all the same.
+     */
     public suspend fun put(
         key: K,
         value: V,

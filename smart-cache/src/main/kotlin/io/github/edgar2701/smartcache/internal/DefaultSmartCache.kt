@@ -67,6 +67,7 @@ internal class ResolvedOptions(
         private fun commonOptions(builder: CacheOptionsBuilder): Duration {
             val ttl = requireNotNull(builder.ttl) { "ttl is required" }
             require(ttl > Duration.ZERO) { "ttl must be greater than zero" }
+            require(ttl.isFinite()) { "ttl must be finite" }
             require(builder.maxEntries > 0) { "maxEntries must be greater than zero" }
             require(builder.loadTimeout > Duration.ZERO) { "loadTimeout must be greater than zero" }
             return ttl

@@ -49,6 +49,17 @@ final class JavaCacheOptionsTest {
     }
 
     @Test
+    void aTtlTooLongForKotlinIsInfiniteAndRejected() {
+        try (SmartCachesAsync local = SmartCaches.local().asAsync();
+                SmartCachesAsync remote = JavaFixtures.remote(JavaFixtures.newStore())) {
+            for (Duration huge : new Duration[] {Duration.ofSeconds(Long.MAX_VALUE), Duration.ofMillis(Long.MAX_VALUE)}) {
+                assertThrows(IllegalArgumentException.class, () -> create(local, "huge", CacheOptions.ttl(huge)));
+                assertThrows(IllegalArgumentException.class, () -> create(remote, "huge", CacheOptions.ttl(huge)));
+            }
+        }
+    }
+
+    @Test
     void tieredAcceptsLocalTtlAndOutageTtlAndRemoteRejectsLocalTtl() {
         try (SmartCachesAsync tiered = JavaFixtures.tiered(JavaFixtures.newStore(), JavaFixtures.newHub());
                 SmartCachesAsync remote = JavaFixtures.remote(JavaFixtures.newStore())) {

@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.internal
 
+import io.github.edgar2701.smartcache.SmartCacheException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -21,6 +28,9 @@ internal object OutageLimits {
     const val PENDING_LIMIT = 100_000
 }
 
+/** How often `close()` looks whether what was under way reached Valkey. */
+private const val CLOSE_POLL_MILLIS = 5L
+
 /**
  * The outage mode of §3.2, one per [io.github.edgar2701.smartcache.SmartCaches], shared by its caches.
  *
@@ -32,7 +42,9 @@ internal object OutageLimits {
  *
  * **Probe.** On entering, a coroutine in the scope of the instance waits [OutageLimits.PROBE_INTERVAL], asks [probe]
  * (`PING`, and in `tiered` the subscription when it is missing), and if Valkey answers runs the recovery; otherwise it
- * waits again. `close()` cancels the scope, and with it the probe.
+ * waits again. `close()` cancels the scope, and with it the probe. Its requests and those of the recovery take no turn
+ * and do not wait in line ([RecoveryTraffic]); a write of the recovery does wait behind the uncompleted write of its key
+ * ([RequestLimiter]).
  *
  * **Recovery**, in the order of §3.2:
  * 1. Take the pending keys (the set is emptied), and for each one `DEL` it in L2 and publish its notice. If Valkey does
@@ -58,7 +70,7 @@ internal class OutageMode(
     private val caches: () -> List<ManagedCache>,
     private val checkpoints: Checkpoints,
     private val logger: System.Logger,
-) {
+) : OutageGate {
     private data class Pending(
         val cache: String,
         val encoded: String,
@@ -67,11 +79,32 @@ internal class OutageMode(
     private val lock = Any()
 
     @Volatile private var down = false
+
+    /** Set by [close]: from then on nothing enters outage mode, and no line says so. */
+    @Volatile private var closing = false
+
+    /** The keys of the orders and notices under way, with how many of each; guarded by [lock]. */
+    private val sending = HashMap<Pending, Int>()
+
+    /** The keys that the recovery took from [pending] and has not deleted yet; guarded by [lock]. */
+    private val recovering = HashSet<Pending>()
+
+    /** Set at the end of [close], and whether its warning, or the one of a later change, was logged; guarded by [lock]. */
+    private var closed = false
+    private var warned = false
+
+    /** Where the orders run, so that cancelling a caller does not cancel what it already ordered ([apart]). */
+    private val orders = CoroutineScope(SupervisorJob())
     private val pending = LinkedHashSet<Pending>()
     private var overflowLogged = false
 
     /** Whether the instance is in outage mode. Read without the lock: [notePending] checks it again under the lock. */
-    val isDown: Boolean get() = down
+    override val isDown: Boolean get() = down
+
+    /** A request with no answer, whoever was waiting for it, as [enter]. */
+    override fun noAnswer(reason: String) {
+        enter(reason)
+    }
 
     val pendingCount: Int get() = synchronized(lock) { pending.size }
 
@@ -102,18 +135,175 @@ internal class OutageMode(
     fun notePending(
         cache: String,
         encoded: String,
+    ): Boolean = noteIfDown(cache, encoded, unsent = true)
+
+    /** [notePending]; [unsent] is false when only the notice of the change was not sent. */
+    private fun noteIfDown(
+        cache: String,
+        encoded: String,
+        unsent: Boolean,
     ): Boolean =
         synchronized(lock) {
             if (!down) return false
-            addLocked(Pending(cache, encoded))
+            addLocked(Pending(cache, encoded), unsent)
             true
         }
+
+    /**
+     * Runs [block], the order about [encoded] of [cache] and what follows it, apart from the caller: a caller that is
+     * cancelled stops waiting, and [block] goes on. [block] starts before this first suspends, so its order is given in
+     * any case, and resumes on whichever thread completes it: what follows does not wait for a thread of the caller,
+     * which `close()` may be blocking. [block] returns the failure for the caller; if the caller no longer waits, it is
+     * logged. [counted]: the key was already counted ([count]).
+     */
+    suspend fun apart(
+        cache: String,
+        encoded: String,
+        counted: Boolean = false,
+        block: suspend () -> SmartCacheException?,
+    ): SmartCacheException? {
+        if (!counted) count(cache, encoded)
+        val context = currentCoroutineContext().minusKey(Job) + Dispatchers.Unconfined
+        var result: SmartCacheException? = null
+        val order =
+            orders.async(context, CoroutineStart.UNDISPATCHED) {
+                try {
+                    result = block()
+                } finally {
+                    uncount(cache, encoded)
+                }
+            }
+        try {
+            order.await()
+        } catch (cancelled: CancellationException) {
+            if (!currentCoroutineContext().isActive) order.invokeOnCompletion { reportAbandoned(it, result) }
+            throw cancelled
+        }
+        return result
+    }
+
+    private fun reportAbandoned(
+        thrown: Throwable?,
+        failure: SmartCacheException?,
+    ) {
+        // Both texts hold only class names, never a key or a value.
+        val what =
+            when {
+                thrown is CancellationException -> return
+                thrown != null -> thrown.javaClass.simpleName
+                else -> failure?.message ?: return
+            }
+        logger.log(System.Logger.Level.WARNING, "An order whose caller had stopped waiting failed: $what")
+    }
+
+    /** Counts [encoded] of [cache] as under way, for [close], until [uncount]. */
+    fun count(
+        cache: String,
+        encoded: String,
+    ) {
+        synchronized(lock) { sending.merge(Pending(cache, encoded), 1, Int::plus) }
+    }
+
+    fun uncount(
+        cache: String,
+        encoded: String,
+    ) {
+        synchronized(lock) { sending.computeIfPresent(Pending(cache, encoded)) { _, count -> (count - 1).takeIf { it > 0 } } }
+    }
+
+    /**
+     * Sends [order], the `DEL` or `SET` of [encoded] in [cache]. `false` if it got no answer or was not sent: the key is
+     * then pending and the instance in outage mode. A refusal of Valkey is thrown. Call it in [apart].
+     */
+    suspend fun deliver(
+        cache: String,
+        encoded: String,
+        order: suspend () -> Unit,
+    ): Boolean {
+        while (true) {
+            try {
+                order()
+                return true
+            } catch (failure: L2StoreException) {
+                if (!failure.unavailable) throw failure
+                if (!failure.refusedByOutage) {
+                    recordFailure(cache, encoded, failure.reason)
+                    return false
+                }
+                // Refused while the instance was down. If it recovered meanwhile, send it again: nothing failed.
+                if (notePending(cache, encoded)) return false
+            }
+        }
+    }
+
+    /**
+     * Sends [notice], the publication for [encoded] in [cache]. In outage mode, or closing, a notice that did not get
+     * through leaves its key pending, without a line in the log: the recovery deletes it again and publishes it. Any
+     * other failure is thrown, for the caller to log. Call it where the caller cannot be cancelled.
+     */
+    suspend fun deliverNotice(
+        cache: String,
+        encoded: String,
+        notice: suspend () -> Unit,
+    ) {
+        count(cache, encoded)
+        try {
+            while (true) {
+                try {
+                    notice()
+                    break
+                } catch (failure: L2StoreException) {
+                    if (!failure.unavailable) throw failure
+                    if (noteIfDown(cache, encoded, unsent = false)) break
+                    if (closing) {
+                        synchronized(lock) { addLocked(Pending(cache, encoded), unsent = false) }
+                        break
+                    }
+                    if (!failure.refusedByOutage) throw failure
+                }
+            }
+        } finally {
+            uncount(cache, encoded)
+        }
+    }
+
+    /**
+     * For `close()`, before the client closes: stops entering outage mode and waits, blocking this thread at most [wait],
+     * for what is under way to reach Valkey. Logs one warning if some changed keys may not have reached it.
+     */
+    fun close(wait: Duration) {
+        synchronized(lock) { closing = true }
+        val start = System.nanoTime()
+        var interrupted = false
+        while (!interrupted && underWay() && System.nanoTime() - start < wait.inWholeNanoseconds) {
+            try {
+                Thread.sleep(CLOSE_POLL_MILLIS)
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
+        val lost =
+            synchronized(lock) {
+                closed = true
+                val keys = HashSet(sending.keys).apply { addAll(pending) }.apply { addAll(recovering) }
+                if (keys.isNotEmpty()) warned = true
+                keys.size
+            }
+        if (lost == 0) return
+        logger.log(
+            System.Logger.Level.WARNING,
+            "Closing with $lost changed keys that Valkey may not have received: it can keep their old values until ttl",
+        )
+    }
+
+    private fun underWay(): Boolean = synchronized(lock) { sending.isNotEmpty() }
 
     private fun enterLocked(
         reason: String,
         atStartup: Boolean,
     ) {
-        if (down) return
+        if (down || closing) return
         down = true
         val message =
             if (atStartup) {
@@ -126,10 +316,20 @@ internal class OutageMode(
             }
         logger.log(System.Logger.Level.WARNING, message)
         // Launching only schedules the probe: it runs later, on the dispatcher of the instance, without this lock.
-        scope.launch { probeUntilRecovered() }
+        scope.launch(RecoveryTraffic) { probeUntilRecovered() }
     }
 
-    private fun addLocked(key: Pending) {
+    private fun addLocked(
+        key: Pending,
+        unsent: Boolean = true,
+    ) {
+        if (unsent && closed && !warned) {
+            warned = true
+            logger.log(
+                System.Logger.Level.WARNING,
+                "A change made after close() was not sent to Valkey, which can keep the old value until ttl",
+            )
+        }
         if (pending.size >= OutageLimits.PENDING_LIMIT && key !in pending) {
             if (!overflowLogged) {
                 overflowLogged = true
@@ -186,15 +386,23 @@ internal class OutageMode(
     private suspend fun recover(): Boolean {
         while (true) {
             checkpoints.beforeRecoveryStep(RecoveryStep.DELETE_PENDING)
-            val batch = synchronized(lock) { pending.toList().also { pending.clear() } }
+            val batch =
+                synchronized(lock) {
+                    recovering.addAll(pending)
+                    pending.toList().also { pending.clear() }
+                }
             var done = 0
             try {
                 for (key in batch) {
                     deletePending(key)
                     done++
+                    synchronized(lock) { recovering.remove(key) }
                 }
             } catch (failure: Throwable) {
-                synchronized(lock) { batch.subList(done, batch.size).forEach(::addLocked) }
+                synchronized(lock) {
+                    batch.subList(done, batch.size).forEach { addLocked(it) }
+                    recovering.clear()
+                }
                 throw failure
             }
             checkpoints.beforeRecoveryStep(RecoveryStep.BUMP_MARKS)

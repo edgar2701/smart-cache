@@ -32,6 +32,9 @@ import kotlin.reflect.typeOf
  *
  * Each instance owns one daemon thread, `smart-cache-timer`, that enforces `loadTimeout`. Only [close] stops it: an
  * instance that is never closed keeps that thread alive until the JVM exits.
+ *
+ * Log lines go to the [System.Logger] named `io.github.edgar2701.smartcache`. In `remote` and `tiered` some are written
+ * on threads of GLIDE: its handler must not block, or it delays the requests to Valkey.
  */
 public class SmartCaches internal constructor(
     private val runtime: CacheRuntime,
@@ -64,7 +67,7 @@ public class SmartCaches internal constructor(
                 caches = { synchronized(lock) { caches.values.toList() } },
                 checkpoints = runtime.checkpoints,
                 logger = runtime.logger,
-            )
+            ).also(store::follow)
         }
 
     /**
@@ -146,7 +149,8 @@ public class SmartCaches internal constructor(
         encoded: String,
     ) {
         try {
-            bus.publish(InvalidationMessage(originId, name, encoded).encode())
+            val message = InvalidationMessage(originId, name, encoded).encode()
+            checkNotNull(outage).deliverNotice(name, encoded) { bus.publish(message) }
         } catch (failure: Exception) {
             // Never the message of the failure: it could hold the key. Callers run this inside NonCancellable.
             val reason = (failure as? L2StoreException)?.reason ?: failure.javaClass.simpleName
@@ -192,6 +196,12 @@ public class SmartCaches internal constructor(
 
     /**
      * Releases everything, cancels the loads in flight and stops the `smart-cache-timer` thread of this instance.
+     * In `remote` and `tiered` it first waits, at most 5 s, for the changes under way (`put`, `invalidate`, the end of
+     * `write`, and their notices) to reach Valkey; if Valkey may not have received them all, it logs a warning with the
+     * number of keys. Writes of one key are sent one at a time, so for a heavily written key that wait may not be enough
+     * even with a healthy server: the calls whose changes are not sent still end without error.
+     * A change made after that, such as the end of a `write` whose block was still running, is not sent; it is logged once,
+     * and only if this method did not already warn.
      * Without it that daemon thread stays alive until the JVM exits. Calling it again has no effect.
      */
     override fun close() {
@@ -201,6 +211,8 @@ public class SmartCaches internal constructor(
                 caches.values.toList()
             }
         scope.cancel()
+        // What is being sent to Valkey goes first: deletes, puts and their notices.
+        outage?.close(runtime.closeWait)
         toClear.forEach { it.clear() }
         runtime.shutdownTimer()
         closeConnections(l2, bus, runtime.logger)
@@ -286,7 +298,8 @@ public class SmartCaches internal constructor(
          * with the warning in the log.
          *
          * **When Valkey refuses an order**, as in [remote]; the notice of a failed `put` or `invalidate` is published all
-         * the same. A notice that cannot be published is logged and the operation succeeds. The user needs, besides what
+         * the same. A notice that Valkey refuses is logged and the operation succeeds; one that gets no
+         * answer starts the outage mode, and its key is deleted and published again on recovery. The user needs, besides what
          * [remote] needs, `PUBLISH` and `SUBSCRIBE` on the channel `prefix:inv`.
          *
          * Each instance owns one Valkey client, which also receives the notices, and one daemon thread,

@@ -55,7 +55,8 @@ public interface SmartCachesAsync : AutoCloseable {
     /**
      * Closes the underlying [SmartCaches] with [SmartCaches.close]: it releases everything, cancels the loads in flight
      * and stops its timer thread. Every other [SmartCachesAsync] and [SmartCache] obtained from that [SmartCaches] is
-     * closed as well. Calling it again has no effect.
+     * closed as well. Calling it again has no effect. As [SmartCaches.close], in `remote` and `tiered` it blocks at
+     * most 5 s while the changes under way reach Valkey.
      */
     override fun close()
 }

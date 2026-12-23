@@ -31,6 +31,9 @@ internal interface L2Store {
      */
     suspend fun probe()
 
+    /** Gives the store the outage mode of its instance, for the orders that wait for their turn ([RequestLimiter]). */
+    fun follow(gate: OutageGate) = Unit
+
     /** Releases the connection. Calling it again has no effect. */
     suspend fun close()
 }
@@ -42,4 +45,6 @@ internal interface L2Store {
 internal class L2StoreException(
     val reason: String,
     val unavailable: Boolean,
+    /** Not sent because the instance entered outage mode while the order waited for its turn ([RequestLimiter]). */
+    val refusedByOutage: Boolean = false,
 ) : Exception("Valkey operation failed: $reason")

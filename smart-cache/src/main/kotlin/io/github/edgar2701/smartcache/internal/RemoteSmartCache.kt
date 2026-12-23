@@ -5,7 +5,11 @@ import io.github.edgar2701.smartcache.LoadTimeoutException
 import io.github.edgar2701.smartcache.SmartCache
 import io.github.edgar2701.smartcache.SmartCacheException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
@@ -132,31 +136,34 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                 // The message of the codec's error can hold the value: it is not attached.
                 throw SmartCacheException("The value could not be encoded: ${failure.javaClass.simpleName}")
             }
-        drop(encoded)
+        val dropped = drop(encoded)
         if (outage.isDown && putDuringOutage(encoded, value)) return
-        var failure: SmartCacheException? = null
-        var timedOut = false
-        try {
-            l2.set(l2KeyPrefix + encoded, bytes, options.ttl, onlyIfAbsent = false)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: L2StoreException) {
-            if (error.unavailable) {
-                // The SET may have been applied or not: the recovery deletes the key.
-                outage.recordFailure(name, encoded, error.reason)
-                timedOut = true
-            } else {
-                failure = SmartCacheException("Storing the value in Valkey failed: ${error.reason}")
+        // Apart from the caller: once ordered, the SET and what follows it happen even if the caller is cancelled.
+        // The failure is returned, not thrown, so that the caller gets the exception itself and not a copy with a cause.
+        val failure =
+            outage.apart(name, encoded) {
+                var failure: SmartCacheException? = null
+                var pended = false
+                // The mark to keep the value under, if nobody else changed the key while the SET was under way.
+                var mine: Long? = null
+                try {
+                    // Without an answer the SET may have been applied or not: the recovery deletes the key.
+                    pended = !outage.deliver(name, encoded) { l2.set(l2KeyPrefix + encoded, bytes, options.ttl, onlyIfAbsent = false) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: L2StoreException) {
+                    failure = SmartCacheException("Storing the value in Valkey failed: ${error.reason}")
+                } catch (error: Exception) {
+                    failure = SmartCacheException("Storing the value in Valkey failed: ${error.javaClass.simpleName}")
+                } finally {
+                    // Always, as §3 says: a load that read its mark between the first drop and the SET must not store.
+                    mine = dropAgain(encoded, dropped)
+                    // No notices during an outage: the recovery publishes the one of this key.
+                    if (!pended) publish(encoded)
+                }
+                if (pended) mine?.let { storeDuringOutage(encoded, value, it) }
+                failure
             }
-        } catch (error: Exception) {
-            failure = SmartCacheException("Storing the value in Valkey failed: ${error.javaClass.simpleName}")
-        } finally {
-            // Always, as §3 says: a load that read its mark between the first drop and the SET must not store.
-            drop(encoded)
-            // No notices during an outage: the recovery publishes the one of this key.
-            if (!timedOut) publish(encoded)
-        }
-        if (timedOut) storeDuringOutage(encoded, value, marks.read(encoded))
         failure?.let { throw it }
     }
 
@@ -201,18 +208,32 @@ internal class RemoteSmartCache<K : Any, V : Any>(
         drop(encoded)
     }
 
-    /** §3's `drop`: increments the mark, detaches the load in flight and removes the entry of L1, in that order. */
-    private fun drop(encoded: String) {
+    /**
+     * §3's `drop`: increments the mark, detaches the load in flight and removes the entry of L1, in that order. Returns
+     * the mark it left.
+     */
+    private fun drop(encoded: String): Long =
         marks.withStripe(encoded) {
             marks.bump(encoded)
             flights.forget(encoded)
             local?.invalidate(encoded)
+            marks.read(encoded)
         }
-    }
+
+    /** [drop], returning its mark only if the mark was still [since]: nobody else changed the key meanwhile. */
+    private fun dropAgain(
+        encoded: String,
+        since: Long,
+    ): Long? =
+        marks.withStripe(encoded) {
+            val untouched = marks.read(encoded) == since
+            drop(encoded).takeIf { untouched }
+        }
 
     /**
      * Publishes the notice of [encoded], also when the caller was cancelled: the change in L2 may have been applied,
-     * and the other instances must hear of it. GLIDE's `requestTimeout` bounds the wait.
+     * and the other instances must hear of it. The wait is that of the line of requests ([RequestLimiter]) and then
+     * `requestTimeout`.
      */
     private suspend fun publish(encoded: String) {
         withContext(NonCancellable) { notify(encoded) }
@@ -222,50 +243,78 @@ internal class RemoteSmartCache<K : Any, V : Any>(
      * §3's `invalidate`: drop, DEL in L2, and always drop again and publish. During an outage, or when the DEL gets no
      * answer, §3.2's instead: drop, and the key is pending. Throws [SmartCacheException] if Valkey refused the DEL.
      */
-    private suspend fun invalidateEncoded(encoded: String) {
-        checkpoints.beforeInvalidate(encoded)
-        drop(encoded)
-        if (outage.isDown) {
-            checkpoints.beforeNotePending(encoded)
-            if (outage.notePending(name, encoded)) return
-        }
-        var failure: SmartCacheException? = null
-        var timedOut = false
+    private suspend fun invalidateEncoded(
+        encoded: String,
+        // Whether the key was already counted for close() ([OutageMode.count]).
+        counted: Boolean = false,
+    ) {
+        var handedOver = false
         try {
-            l2.delete(l2KeyPrefix + encoded)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: L2StoreException) {
-            if (error.unavailable) {
-                outage.recordFailure(name, encoded, error.reason)
-                timedOut = true
-            } else {
-                failure = SmartCacheException("Deleting the value from Valkey failed: ${error.reason}")
-            }
-        } catch (error: Exception) {
-            failure = SmartCacheException("Deleting the value from Valkey failed: ${error.javaClass.simpleName}")
-        } finally {
+            checkpoints.beforeInvalidate(encoded)
             drop(encoded)
-            if (!timedOut) publish(encoded)
+            if (outage.isDown) {
+                checkpoints.beforeNotePending(encoded)
+                if (outage.notePending(name, encoded)) return
+            }
+            handedOver = true
+            orderDelete(encoded, counted)
+        } finally {
+            if (counted && !handedOver) outage.uncount(name, encoded)
         }
+    }
+
+    private suspend fun orderDelete(
+        encoded: String,
+        counted: Boolean,
+    ) {
+        // Apart from the caller: once ordered, the DEL and what follows it happen even if the caller is cancelled.
+        // The failure is returned, not thrown, so that the caller gets the exception itself and not a copy with a cause.
+        val failure =
+            outage.apart(name, encoded, counted) {
+                var failure: SmartCacheException? = null
+                var pended = false
+                try {
+                    pended = !outage.deliver(name, encoded) { l2.delete(l2KeyPrefix + encoded) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: L2StoreException) {
+                    failure = SmartCacheException("Deleting the value from Valkey failed: ${error.reason}")
+                } catch (error: Exception) {
+                    failure = SmartCacheException("Deleting the value from Valkey failed: ${error.javaClass.simpleName}")
+                } finally {
+                    drop(encoded)
+                    if (!pended) publish(encoded)
+                }
+                failure
+            }
         failure?.let { throw it }
     }
 
-    /** Invalidates every key even if one fails; returns the first failure, with the rest suppressed. */
+    /**
+     * Invalidates every key even if one fails; returns the first failure, with the rest suppressed. Every `DEL` is
+     * ordered, and every key counted for close(), before the thread of the caller is needed again: none waits for the
+     * answer of another.
+     */
     private suspend fun invalidateAll(encoded: List<String>): Throwable? =
         // Caller's dispatcher kept: invalidation completes and `write` returns its result; a new dispatcher would not.
         withContext(NonCancellable) {
+            encoded.forEach { outage.count(name, it) }
+            val failures =
+                coroutineScope {
+                    encoded
+                        .map { key ->
+                            async(start = CoroutineStart.UNDISPATCHED) {
+                                runCatching { invalidateEncoded(key, counted = true) }.exceptionOrNull()
+                            }
+                        }.awaitAll()
+                }
             var failure: Throwable? = null
-            for (key in encoded) {
-                try {
-                    invalidateEncoded(key)
-                } catch (error: Throwable) {
-                    val first = failure
-                    if (first == null) {
-                        failure = error
-                    } else if (first !== error) {
-                        first.addSuppressed(error)
-                    }
+            for (error in failures.filterNotNull()) {
+                val first = failure
+                if (first == null) {
+                    failure = error
+                } else if (first !== error) {
+                    first.addSuppressed(error)
                 }
             }
             failure
@@ -294,7 +343,8 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                 throw cancelled
             } catch (error: L2StoreException) {
                 if (error.unavailable) {
-                    outage.enter(error.reason)
+                    // Refused for an outage it found: nothing failed now, and the recovery may be over already.
+                    if (!error.refusedByOutage) outage.enter(error.reason)
                     return loadDuringOutage(encoded, key, deadline, mark)
                 }
                 warn("Reading from Valkey failed, the source of truth is used: ${error.reason}")
@@ -340,7 +390,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
             } catch (error: L2StoreException) {
                 if (error.unavailable) {
                     // §3.2 keeps the loaded value in memory for outageTtl, although L2 may not have it.
-                    outage.enter(error.reason)
+                    if (!error.refusedByOutage) outage.enter(error.reason)
                     storeDuringOutage(encoded, value, mark)
                     return value
                 }

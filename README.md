@@ -295,7 +295,7 @@ public final class TieredExample {
 
 - The source and the block of `write` or `writeAll` are called on threads of the library (`Dispatchers.Default`). **They must not block**: hand blocking work to your own executor and return its stage, as above.
 - Errors reach the future as the cause of the `CompletionException` (`join`) or `ExecutionException` (`get`). With assertions enabled (`-ea`) that cause can be a copy of the exception, of the same class, whose own cause is the original: compare by type, or walk the causes.
-- Cancelling the future of `write` or `writeAll` cancels it at once for you, but the invalidation happens when **your** stage completes. If that stage never completes, the keys are never invalidated. Calling `close()` while a stage is pending may mean the `DEL` is never sent: Valkey then keeps the old value until `ttl`.
+- Cancelling the future of `write` or `writeAll` cancels it at once for you, but the invalidation happens when **your** stage completes. If that stage never completes, the keys are never invalidated. Calling `close()` while a stage is pending may mean the `DEL` is never sent: Valkey then keeps the old value until `ttl`. `close()` waits (at most 5 s) only for orders already given.
 - Cancelling the future of `get` does not cancel the load that other callers share.
 - `Class` tokens carry no type arguments, so generic values such as `List<User>` are available from Kotlin only.
 
@@ -305,11 +305,11 @@ public final class TieredExample {
 
 | Option | Default | Meaning |
 |---|---|---|
-| `ttl` | required | Lifetime in Valkey; in `local`, in memory |
+| `ttl` | required, finite | Lifetime in Valkey; in `local`, in memory |
 | `localTtl` | the smaller of `ttl` and 1 minute | `tiered` only. Lifetime in memory |
 | `outageTtl` | `localTtl` in `tiered`; unset in `remote` | Lifetime in memory of what is stored while Valkey is down. Not in `local` |
 | `maxEntries` | 10 000 | Entries in memory, per cache |
-| `loadTimeout` | 30 s | Maximum time of one call to the source. It does not cover Valkey, which `ValkeyConfig.requestTimeout` (1 s) bounds |
+| `loadTimeout` | 30 s | Maximum time of one call to the source. It does not cover Valkey, where `ValkeyConfig.requestTimeout` (1 s) bounds each request, not the wait for its turn |
 
 Java sets the same ones with `CacheOptions.ttl(...).withLocalTtl(...)` and so on.
 
@@ -357,11 +357,19 @@ Instances running the old and the new code share the same keys, for example duri
 | `put` | Kept in memory for `outageTtl`; key marked as pending | Key marked as pending; kept in memory only with `outageTtl` |
 | `invalidate`, `write` | Removed from memory; key marked as pending | The same |
 
+An instance has at most 500 requests to Valkey uncompleted at a time; the rest wait their turn, so a burst does not fail. When Valkey does not answer, those waiting find the outage mode and do not wait for a timeout of their own. With a Valkey that answers but slowly, that wait grows with the line and no timeout of the library bounds it.
+
+**A heavily written key.** The writes of one key (`put`, `invalidate`, the end of `write`) are sent one at a time, each after the previous one is answered; other keys do not wait. If one key is written faster than once per round trip for long, its wait grows without limit. In a test against a healthy local server, 20,000 simultaneous `invalidate` calls of one key took 11 to 13 s.
+
 These operations end without error. In `remote` without `outageTtl`, **the source receives every read** during an outage: if it has a rate limit, set `outageTtl`.
 
 When Valkey answers again, the instance deletes the pending keys from Valkey, sends their notices, empties its memory and goes back to normal. Pending keys live in memory, at most 100 000 per instance: if the instance restarts during the outage, or goes over that number, Valkey can keep old values until `ttl`.
 
 Under sustained writes, recovery may not finish until they slow down, because pending keys are deleted one by one. In a test of `tiered` aiming at 1,000 invalidations per second, the instance was still in outage mode 40 s after Valkey was back, emptying its memory on each attempt, and recovered within 8 s once the writes stopped. Other rates and `remote` were not measured.
+
+**Cancelling does not undo an order.** Once `put`, `invalidate` or `write` has ordered its change, it is sent even if you cancel the caller (`withTimeout`, `cancel` of a Java future): cancelling only stops your wait.
+
+**Closing.** `close()` waits at most 5 s for the changes already ordered to reach Valkey. With a heavily written key that may not be enough to send them all, even with a healthy server: the calls whose changes are not sent still end without error. If it is not enough, or keys are still pending from an outage, it logs one `WARNING` with the number of keys (which can be far smaller than the number of changes not sent), and Valkey can keep their old values until `ttl`. A change made after that (the block of a `write` that ends after `close()`) is not sent; it is logged once, and only if `close()` did not already warn.
 
 **Valkey refuses an order** (permissions or data). That is not an outage. A load logs it and uses the source. `put`, `invalidate` and `write` throw `SmartCacheException` after trying; with `write`, **your block has already run**, so do not repeat it blindly.
 
@@ -398,7 +406,7 @@ It is always bounded, but the windows are real:
 ## Security and logging
 
 - TLS is on by default. **`tls = false` with a password sends the password in clear text**: use it only on a trusted local network.
-- The library logs through `System.Logger` (name `io.github.edgar2701.smartcache`). Its logs and exceptions never hold keys, values or passwords.
+- The library logs through `System.Logger` (name `io.github.edgar2701.smartcache`). Its logs and exceptions never hold keys, values or passwords. Some lines are written on GLIDE's threads: the handler behind your `System.Logger` **must not block**, or it delays the requests to Valkey.
 - GLIDE has its own **native logger, which writes to standard output and can show addresses**. The library does not change it; you configure it with `glide.api.logging.Logger` (to call it, add `io.valkey:valkey-glide:2.6.0`, the version this library uses, to your compile dependencies). The check that the password does not leak covers GLIDE's default log level: if you turn on its debug or trace log, that is your responsibility.
 
 <!-- example: GlideLogging.kt -->

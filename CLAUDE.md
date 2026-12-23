@@ -13,8 +13,9 @@
 
 - Una rama por tarea: `t-<número>/<nombre-corto>`. Nunca se trabaja en `main` ni en `develop`.
 - Commits locales sin preguntar, con `git commit -s`, en formato `tipo(ámbito): resumen [Task N]`. Sin líneas de atribución a herramientas ni nombres de modelos.
-- **Solo con permiso de Edgar, cada vez:** `push`, abrir o fusionar un PR, comentar en GitHub, borrar ramas y publicar. Una autorización no vale para la siguiente.
-- Los PR van a `develop`, con *squash*. Nunca a `main` durante el desarrollo.
+- **Solo con permiso de Edgar, cada vez:** `push`, abrir o fusionar un PR, comentar o abrir un *issue* en GitHub y borrar ramas. Una autorización no vale para la siguiente.
+- **Solo Edgar:** publicar (en Maven Central o en otro repositorio), hacer público el repositorio y crear etiquetas. Ningún agente lo hace.
+- Los PR van a `develop`, con *squash*. La única excepción es el PR final `develop` → `main`, con permiso de Edgar (`docs/publicacion.md`).
 - Trabaja en este mismo directorio, sin *worktree*: los agentes de `.claude/agents/` no se versionan y no existirían en otro.
 
 ## Ciclo de cada tarea
@@ -37,6 +38,7 @@
 | 7 | `cache-consistency-reviewer`, `ecc:java-reviewer` |
 | 8 | Ninguno |
 | 9 | `ecc:security-reviewer` |
+| 9.1 | `cache-consistency-reviewer`, `ecc:silent-failure-hunter` |
 
 Si falla la compilación y no es evidente, `ecc:kotlin-build-resolver`. De `ecc:kotlin-reviewer` y `ecc:java-reviewer` se descartan los hallazgos sobre Android, Compose, Spring o Quarkus: esto es una librería JVM.
 
@@ -49,10 +51,10 @@ Modelos: Sonnet para implementar y revisar; Opus para `cache-consistency-reviewe
 ./gradlew build
 ./gradlew updateKotlinAbi      # solo si cambió la API pública; revisa el diff del volcado
 ./gradlew checkKotlinAbi
-./gradlew valkeyTest           # desde la tarea 4; necesita Docker en marcha
-./gradlew functionalTest       # desde la tarea 6.1; necesita Docker en marcha
+./gradlew valkeyTest           # requiere Docker en marcha; sin él falla, no se omite
+./gradlew functionalTest       # requiere Docker en marcha; sin él falla, no se omite
 ./gradlew -p build-logic cleanTest test
-bash scripts/check-oss-docs.sh
+(for f in scripts/check-*.sh scripts/test/*.sh; do bash "$f" || exit 1; done)
 ```
 
 No declares que algo pasa sin haberlo ejecutado en ese estado del código. Una tarea `UP-TO-DATE` no prueba nada.
@@ -67,3 +69,4 @@ No declares que algo pasa sin haberlo ejecutado en ese estado del código. Una t
 - En `runTest`, un `async` hijo que falla hace fallar la prueba aunque se capture en `await()`: usa `runCatching` dentro del `async`.
 - No se debilita ni se borra una prueba para que pase el build.
 - No subas secretos, correos personales ni rutas locales.
+- Ningún agente abre, lee, copia ni modifica `~/.gradle/gradle.properties` ni claves GPG privadas (`~/.gnupg`). Las pruebas de firma usan una clave desechable en un `GNUPGHOME` temporal.
