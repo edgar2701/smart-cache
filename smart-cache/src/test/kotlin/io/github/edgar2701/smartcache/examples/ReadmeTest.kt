@@ -69,6 +69,13 @@ class ReadmeTest {
         }
     }
 
+    @Test
+    fun `the GLIDE dependency the README asks for has the version of the build`() {
+        val catalog = File("../gradle/libs.versions.toml").readText()
+        val version = Regex("""(?m)^valkey-glide = "([^"]+)"""").find(catalog)!!.groupValues[1]
+        assertTrue("`io.valkey:valkey-glide:$version`" in readme)
+    }
+
     private companion object {
         const val EXAMPLE = "example: "
         const val INSTALL = "install"

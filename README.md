@@ -43,7 +43,7 @@ Java users who only call the Java API need the first dependency. For classes gen
 
 ## Kotlin
 
-Every Kotlin and Java block below is compiled by the build, and a test fails if this file and the code differ. The `local` examples run as written; the `remote` and `tiered` ones run against in-memory stand-ins, and their `connect` functions are only compiled.
+Every Kotlin and Java block below is compiled by the build, and a test fails if this file and the code differ. The `local` examples run as written; the `remote` and `tiered` ones run against in-memory stand-ins, and the code that connects or configures is only compiled.
 
 The types the examples use:
 
@@ -102,7 +102,7 @@ suspend fun localExample(repository: UserRepository) {
 
 ### `remote`
 
-Create one `SmartCaches` per application, reuse it, and `close()` it on shutdown.
+Create one `SmartCaches` per application, reuse it, and `close()` it on shutdown. For an ACL user or a cluster, see [Connecting with an ACL user or to a cluster](#connecting-with-an-acl-user-or-to-a-cluster).
 
 <!-- example: RemoteExample.kt -->
 ```kotlin
@@ -363,7 +363,10 @@ When Valkey answers again, the instance deletes the pending keys from Valkey, se
 
 **Valkey refuses an order** (permissions or data). That is not an outage. A load logs it and uses the source. `put`, `invalidate` and `write` throw `SmartCacheException` after trying; with `write`, **your block has already run**, so do not repeat it blindly.
 
-**At startup.** `remote` and `tiered` block until Valkey answers or is found not to answer; in the second case they start in outage mode and log what to check. A wrong or missing password throws `SmartCacheException`. On a single server, a wrong host, port or TLS setting looks like an outage. On a cluster, a wrong TLS setting throws, and so does a node that accepts TCP but takes more than 30 s to answer.
+**At startup.** `remote` and `tiered` block until Valkey answers or is found not to answer; in the second case they start in outage mode and log what to check. A wrong or missing password, or a user without the permissions needed to connect, throws `SmartCacheException`.
+
+- **Single server:** a wrong host, port or TLS setting looks like an outage.
+- **Cluster:** the library first tries a TCP connection to the addresses of `host`. If none answers, it starts in outage mode. **If any accepts the connection and the client then fails to connect, for whatever reason, it throws.** Examples: a wrong TLS setting, a node that takes more than 30 s to answer, or a proxy or load balancer that accepts connections in front of a cluster that is down.
 
 **Cluster notes.**
 
@@ -394,7 +397,7 @@ It is always bounded, but the windows are real:
 
 - TLS is on by default. **`tls = false` with a password sends the password in clear text**: use it only on a trusted local network.
 - The library logs through `System.Logger` (name `io.github.edgar2701.smartcache`). Its logs and exceptions never hold keys, values or passwords.
-- GLIDE has its own **native logger, which writes to standard output and can show addresses**. The library does not change it; you configure it with `glide.api.logging.Logger` (add `io.valkey:valkey-glide` to your compile dependencies to call it). The check that the password does not leak covers GLIDE's default log level: if you turn on its debug or trace log, that is your responsibility.
+- GLIDE has its own **native logger, which writes to standard output and can show addresses**. The library does not change it; you configure it with `glide.api.logging.Logger` (to call it, add `io.valkey:valkey-glide:2.6.0`, the version this library uses, to your compile dependencies). The check that the password does not leak covers GLIDE's default log level: if you turn on its debug or trace log, that is your responsibility.
 
 <!-- example: GlideLogging.kt -->
 ```kotlin
@@ -426,9 +429,43 @@ On a cluster, add `+cluster|slots` and run it on every node. The client also tri
 
 Without `PING` or `INFO` (or, on a cluster, `CLUSTER SLOTS`), startup throws. Without access to the keys, every order is refused. In `tiered`, without `SUBSCRIBE` or access to the channel the instance stays in outage mode; without `PUBLISH`, notices fail and are logged.
 
+### Connecting with an ACL user or to a cluster
+
+Pass `username` to authenticate as the ACL user (without it you are the `default` user, and these permissions do not apply to you), and `cluster = true` for a Valkey Cluster.
+
+<!-- example: ClusterConfig.kt -->
+```kotlin
+import io.github.edgar2701.smartcache.ValkeyConfig
+
+fun aclUserOnCluster(): ValkeyConfig =
+    ValkeyConfig(
+        host = "valkey.internal", // any node of the cluster
+        username = "my-app", // the ACL user; leave it out for the default user
+        password = System.getenv("VALKEY_PASSWORD"), // required with a username
+        cluster = true, // leave it out for a single server
+    )
+```
+
+<!-- example: ClusterConfig.java -->
+```java
+import io.github.edgar2701.smartcache.ValkeyConfig;
+
+public final class ClusterConfig {
+    public static ValkeyConfig aclUserOnCluster() {
+        return new ValkeyConfig(
+                "valkey.internal", // any node of the cluster
+                6379,
+                "my-app", // username: the ACL user; null for the default user
+                System.getenv("VALKEY_PASSWORD"), // password: required with a username
+                true, // tls
+                true); // cluster: false for a single server
+    }
+}
+```
+
 ## Compared with other options
 
-Checked in the official documentation of each project on 2026-12-22; check them again before you decide. smart-cache is narrower than these: no method annotations, no framework integration and no metrics.
+Checked in the official documentation of each project on 2026-12-22; check them again before you decide. smart-cache is narrower than JetCache and Redisson: no method annotations, no framework integration and no metrics. GLIDE client-side caching is a feature of the Valkey client, not a cache library of this kind.
 
 - **[JetCache](https://github.com/alibaba/jetcache/blob/master/docs/EN/Readme.md)** is a Java cache abstraction with annotation-based method caching and two-level caching. It can invalidate the local caches of other JVMs after an update when you [set `syncLocal` and a `broadcastChannel`](https://github.com/alibaba/jetcache/blob/master/docs/EN/GettingStarted.md). Version 2.8 and later need Java 17; 2.7 and earlier run on Java 8.
 - **[Redisson](https://redisson.pro/docs/data-and-services/collections/)** offers a map with a local cache (`getLocalCachedMap`, in the open-source version) whose instances exchange update and invalidation events over a pub/sub channel, with configurable synchronization and reconnection strategies. Its [Spring Cache and JCache variants with local cache](https://redisson.pro/docs/cache-api-implementations/) are available only in Redisson PRO.
