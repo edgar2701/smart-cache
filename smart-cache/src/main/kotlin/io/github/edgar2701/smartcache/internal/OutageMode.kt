@@ -2,10 +2,16 @@
 package io.github.edgar2701.smartcache.internal
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -20,6 +26,9 @@ internal object OutageLimits {
     /** The most pending keys an instance keeps (§3.2). */
     const val PENDING_LIMIT = 100_000
 }
+
+/** How often `close()` looks whether what was under way reached Valkey. */
+private const val CLOSE_POLL_MILLIS = 5L
 
 /**
  * The outage mode of §3.2, one per [io.github.edgar2701.smartcache.SmartCaches], shared by its caches.
@@ -68,6 +77,21 @@ internal class OutageMode(
     private val lock = Any()
 
     @Volatile private var down = false
+
+    /** Set by [close]: from then on nothing enters outage mode, and no line says so. */
+    @Volatile private var closing = false
+
+    /** The invalidations of several keys under way ([tracking]). */
+    private val operations = AtomicInteger()
+
+    /** The keys of the orders and notices under way, with how many of each; guarded by [lock]. */
+    private val sending = HashMap<Pending, Int>()
+
+    /** The keys that the recovery took from [pending] and has not deleted yet; guarded by [lock]. */
+    private val recovering = HashSet<Pending>()
+
+    /** Where the orders run, so that cancelling a caller does not cancel what it already ordered ([apart]). */
+    private val orders = CoroutineScope(SupervisorJob())
     private val pending = LinkedHashSet<Pending>()
     private var overflowLogged = false
 
@@ -115,11 +139,130 @@ internal class OutageMode(
             true
         }
 
+    /**
+     * Runs [block], the order about [encoded] of [cache] and what follows it, apart from the caller: a caller that is
+     * cancelled stops waiting, and [block] goes on. [block] starts before this first suspends, so its order is given in
+     * any case, and resumes on whichever thread completes it: what follows does not wait for a thread of the caller,
+     * which `close()` may be blocking.
+     */
+    suspend fun <T> apart(
+        cache: String,
+        encoded: String,
+        block: suspend () -> T,
+    ): T {
+        val context = currentCoroutineContext().minusKey(Job) + Dispatchers.Unconfined
+        return orders
+            .async(context, CoroutineStart.UNDISPATCHED) { whileSending(Pending(cache, encoded), block) }
+            .await()
+    }
+
+    /**
+     * Sends [order], the `DEL` or `SET` of [encoded] in [cache]. `false` if it got no answer or was not sent: the key is
+     * then pending and the instance in outage mode. A refusal of Valkey is thrown. Call it in [apart].
+     */
+    suspend fun deliver(
+        cache: String,
+        encoded: String,
+        order: suspend () -> Unit,
+    ): Boolean {
+        while (true) {
+            try {
+                order()
+                return true
+            } catch (failure: L2StoreException) {
+                if (!failure.unavailable) throw failure
+                if (!failure.refusedByOutage) {
+                    recordFailure(cache, encoded, failure.reason)
+                    return false
+                }
+                // Refused while the instance was down. If it recovered meanwhile, send it again: nothing failed.
+                if (notePending(cache, encoded)) return false
+            }
+        }
+    }
+
+    /**
+     * Sends [notice], the publication for [encoded] in [cache]. In outage mode, or closing, a notice that did not get
+     * through leaves its key pending, without a line in the log: the recovery deletes it again and publishes it. Any
+     * other failure is thrown, for the caller to log. Call it where the caller cannot be cancelled.
+     */
+    suspend fun deliverNotice(
+        cache: String,
+        encoded: String,
+        notice: suspend () -> Unit,
+    ) {
+        val key = Pending(cache, encoded)
+        whileSending(key) {
+            while (true) {
+                try {
+                    notice()
+                    break
+                } catch (failure: L2StoreException) {
+                    if (!failure.unavailable) throw failure
+                    if (notePending(cache, encoded)) break
+                    if (closing) {
+                        synchronized(lock) { addLocked(key) }
+                        break
+                    }
+                    if (!failure.refusedByOutage) throw failure
+                }
+            }
+        }
+    }
+
+    /** Runs [block], an operation on several keys, so that [close] also waits between one key and the next. */
+    suspend fun <T> tracking(block: suspend () -> T): T {
+        operations.incrementAndGet()
+        try {
+            return block()
+        } finally {
+            operations.decrementAndGet()
+        }
+    }
+
+    private suspend fun <T> whileSending(
+        key: Pending,
+        block: suspend () -> T,
+    ): T {
+        synchronized(lock) { sending.merge(key, 1, Int::plus) }
+        try {
+            return block()
+        } finally {
+            synchronized(lock) { sending.computeIfPresent(key) { _, count -> (count - 1).takeIf { it > 0 } } }
+        }
+    }
+
+    /**
+     * For `close()`, before the client closes: stops entering outage mode and waits, blocking this thread at most [wait],
+     * for what is under way to reach Valkey. Logs one warning if some changed keys may not have reached it.
+     */
+    fun close(wait: Duration) {
+        synchronized(lock) { closing = true }
+        val start = System.nanoTime()
+        var interrupted = false
+        while (!interrupted && underWay() && System.nanoTime() - start < wait.inWholeNanoseconds) {
+            try {
+                Thread.sleep(CLOSE_POLL_MILLIS)
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
+        val lost = synchronized(lock) { HashSet(sending.keys).apply { addAll(pending) }.apply { addAll(recovering) }.size }
+        if (lost == 0) return
+        logger.log(
+            System.Logger.Level.WARNING,
+            "Closing with $lost changed keys that Valkey may not have received: it can keep their old values until ttl",
+        )
+    }
+
+    private fun underWay(): Boolean = operations.get() > 0 || synchronized(lock) { sending.isNotEmpty() }
+
     private fun enterLocked(
         reason: String,
         atStartup: Boolean,
     ) {
-        if (down) return
+        if (down || closing) return
         down = true
         val message =
             if (atStartup) {
@@ -192,15 +335,23 @@ internal class OutageMode(
     private suspend fun recover(): Boolean {
         while (true) {
             checkpoints.beforeRecoveryStep(RecoveryStep.DELETE_PENDING)
-            val batch = synchronized(lock) { pending.toList().also { pending.clear() } }
+            val batch =
+                synchronized(lock) {
+                    recovering.addAll(pending)
+                    pending.toList().also { pending.clear() }
+                }
             var done = 0
             try {
                 for (key in batch) {
                     deletePending(key)
                     done++
+                    synchronized(lock) { recovering.remove(key) }
                 }
             } catch (failure: Throwable) {
-                synchronized(lock) { batch.subList(done, batch.size).forEach(::addLocked) }
+                synchronized(lock) {
+                    batch.subList(done, batch.size).forEach(::addLocked)
+                    recovering.clear()
+                }
                 throw failure
             }
             checkpoints.beforeRecoveryStep(RecoveryStep.BUMP_MARKS)

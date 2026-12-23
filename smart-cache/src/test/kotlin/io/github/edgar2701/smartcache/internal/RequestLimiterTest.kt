@@ -83,7 +83,7 @@ class RequestLimiterTest {
         }
 
     @Test
-    fun `a caller cancelled while it waits takes no turn`() =
+    fun `a caller cancelled while it waits keeps its request in line, and it is sent in its turn`() =
         runTest {
             val limiter = RequestLimiter(1)
             val sent = Sent()
@@ -95,8 +95,47 @@ class RequestLimiterTest {
             waiting.cancel()
             sent.futures[0].complete("a")
             runCurrent()
+            assertEquals(2, sent.futures.size, "the request of the cancelled caller is sent")
+            sent.futures[1].complete("b")
+            runCurrent()
 
+            assertEquals(3, sent.futures.size)
+        }
+
+    @Test
+    fun `whoever completes a request sends the next one, without any caller running`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+            val sent = Sent()
+            repeat(3) { call(limiter, sent) }
+            runCurrent()
+
+            // No runCurrent from here on: the dispatcher of the callers is busy.
+            sent.futures[0].complete("a")
             assertEquals(2, sent.futures.size)
+            sent.futures[1].complete("b")
+            assertEquals(3, sent.futures.size)
+        }
+
+    @Test
+    fun `a long line of requests that are complete on return does not overflow the stack`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+            val first = CompletableFuture<String>()
+            var sentAtOnce = 0
+            val head = backgroundScope.async { limiter.send({ first }).await() }
+            val rest =
+                List(100_000) {
+                    backgroundScope.async { limiter.send({ CompletableFuture.completedFuture("v").also { sentAtOnce++ } }).await() }
+                }
+            runCurrent()
+
+            first.complete("a")
+            runCurrent()
+
+            assertEquals(100_000, sentAtOnce)
+            assertEquals("a", head.await())
+            assertEquals("v", rest.last().await())
         }
 
     @Test
@@ -129,7 +168,7 @@ class RequestLimiterTest {
             assertEquals(listOf("TimeoutException"), gate.reasons)
             calls.drop(1).forEach {
                 val failure = it.await().exceptionOrNull() as L2StoreException
-                assertTrue(failure.unavailable, "the key of a delete stays pending")
+                assertTrue(failure.unavailable && failure.refusedByOutage, "the key of a delete stays pending")
             }
         }
 
@@ -148,21 +187,6 @@ class RequestLimiterTest {
 
             assertEquals(emptyList<String>(), gate.reasons)
             assertEquals(2, sent.futures.size)
-        }
-
-    @Test
-    fun `a notice with no answer does not tell the gate, as it never started an outage`() =
-        runTest {
-            val gate = Gate()
-            val limiter = RequestLimiter(1).also { it.gate = gate }
-            val sent = Sent()
-            backgroundScope.async { runCatching { limiter.send(sent::request, startsOutage = false).await() } }
-            runCurrent()
-
-            sent.futures[0].completeExceptionally(TimeoutException("t"))
-            runCurrent()
-
-            assertEquals(emptyList<String>(), gate.reasons)
         }
 
     @Test
@@ -204,8 +228,9 @@ class RequestLimiterTest {
             runCurrent()
 
             limiter.close()
-            sent.futures[0].completeExceptionally(TimeoutException("t"))
             runCurrent()
+
+            assertTrue(calls.drop(1).all { it.isCompleted }, "they do not wait for the requests in flight")
 
             assertEquals(1, sent.futures.size)
             calls.drop(1).forEach { assertEquals("ClosingException", it.await().reason()) }

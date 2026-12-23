@@ -42,6 +42,9 @@ internal class InMemoryBusHub(
     /** When set, `publish` throws it after recording the attempt. */
     @Volatile var publishFailure: Throwable? = null
 
+    /** Runs after each attempt to publish was recorded, before [publishFailure]. */
+    @Volatile var onPublish: () -> Unit = {}
+
     /** When set, `subscribe` throws it after recording the attempt. */
     @Volatile var subscribeFailure: Throwable? = null
 
@@ -83,6 +86,7 @@ internal class InMemoryBusHub(
     ) {
         log?.add("PUBLISH $channel")
         published += channel to payload
+        onPublish()
         publishFailure?.let { throw it }
         if (toLose.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) return
         if (hold) {

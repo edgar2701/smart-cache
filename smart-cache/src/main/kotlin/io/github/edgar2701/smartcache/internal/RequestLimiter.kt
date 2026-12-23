@@ -2,7 +2,6 @@
 package io.github.edgar2701.smartcache.internal
 
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.sync.Semaphore
 import java.util.concurrent.CompletableFuture
 import kotlin.coroutines.CoroutineContext
 
@@ -30,14 +29,18 @@ internal object RecoveryTraffic : CoroutineContext.Element, CoroutineContext.Key
 /**
  * Bounds the requests that the one GLIDE client of an instance has uncompleted, below the limit set on the client
  * ([GLIDE_LIMIT]): above its limit GLIDE rejects a request without sending it, and a rejected `DEL` would be lost. A
- * request over [maxRequests] waits for its turn, in order of arrival.
+ * request over [maxRequests] waits in line, in order of arrival.
+ *
+ * **Requests wait, not coroutines.** The line holds the requests themselves, and whoever completes one sends the next
+ * from the thread that completed it, GLIDE's. So a turn never goes to a coroutine that cannot run (a source that blocks
+ * its dispatcher), and cancelling a caller takes nothing out of the line: what was ordered is sent.
  *
  * **A turn lasts as long as GLIDE counts the request**: until the future that GLIDE returned completes, by an answer or
- * by `requestTimeout`. Cancelling the caller does not end it, because GLIDE goes on counting a request that nobody
- * waits for (measured with 2.6.0): [send] gives back a copy of the future, and cancelling the copy cancels nothing.
+ * by `requestTimeout`. GLIDE goes on counting a request that nobody waits for (measured with 2.6.0), so [send] gives
+ * back a copy of the future, and cancelling the copy cancels nothing.
  *
- * **A hung Valkey.** A read or write with no answer tells the [gate] before it gives its turn back, so the next in line
- * finds the instance in outage mode and fails at once, without being sent, instead of waiting for its own timeout.
+ * **A hung Valkey.** A request with no answer tells the [gate] before it gives its turn back, so those in line find the
+ * instance in outage mode and fail at once, without being sent, instead of each waiting for its own timeout.
  *
  * **Recovery** ([RecoveryTraffic]) is one coroutine per instance, with one request at a time: it takes no turn, so it
  * never waits behind the others. [GLIDE_LIMIT] leaves room for it.
@@ -45,61 +48,117 @@ internal object RecoveryTraffic : CoroutineContext.Element, CoroutineContext.Key
 internal class RequestLimiter(
     maxRequests: Int = MAX_REQUESTS,
 ) {
-    private val turns = Semaphore(maxRequests)
+    /** Guards [free], [line] and the change of [closed]. Nothing is sent or completed while it is held. */
+    private val lock = Any()
+    private var free = maxRequests
+    private val line = ArrayDeque<Waiting<*>>()
 
     @Volatile var gate: OutageGate = OutageGate.None
 
     @Volatile private var closed = false
 
     /**
-     * Calls [request] in its turn. Throws an unavailable [L2StoreException], without calling it, once [close] was called,
-     * or when it had to wait and the instance entered outage mode meanwhile. [startsOutage] is `false` for what §3.2
-     * does not count as a read or a write (the notices): no answer to them does not put the instance in outage mode.
+     * Calls [request] now, or puts it in line, and gives back a future with its outcome. It fails with an unavailable
+     * [L2StoreException], without [request] being called, once [close] was called, or when it had to wait and the
+     * instance is in outage mode by the time its turn comes ([L2StoreException.refusedByOutage]).
      */
-    suspend fun <T> send(
-        request: () -> CompletableFuture<T>,
-        startsOutage: Boolean = true,
-    ): CompletableFuture<T> {
+    suspend fun <T> send(request: () -> CompletableFuture<T>): CompletableFuture<T> {
         if (currentCoroutineContext()[RecoveryTraffic] != null) {
-            checkOpen()
+            if (closed) throw closedFailure()
             return request().thenApply { it }
         }
-        val waited = !turns.tryAcquire()
-        if (waited) turns.acquire()
-        var sent = false
-        try {
-            checkOpen()
-            if (waited && gate.isDown) throw L2StoreException("OutageMode", unavailable = true)
-            val reply =
-                request().whenComplete { _, failure ->
-                    try {
-                        if (failure != null && startsOutage) report(failure)
-                    } finally {
-                        turns.release()
-                    }
-                }
-            sent = true
-            // A copy of it: cancelling `reply` itself would skip its action, and the turn would never come back.
-            return reply.thenApply { it }
-        } finally {
-            if (!sent) turns.release()
+        val outcome = CompletableFuture<T>()
+        val waits =
+            synchronized(lock) {
+                if (closed) throw closedFailure()
+                val full = free == 0 || line.isNotEmpty()
+                if (full) line.addLast(Waiting(request, outcome)) else free--
+                full
+            }
+        if (!waits) {
+            var started = false
+            try {
+                start(request, outcome)
+                started = true
+            } finally {
+                if (!started) release()
+            }
+        }
+        return outcome.thenApply { it }
+    }
+
+    /** From now on nothing is sent, and what waits in line fails at once. */
+    fun close() {
+        val dropped =
+            synchronized(lock) {
+                closed = true
+                line.toList().also { line.clear() }
+            }
+        dropped.forEach { it.outcome.completeExceptionally(closedFailure()) }
+    }
+
+    /** Calls [request], which holds a turn: the turn comes back when its future completes. */
+    private fun <T> start(
+        request: () -> CompletableFuture<T>,
+        outcome: CompletableFuture<T>,
+    ) {
+        request().whenComplete { value, failure ->
+            try {
+                if (failure != null) report(failure)
+            } finally {
+                // The next in line first: whoever waits for this outcome cannot hold the line.
+                release()
+                if (failure == null) outcome.complete(value) else outcome.completeExceptionally(failure)
+            }
         }
     }
 
-    /** From now on nothing is sent: those that wait end as soon as they get their turn. */
-    fun close() {
-        closed = true
+    /**
+     * Gives a turn back and serves the line. A loop, and not one call inside another, for the requests that are over at
+     * once (refused, or a future complete on return): a long line of them must not overflow the stack.
+     */
+    private fun release() {
+        synchronized(lock) { free++ }
+        if (serving.get() == true) return
+        serving.set(true)
+        try {
+            while (true) {
+                val next = synchronized(lock) { if (free > 0) line.removeFirstOrNull()?.also { free-- } else null } ?: return
+                serve(next)
+            }
+        } finally {
+            serving.set(false)
+        }
     }
 
-    private fun checkOpen() {
-        if (closed) throw L2StoreException("ClosingException", unavailable = true)
+    /** Whether this thread is already in the loop of [release]. */
+    private val serving = ThreadLocal<Boolean>()
+
+    private fun <T> serve(waiting: Waiting<T>) {
+        var started = false
+        try {
+            if (gate.isDown) throw L2StoreException("OutageMode", unavailable = true, refusedByOutage = true)
+            start(waiting.request, waiting.outcome)
+            started = true
+        } catch (failure: Throwable) {
+            waiting.outcome.completeExceptionally(failure)
+        } finally {
+            if (!started) release()
+        }
     }
+
+    private fun closedFailure() = L2StoreException("ClosingException", unavailable = true)
 
     private fun report(failure: Throwable) {
         val cause = unwrap(failure)
         // While closing, a failure says nothing about Valkey.
         if (!closed && saysNoAnswer(cause)) gate.noAnswer(cause.javaClass.simpleName)
     }
+
+    private class Waiting<T>(
+        val request: () -> CompletableFuture<T>,
+        val outcome: CompletableFuture<T>,
+    )
 
     companion object {
         /** The requests of the operations that an instance has uncompleted at most. */

@@ -9,6 +9,8 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What a [io.github.edgar2701.smartcache.SmartCaches] needs from its surroundings. Tests replace all of it:
@@ -29,6 +31,8 @@ internal class CacheRuntime(
     val checkpoints: Checkpoints = Checkpoints.NONE,
     timerDispatcher: CoroutineDispatcher? = null,
     val logger: System.Logger = System.getLogger(LOGGER_NAME),
+    /** The most that `close()` waits, in real time, to send what is under way to Valkey. */
+    val closeWait: Duration = 5.seconds,
 ) {
     private val timerThreadRef = AtomicReference<Thread?>()
     private val ownedTimer: ScheduledThreadPoolExecutor? = if (timerDispatcher == null) newTimerThread(timerThreadRef) else null

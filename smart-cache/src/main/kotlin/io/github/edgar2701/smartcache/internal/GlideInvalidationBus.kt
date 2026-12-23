@@ -37,7 +37,7 @@ internal class GlideInvalidationBus internal constructor(
 
     override suspend fun publish(message: String) {
         // GLIDE's order: the message first, then the channel.
-        connection.call(startsOutage = false) { it.publish(gs(message), gs(channel)) }
+        connection.call { it.publish(gs(message), gs(channel)) }
     }
 
     /**
@@ -50,7 +50,7 @@ internal class GlideInvalidationBus internal constructor(
         val timeoutMillis = connection.requestTimeoutMillis
         try {
             withTimeout(timeoutMillis.toLong().milliseconds + SUBSCRIBE_MARGIN) {
-                connection.call(startsOutage = false) { it.subscribe(setOf(channel), timeoutMillis) }
+                connection.call { it.subscribe(setOf(channel), timeoutMillis) }
             }
         } catch (expired: TimeoutCancellationException) {
             throw L2StoreException("TimeoutException", unavailable = true)

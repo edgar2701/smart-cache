@@ -49,6 +49,8 @@ internal suspend fun classifyGlideError(
     seedsAnswer: suspend () -> Boolean,
 ): L2StoreException {
     val cause = unwrap(error)
+    // Already classified: a request that was never sent ([RequestLimiter]).
+    if (cause is L2StoreException) return cause
     val reason = cause.javaClass.simpleName
     val unavailable =
         when {

@@ -60,16 +60,13 @@ internal class GlideConnection internal constructor(
 
     /**
      * Runs [request] on the client, in its turn ([RequestLimiter]), and classifies its failure; without a client, Valkey
-     * has not answered yet. Cancelling the caller ends its wait, not the request.
+     * has not answered yet. Cancelling the caller ends its wait, not the request, which is sent all the same.
      */
-    suspend fun <T> call(
-        startsOutage: Boolean = true,
-        request: (BaseClient) -> CompletableFuture<T>,
-    ): T {
+    suspend fun <T> call(request: (BaseClient) -> CompletableFuture<T>): T {
         val current = client ?: throw L2StoreException("ConnectionException", unavailable = true)
         val reply =
             try {
-                limiter.send({ request(current) }, startsOutage)
+                limiter.send { request(current) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (notSent: L2StoreException) {
@@ -78,7 +75,13 @@ internal class GlideConnection internal constructor(
                 // GLIDE can also fail before it returns a future, for example on a closed client.
                 throw classifyGlideError(failure, cluster, seeds::anyAnswers)
             }
-        return awaitGlide(reply, cluster, seeds::anyAnswers)
+        return try {
+            awaitGlide(reply, cluster, seeds::anyAnswers)
+        } catch (failure: L2StoreException) {
+            // What GLIDE says of a request that `close()` cut short is not a refusal of Valkey.
+            if (closed) throw L2StoreException(failure.reason, unavailable = true)
+            throw failure
+        }
     }
 
     /** Sends `PING`. */
