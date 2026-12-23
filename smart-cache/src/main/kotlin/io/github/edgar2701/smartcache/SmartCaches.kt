@@ -32,6 +32,9 @@ import kotlin.reflect.typeOf
  *
  * Each instance owns one daemon thread, `smart-cache-timer`, that enforces `loadTimeout`. Only [close] stops it: an
  * instance that is never closed keeps that thread alive until the JVM exits.
+ *
+ * Log lines go to the [System.Logger] named `io.github.edgar2701.smartcache`. In `remote` and `tiered` some are written
+ * on threads of GLIDE: its handler must not block, or it delays the requests to Valkey.
  */
 public class SmartCaches internal constructor(
     private val runtime: CacheRuntime,
