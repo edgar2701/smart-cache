@@ -8,10 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 /** Cancelling a future cancels the wait of its caller, nothing else (PLAN §2, §3.1). */
@@ -84,32 +88,51 @@ final class JavaFacadeCancellationTest {
         }
     }
 
-    @Test
-    void cancellingAWriteInvalidatesAnyway() throws Exception {
+    /**
+     * A cancelled write invalidates only after the change of the source: the coroutine keeps waiting for the stage of the
+     * block. A get that runs meanwhile reads the old value and stores it; the invalidation that follows the change removes it.
+     */
+    private static void cancelledWriteInvalidatesAfterTheStageCompletes(boolean all) throws Exception {
         var store = JavaFixtures.newStore();
         CountDownLatch deleted = new CountDownLatch(1);
         JavaFixtures.countDownOnDelete(store, deleted);
         CountDownLatch entered = new CountDownLatch(1);
         CompletableFuture<String> pending = new CompletableFuture<>();
+        AtomicReference<String> source = new AtomicReference<>("old");
         try (SmartCachesAsync caches = JavaFixtures.remote(store)) {
             SmartCacheAsync<String, String> cache =
-                    caches.cache("c", String.class, String.class, k -> CompletableFuture.completedFuture("v"), OPTIONS);
-            assertEquals("v", cache.get("k").get(GUARD_SECONDS, TimeUnit.SECONDS));
-            assertNotNull(store.peek("app:c:k"), "the value is in L2");
+                    caches.cache("c", String.class, String.class, k -> CompletableFuture.completedFuture(source.get()), OPTIONS);
+            Supplier<CompletionStage<String>> block =
+                    () -> {
+                        entered.countDown();
+                        return pending;
+                    };
 
-            CompletableFuture<String> write =
-                    cache.write(
-                            "k",
-                            () -> {
-                                entered.countDown();
-                                return pending;
-                            });
+            CompletableFuture<String> write = all ? cache.writeAll(Arrays.asList("k"), block) : cache.write("k", block);
             assertTrue(entered.await(GUARD_SECONDS, TimeUnit.SECONDS));
             assertTrue(write.cancel(true));
+            assertTrue(write.isCancelled(), "the caller sees the cancellation at once");
 
-            assertTrue(deleted.await(GUARD_SECONDS, TimeUnit.SECONDS), "the cancelled write still invalidated");
-            assertNull(store.peek("app:c:k"));
-            assertFalse(pending.isDone(), "the stage of the block is not touched");
+            // The change is not committed yet: a get reads the old value and stores it.
+            assertEquals("old", cache.get("k").get(GUARD_SECONDS, TimeUnit.SECONDS));
+            assertNotNull(store.peek("app:c:k"));
+            assertEquals(1, deleted.getCount(), "nothing is invalidated while the stage of the block runs");
+
+            source.set("new");
+            pending.complete("saved");
+
+            assertTrue(deleted.await(GUARD_SECONDS, TimeUnit.SECONDS), "the invalidation comes after the stage completed");
+            assertEquals("new", cache.get("k").get(GUARD_SECONDS, TimeUnit.SECONDS));
         }
+    }
+
+    @Test
+    void cancellingAWriteInvalidatesAfterTheStageCompletes() throws Exception {
+        cancelledWriteInvalidatesAfterTheStageCompletes(false);
+    }
+
+    @Test
+    void cancellingAWriteAllInvalidatesAfterTheStageCompletes() throws Exception {
+        cancelledWriteInvalidatesAfterTheStageCompletes(true);
     }
 }

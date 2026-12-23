@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/** What Java can see of the Kotlin types: what is `@JvmSynthetic` is not visible to the Java compiler. */
+final class JavaApiSurfaceTest {
+    @Test
+    void cacheOptionsBuilderShowsJavaOnlyMaxEntries() {
+        List<String> visible = new ArrayList<>();
+        for (Method method : CacheOptionsBuilder.class.getDeclaredMethods()) {
+            if (Modifier.isPublic(method.getModifiers()) && !method.isSynthetic()) {
+                visible.add(method.getName());
+            }
+        }
+        visible.sort(null);
+        assertEquals(List.of("getMaxEntries", "setMaxEntries"), visible, "Java cannot use the Kotlin Duration of the builder");
+    }
+
+    @Test
+    void cacheOptionsHasNoVisibleConstructor() {
+        for (Constructor<?> constructor : CacheOptions.class.getDeclaredConstructors()) {
+            assertTrue(!Modifier.isPublic(constructor.getModifiers()) || constructor.isSynthetic(), constructor.toString());
+        }
+    }
+
+    @Test
+    void createCacheIsNotVisibleFromJava() {
+        for (Method method : SmartCaches.class.getDeclaredMethods()) {
+            if (method.getName().equals("createCache")) {
+                assertTrue(method.isSynthetic(), "createCache exposes KType and Kotlin function types");
+            }
+        }
+    }
+}
