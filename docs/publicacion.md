@@ -1,6 +1,6 @@
 # Publicar 0.1.0: pasos manuales
 
-Esta lista la ejecuta Edgar, en este orden. Lo que se publica en Maven Central **no se puede borrar ni cambiar** ([inmutabilidad](https://central.sonatype.org/publish/requirements/immutability/)): un fallo se corrige con otra versión.
+Esta lista la ejecuta Edgar, en este orden. Los bloques de órdenes se pueden pegar en `zsh` o `bash`, desde la raíz del repositorio. Las palabras en mayúsculas como `HUELLA_SIN_ESPACIOS` se sustituyen antes de pegar. Donde un bloque termina en `PARAR`, algo falló: no se sigue. Lo que se publica en Maven Central **no se puede borrar ni cambiar** ([inmutabilidad](https://central.sonatype.org/publish/requirements/immutability/)): un fallo se corrige con otra versión.
 
 Estado de partida: el repositorio es privado, `main` es la rama por defecto y solo tiene el commit inicial, y la protección de ramas no está disponible mientras sea privado (ADR-031).
 
@@ -32,7 +32,7 @@ Central no admite firmar con subclaves ([requisitos de GPG](https://central.sona
 - [ ] Publicar la clave y comprobar que se puede descargar. `FPR` es la huella sin espacios:
 
   ```
-  FPR=<huella>
+  FPR=HUELLA_SIN_ESPACIOS
   gpg --keyserver hkps://keyserver.ubuntu.com --send-keys "$FPR"
   gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys "$FPR"
   ```
@@ -77,11 +77,17 @@ El ADR-031 pide `scripts/verify-repo-protection.sh`, que **no existe**. En su lu
 R=repos/edgar2701/smart-cache
 gh api $R --jq '{visibility, security_and_analysis, allow_squash_merge, allow_merge_commit, allow_rebase_merge}'
 gh api $R/rulesets --jq '.[] | {id, name, target, enforcement}'
-gh api $R/rulesets/<id>                      # para cada uno: reglas, refs, bypass_actors vacío
-gh api $R/private-vulnerability-reporting    # enabled: true
-gh api -i $R/vulnerability-alerts            # 204
-gh api $R/actions/permissions/workflow       # default_workflow_permissions: read
+gh api $R/private-vulnerability-reporting
+gh api -i $R/vulnerability-alerts
+gh api $R/actions/permissions/workflow
 gh api $R/actions/permissions/fork-pr-contributor-approval
+```
+
+Esperado: `private-vulnerability-reporting` da `enabled` a `true`; `vulnerability-alerts` responde 204; `workflow` da `default_workflow_permissions` a `read`. Después, una vez por cada `id` de ruleset, para ver reglas, referencias y que `bypass_actors` está vacío:
+
+```
+RULESET_ID=NUMERO_DEL_RULESET
+gh api repos/edgar2701/smart-cache/rulesets/$RULESET_ID
 ```
 
 - [ ] Anotar el resultado en ADR-031. Sus menciones a ADR-006 y ADR-008 son del plan anterior: esos ADR ya no existen.
@@ -94,31 +100,40 @@ gh api $R/actions/permissions/fork-pr-contributor-approval
 
 ## 7. Construir y firmar el *bundle*
 
-En el commit de `main` que se va a publicar, con Docker en marcha, JDK 21 y el árbol limpio:
+En `main`, con Docker en marcha y JDK 21. El bloque se detiene si hay cambios sin confirmar, si `SECURITY.md` aún tiene el hueco de la huella o si falla algo:
 
 ```
-git switch main && git pull --ff-only
-git status --porcelain                # sin salida
-git rev-parse HEAD                    # anotarlo: es el commit de la etiqueta
-./gradlew clean build checkKotlinAbi valkeyTest functionalTest
-./gradlew :smart-cache:publishAllPublicationsToReleaseStagingRepository
-release/consumer-check/run.sh 0.1.0 build/release/repository
+git switch main && git pull --ff-only &&
+  test -z "$(git status --porcelain)" &&
+  ! grep -q PGP-FINGERPRINT-PENDING SECURITY.md &&
+  git rev-parse HEAD &&
+  ./gradlew clean build checkKotlinAbi valkeyTest functionalTest "-Psigning.gnupg.keyName=" &&
+  ./gradlew :smart-cache:publishAllPublicationsToReleaseStagingRepository "-Psigning.gnupg.keyName=" &&
+  release/consumer-check/run.sh 0.1.0 build/release/repository &&
+  echo "LISTO PARA FIRMAR" || echo "PARAR"
 ```
 
-Después se firma. `gpg-agent` debe poder pedir la contraseña: desde Gradle no puede usar la terminal, así que se desbloquea antes (o se instala `pinentry-mac`). Si falla con `Inappropriate ioctl for device`, el agente no tenía la contraseña.
+- [ ] Anotar el *hash* que imprime `git rev-parse`: es el commit de la etiqueta.
+
+`-Psigning.gnupg.keyName=` (vacío) deja estos pasos sin firmar aunque la clave esté en `~/.gradle/gradle.properties`; si no, intentarían firmar antes de desbloquear `gpg-agent`.
+
+Después se firma. Desde Gradle, `gpg` no puede pedir la contraseña en la terminal, así que se desbloquea antes (o se instala `pinentry-mac`). Si falla con `Inappropriate ioctl for device`, el agente no tenía la contraseña. El `!` de `KEY` obliga a firmar con esa clave exacta, la primaria.
 
 ```
-FPR=<huella>
-KEY="$FPR"'!'                         # «!»: firmar con esa clave exacta, la primaria
+FPR=HUELLA_SIN_ESPACIOS
+KEY="$FPR"'!'
 export GPG_TTY=$(tty)
-echo prueba | gpg --local-user "$KEY" --clearsign > /dev/null
-./gradlew releaseBundle "-Psigning.gnupg.keyName=$KEY"
-unzip -l build/release/smart-cache-0.1.0-bundle.zip
+echo prueba | gpg --local-user "$KEY" --clearsign > /dev/null &&
+  ./gradlew releaseBundle "-Psigning.gnupg.keyName=$KEY" &&
+  release/verify-signatures.sh build/release/smart-cache-0.1.0-bundle.zip &&
+  unzip -l build/release/smart-cache-0.1.0-bundle.zip &&
+  cp build/release/smart-cache-0.1.0-bundle.zip "$HOME/" &&
+  echo "BUNDLE LISTO" || echo "PARAR"
 ```
 
-El ZIP tiene 20 ficheros en `io/github/edgar2701/smartcache/smart-cache/0.1.0/`: `.pom`, `.module`, `.jar`, `-sources.jar` y `-javadoc.jar`, cada uno con `.asc`, `.md5` y `.sha1`. Sin `maven-metadata.xml`.
+`release/verify-signatures.sh` comprueba que los cinco ficheros del *bundle* están firmados con la clave primaria cuya huella publica `SECURITY.md`. **No subir un ZIP que no haya pasado esta comprobación.**
 
-- [ ] Guardar una copia del ZIP fuera de `build/`.
+El ZIP tiene 20 ficheros en `io/github/edgar2701/smartcache/smart-cache/0.1.0/`: `.pom`, `.module`, `.jar`, `-sources.jar` y `-javadoc.jar`, cada uno con `.asc`, `.md5` y `.sha1`. Sin `maven-metadata.xml`. El bloque deja una copia en la carpeta personal.
 
 ## 8. Subir y publicar
 
@@ -128,25 +143,52 @@ El ZIP tiene 20 ficheros en `io/github/edgar2701/smartcache/smart-cache/0.1.0/`:
 
 ## 9. Verificar
 
-```
-mkdir verificacion && cd verificacion
-B=https://repo1.maven.org/maven2/io/github/edgar2701/smartcache/smart-cache/0.1.0
-for s in .pom .module .jar -sources.jar -javadoc.jar; do
-  f=smart-cache-0.1.0$s
-  curl -fsSO "$B/$f" && curl -fsSO "$B/$f.asc" && gpg --verify "$f.asc" "$f"
-done
-```
+Cuando la versión esté en Maven Central. Descarga lo publicado en un directorio temporal, comprueba el firmante y usa la librería desde el proyecto externo:
 
-- [ ] Cinco firmas correctas, con la huella de `SECURITY.md`.
-- [ ] En el directorio del repositorio: `release/consumer-check/run.sh 0.1.0 central`.
+```
+D=$(mktemp -d)
+B=https://repo1.maven.org/maven2/io/github/edgar2701/smartcache/smart-cache/0.1.0
+( cd "$D" && for s in .pom .module .jar -sources.jar -javadoc.jar; do
+    curl -fsSO "$B/smart-cache-0.1.0$s" && curl -fsSO "$B/smart-cache-0.1.0$s.asc" || exit 1
+  done ) &&
+  release/verify-signatures.sh "$D" &&
+  release/consumer-check/run.sh 0.1.0 central &&
+  echo "PUBLICADO Y VERIFICADO" || echo "PARAR"
+```
 
 ## 10. Etiqueta
 
+`COMMIT` es el *hash* anotado en el paso 7.
+
 ```
-git tag -s v0.1.0 -u "$KEY" -m "smart-cache 0.1.0" <commit anotado en el paso 7>
-git push origin v0.1.0
+FPR=HUELLA_SIN_ESPACIOS
+KEY="$FPR"'!'
+COMMIT=HASH_DEL_PASO_7
+export GPG_TTY=$(tty)
+git tag -s v0.1.0 -u "$KEY" -m "smart-cache 0.1.0" "$COMMIT" &&
+  git verify-tag v0.1.0 &&
+  git push origin v0.1.0
 ```
 
 - [ ] Crear la *release* de GitHub desde la etiqueta, con la entrada del `CHANGELOG.md` (opcional).
 
 Si algo falla antes del paso 8, se corrige por el flujo normal (`develop` → `main`) y se repite desde el paso 6 o 7. No se crea la etiqueta hasta que la versión esté publicada y verificada.
+
+## La siguiente versión: `develop` → `main` otra vez
+
+Por el *squash*, `main` y `develop` no comparten la historia de la versión anterior: un PR directo de `develop` a `main` da conflictos en todo lo que se vuelva a tocar. Se abre el PR desde una rama que parte de `main` y lleva el contenido exacto de `develop`.
+
+Vale mientras `main` solo reciba estos *squash*. Si `main` tiene algo más (por ejemplo, un PR de Dependabot fusionado allí), el bloque se detiene: primero se lleva ese cambio a `develop` y se compara a mano. Con el árbol limpio, porque `read-tree` descarta los cambios sin confirmar:
+
+```
+git fetch origin --tags &&
+  test -z "$(git status --porcelain)" &&
+  git diff --quiet v0.1.0 origin/main &&
+  git switch -c release/0.2.0 origin/main &&
+  git read-tree -u --reset origin/develop &&
+  git commit -s -m "chore(release): 0.2.0" &&
+  git diff --quiet HEAD origin/develop &&
+  echo "RAMA LISTA" || echo "PARAR"
+```
+
+Después, PR de `release/0.2.0` a `main`, como en el paso 6.
