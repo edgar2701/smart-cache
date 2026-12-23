@@ -11,7 +11,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 public class CacheOptionsBuilder internal constructor() {
     /**
-     * Required, greater than zero. Lifetime of an entry: in `local` mode in memory, in `remote` and `tiered` modes in
+     * Required, greater than zero and finite. Lifetime of an entry: in `local` mode in memory, in `remote` and `tiered` modes in
      * Valkey.
      */
     @get:JvmSynthetic @set:JvmSynthetic
