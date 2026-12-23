@@ -48,6 +48,12 @@ val testWithoutProtobuf by tasks.registering(Test::class) {
 
 tasks.named<Test>("test") {
     filter { excludeTestsMatching(noProtobufTestClass) }
+    // ReadmeTest compares the README with the sources of the examples: a change to either must run it again, also a
+    // change that leaves the compiled classes as they were.
+    inputs.file(rootProject.file("README.md")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .files(fileTree("src/test") { include("**/examples/**") })
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 tasks.named("check") { dependsOn(testWithoutProtobuf) }
