@@ -87,6 +87,13 @@ passes "good_release_in_a_directory" "$GOOD" "$WORK/SECURITY.md"
 passes "good_release_in_a_zip" "$WORK/bundle.zip" "$WORK/SECURITY.md"
 
 broken "one_signature_of_another_key" 'sign "$B!" smart-cache-1.0.0.jar' "not signed with the published key"
+# One .asc with two good signatures, the published key and another one, in both orders.
+broken "two_signatures_published_key_first" \
+  'gpg --batch --yes --local-user "$A!" --local-user "$B!" --armor --detach-sign smart-cache-1.0.0.jar' \
+  "exactly one signature"
+broken "two_signatures_published_key_last" \
+  'gpg --batch --yes --local-user "$B!" --local-user "$A!" --armor --detach-sign smart-cache-1.0.0.jar' \
+  "exactly one signature"
 broken "changed_file" 'echo more >>smart-cache-1.0.0.jar' "bad signature"
 broken "missing_signature" 'rm smart-cache-1.0.0.pom.asc' "no signature"
 broken "missing_file" 'rm smart-cache-1.0.0-sources.jar smart-cache-1.0.0-sources.jar.asc' "missing"

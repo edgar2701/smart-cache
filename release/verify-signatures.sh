@@ -49,8 +49,15 @@ count=0
 while IFS= read -r file; do
   [ -f "$file.asc" ] || fail "no signature for ${file##*/}"
   status="$(gpg --batch --status-fd 1 --verify "$file.asc" "$file" 2>/dev/null)" \
-    && printf '%s\n' "$status" | grep -q '^\[GNUPG:\] GOODSIG ' \
-    || fail "bad signature of ${file##*/}, an expired or revoked key, or a key that gpg does not have"
+    || fail "bad signature of ${file##*/}, or a key that gpg does not have"
+  # A .asc can hold several signatures, and each status line is about one of them: only one is accepted, so that all
+  # the lines checked here are about the same one.
+  for line in NEWSIG GOODSIG VALIDSIG; do
+    [ "$(printf '%s\n' "$status" | grep -c "^\[GNUPG:\] $line\( \|\$\)")" -eq 1 ] \
+      || fail "${file##*/}.asc must have exactly one signature, and a good one ($line)"
+  done
+  ! printf '%s\n' "$status" | grep -qE '^\[GNUPG:\] (EXPSIG|EXPKEYSIG|REVKEYSIG|BADSIG|ERRSIG) ' \
+    || fail "bad signature of ${file##*/}: expired, revoked or not verifiable"
   # VALIDSIG gives the key that signed (third field) and its primary key (last one). Both must be the published one.
   printf '%s\n' "$status" \
     | awk -v key="$EXPECTED" '$2 == "VALIDSIG" && $3 == key && $NF == key { found = 1 } END { exit !found }' \
