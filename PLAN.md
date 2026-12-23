@@ -44,7 +44,7 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 
 | Opción | Por defecto | Regla |
 |---|---|---|
-| `ttl` | obligatoria | > 0. Vida del dato en L2; en `local`, en memoria |
+| `ttl` | obligatoria | > 0 y finito (`Duration.INFINITE` se rechaza en los tres modos). Vida del dato en L2; en `local`, en memoria |
 | `localTtl` | el menor de `ttl` y 1 minuto | > 0 y ≤ `ttl`. Solo se admite en `tiered` |
 | `outageTtl` | en `tiered`, igual que `localTtl`; en `remote`, sin valor | > 0 y ≤ `ttl`. Vida en memoria de lo que se guarda con Valkey caído (§3.2). No se admite en `local` |
 | `maxEntries` | 10 000 | > 0. Entradas en memoria |
@@ -200,6 +200,8 @@ En `tiered`, una caída de Valkey deja cada instancia funcionando como una cach�
 
 El error se clasifica por su tipo en GLIDE, nunca por su mensaje. `TimeoutException`, `ConnectionException`, `ClosingException` y `CircuitBreakerException` son "no responde". `RequestException` es "rechaza la orden" (§3.1). En cluster, con el cluster parado, GLIDE da `RequestException` ("connection in recovery") al instante (medido). Por eso un `RequestException` en cluster hace la prueba TCP de las semillas de §2, una sola a la vez: las órdenes que fallan juntas esperan la misma prueba. Si ninguna semilla contesta, es modo caído; si alguna contesta, es un fallo de esa orden. Un `put`, `invalidate` o `write` cuya orden no recibe respuesta queda pendiente: pudo aplicarse o no.
 
+**Límite de peticiones en vuelo** (`RequestLimiter`, interno). Por encima de su límite, GLIDE rechaza una orden sin enviarla, con el mismo tipo `RequestException` que un rechazo de Valkey. Para no llegar ahí, una instancia tiene como mucho 500 peticiones sin completar y las demás esperan turno por orden de llegada; el límite de GLIDE se fija en 1 100. El turno dura hasta que GLIDE completa la petición, aunque quien llama se cancele. Una lectura o escritura sin respuesta avisa al modo caído antes de soltar su turno, y quien esperaba vuelve a mirarlo: no se envía y no espera otro vencimiento. La prueba cada 5 s y la recuperación no hacen cola. Si aun así GLIDE rechazara una orden, se reconoce por el punto de GLIDE que lanza la excepción (no por su mensaje) y cuenta como no enviada, no como rechazada: un borrado queda pendiente. Con Valkey sano pero lento, la espera de turno crece con la cola; `loadTimeout` no la cuenta.
+
 | Operación | `tiered` | `remote` |
 |---|---|---|
 | `get` | L1; si no está, la fuente, y se guarda en L1 con `outageTtl` | La fuente, con una sola carga por clave. Si se fijó `outageTtl`, igual que `tiered` (decisión F) |
@@ -319,6 +321,7 @@ GLIDE 2.6.0 contra Valkey 9.2.1, medido el 2026-11-28:
 - `SET NX PX` devuelve `OK` la primera vez y `null` la segunda. `GlideString` conserva los bytes exactos.
 - `publish` recibe primero el mensaje y después el canal.
 - Tras un corte, la suscripción se recupera sola y no repite mensajes.
+- Por encima de `inflightRequestsLimit` (1 000 si no se fija), la orden falla con `RequestException` antes de enviarse (medido el 2026-12-23, solo y en cluster). Una petición ocupa su hueco hasta que se completa por respuesta o por `requestTimeout`; cancelar el `CompletableFuture` devuelto no lo libera.
 - Cargar la clase `BaseClient` carga la librería nativa: el modo `local` no debe tocarla, y no se puede simular con mockk.
 - *Polling* y *callback* no se mezclan: aquí se usa *callback*, que debe ser breve y puede ejecutarse en paralelo.
 
@@ -650,6 +653,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Si aun así se rechaza un borrado, la clave queda pendiente. GLIDE usa el mismo tipo de error que para un rechazo por permisos y el mensaje no se lee: si cumplirlo obliga a cambiar §3.1, §3.2 o §3.3, preguntar a Edgar antes.
 - `ttl = Duration.INFINITE` se rechaza al crear la caché con `IllegalArgumentException`: hoy se acepta y no puede funcionar en L2 (razonado, no medido).
 - La KDoc de `write`, `invalidate` y `put` dice que lanzan `SmartCacheException` cuando Valkey rechaza la orden y, en `write`, que el bloque ya se ha ejecutado.
+- Hecho: el límite está descrito en §3.2. Medido con Valkey colgado y `requestTimeout` de 1 s, solo y en cluster: 2 000 lecturas, un `write` entre ellas o 6 000 `invalidate` terminan en algo más de 1 s, con una sola línea de log al entrar en modo caído.
 
 **Pruebas**
 - `valkeyTest`, en `remote` y `tiered`, con Valkey colgado bajo carga: un `write` en medio de 2 000 lecturas termina sin error y, al recuperarse, L2 no conserva el valor viejo.

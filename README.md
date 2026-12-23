@@ -305,7 +305,7 @@ public final class TieredExample {
 
 | Option | Default | Meaning |
 |---|---|---|
-| `ttl` | required | Lifetime in Valkey; in `local`, in memory |
+| `ttl` | required, finite | Lifetime in Valkey; in `local`, in memory |
 | `localTtl` | the smaller of `ttl` and 1 minute | `tiered` only. Lifetime in memory |
 | `outageTtl` | `localTtl` in `tiered`; unset in `remote` | Lifetime in memory of what is stored while Valkey is down. Not in `local` |
 | `maxEntries` | 10 000 | Entries in memory, per cache |
@@ -356,6 +356,8 @@ Instances running the old and the new code share the same keys, for example duri
 | `get` | Memory, else the source; kept for `outageTtl` | The source, one load per key. With `outageTtl` set, as `tiered` |
 | `put` | Kept in memory for `outageTtl`; key marked as pending | Key marked as pending; kept in memory only with `outageTtl` |
 | `invalidate`, `write` | Removed from memory; key marked as pending | The same |
+
+An instance has at most 500 requests to Valkey uncompleted at a time; the rest wait their turn, so a burst does not fail. When Valkey does not answer, those waiting find the outage mode and do not wait for a timeout of their own.
 
 These operations end without error. In `remote` without `outageTtl`, **the source receives every read** during an outage: if it has a rate limit, set `outageTtl`.
 
