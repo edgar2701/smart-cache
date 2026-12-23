@@ -26,7 +26,7 @@ java {
 
 // There is no generated API documentation (it would need a new dependency). Central requires the jar, so it says where
 // the documentation is: the KDoc is in the sources jar.
-val javadocJar by tasks.registering(Jar::class) {
+val javadocJar = tasks.register<Jar>("javadocJar") {
     description = "Builds the documentation jar that Maven Central requires."
     archiveClassifier.set("javadoc")
     val text =
@@ -102,7 +102,7 @@ if (signingKeyName != null) {
 }
 
 // Every publication to the staging directory starts from nothing, so no file of an earlier run ends up in the bundle.
-val cleanReleaseStaging by tasks.registering(Delete::class) {
+val cleanReleaseStaging = tasks.register<Delete>("cleanReleaseStaging") {
     delete(stagingDirectory, releaseDirectory.map { it.file(bundleName) })
 }
 
@@ -110,7 +110,7 @@ tasks.withType<PublishToMavenRepository>().configureEach {
     dependsOn(cleanReleaseStaging)
 }
 
-val releaseBundle by tasks.registering(Zip::class) {
+val releaseBundle = tasks.register<Zip>("releaseBundle") {
     description = "Builds and signs the bundle to upload to the Central Portal. Needs -Psigning.gnupg.keyName."
     group = "publishing"
     dependsOn("publishMavenPublicationToReleaseStagingRepository")
