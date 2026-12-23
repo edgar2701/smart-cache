@@ -17,8 +17,12 @@ local.properties
 # CodeGraph: índice local de la máquina, no se versiona
 .codegraph/
 
-# Claude Code: configuración y artefactos locales, no se versionan
-.claude/
+# Claude Code: configuración y artefactos locales, no se versionan,
+# salvo el revisor de consistencia que CLAUDE.md usa
+.claude/*
+!.claude/agents/
+.claude/agents/*
+!.claude/agents/cache-consistency-reviewer.md
 
 # Copias locales de referencias externas (artículos, documentación de terceros), no se versionan
 docs/referencias/
