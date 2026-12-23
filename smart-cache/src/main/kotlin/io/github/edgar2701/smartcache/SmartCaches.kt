@@ -232,7 +232,8 @@ public class SmartCaches internal constructor(
          *
          * **When Valkey refuses an order** (permissions or data), only that operation fails: a load uses the source, and
          * `put`, `invalidate` and `write` throw [SmartCacheException] after trying. The user needs `PING`, `INFO` (the
-         * client uses it to connect) and `GET`, `SET` and `DEL` on the keys `prefix:*`.
+         * client uses it to connect) and `GET`, `SET` and `DEL` on the keys `prefix:*`; on a cluster also
+         * `CLUSTER SLOTS`, granted on every node.
          *
          * Each instance owns a Valkey client and one daemon thread, `smart-cache-timer`; [close] releases both. Neither the
          * messages nor the logs hold keys, values or passwords.
