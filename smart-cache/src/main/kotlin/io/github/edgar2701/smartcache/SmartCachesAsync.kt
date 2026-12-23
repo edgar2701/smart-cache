@@ -7,7 +7,10 @@ import java.util.function.Function
 /**
  * The Java view of a [SmartCaches]: the same caches, with `CompletableFuture` instead of `suspend` and `Class` instead
  * of reified types. Get it with [SmartCaches.asAsync]. It holds no logic of its own: every cache it creates is a cache
- * of the underlying [SmartCaches].
+ * of the underlying [SmartCaches]. With assertions enabled (`-ea`) a failure may reach a future as a copy of the
+ * exception, of the same class and message, whose cause is the original; compare by type or walk the causes. The source
+ * and the blocks of `write` run on threads of the library (`Dispatchers.Default`) and must not block them: wrap blocking
+ * work in your own executor.
  */
 public interface SmartCachesAsync : AutoCloseable {
     /**

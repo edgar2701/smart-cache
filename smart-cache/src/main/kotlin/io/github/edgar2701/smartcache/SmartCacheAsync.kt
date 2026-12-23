@@ -12,11 +12,18 @@ import java.util.function.Supplier
  * **Errors** reach the future as it is: `join()` throws a `CompletionException` and `get()` an `ExecutionException`,
  * and the cause of both is the exception that [SmartCache] would throw (the exception of the source of truth, a
  * [LoadTimeoutException], an `IllegalArgumentException` for a bad key, an `IllegalStateException` after close, ...).
- * Nothing is thrown by the method itself, apart from a `NullPointerException` for a `null` argument.
+ * Nothing is thrown by the method itself, apart from a `NullPointerException` for a `null` argument. When assertions are
+ * enabled (`-ea`) the cause may be a copy of that exception, of the same class and message, whose own cause is the
+ * original: compare by type, or walk the causes.
+ *
+ * **Threading:** the source of truth and the `Supplier` of [write] run on threads of the library (`Dispatchers.Default`)
+ * and must not block them: wrap blocking work in your own executor and return its stage.
  *
  * **Cancelling a future** cancels the wait, not the work of others: cancelling the future of [get] does not cancel the
- * load that other callers share; cancelling the future of [write] or [writeAll] does not cancel the stage that [Supplier]
- * returned, and the keys are invalidated all the same.
+ * load that other callers share. Cancelling the future of [write] or [writeAll] completes it as cancelled at once, but
+ * does not cancel the stage that the [Supplier] returned: the keys are invalidated when that stage completes (never
+ * before, so that a `get` cannot store the old value again after the invalidation), and the work behind the cancelled
+ * future lives until then. A stage that never completes keeps it alive and the keys are never invalidated.
  */
 public interface SmartCacheAsync<K : Any, V : Any> {
     /**
@@ -28,7 +35,8 @@ public interface SmartCacheAsync<K : Any, V : Any> {
     /**
      * Calls [block] once, without retries, waits for the stage it returns and then invalidates [key], as
      * [SmartCache.write]. The future completes with the result of the stage, which is not cached. If [block] throws,
-     * or its stage fails or is cancelled, the key is invalidated all the same and the future fails with that error.
+     * or its stage fails or is cancelled, the key is invalidated all the same and the future fails with that error. If the
+     * future is cancelled, the key is invalidated when the stage completes.
      * The change must be committed inside the stage.
      */
     public fun <R> write(

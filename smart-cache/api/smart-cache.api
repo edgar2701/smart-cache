@@ -1,5 +1,6 @@
 public final class io/github/edgar2701/smartcache/CacheOptions {
 	public static final field Companion Lio/github/edgar2701/smartcache/CacheOptions$Companion;
+	public synthetic fun <init> (Ljava/time/Duration;Ljava/time/Duration;Ljava/time/Duration;Ljava/lang/Long;Ljava/time/Duration;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public static final fun ttl (Ljava/time/Duration;)Lio/github/edgar2701/smartcache/CacheOptions;
 	public final fun withLoadTimeout (Ljava/time/Duration;)Lio/github/edgar2701/smartcache/CacheOptions;
 	public final fun withLocalTtl (Ljava/time/Duration;)Lio/github/edgar2701/smartcache/CacheOptions;
@@ -12,16 +13,16 @@ public final class io/github/edgar2701/smartcache/CacheOptions$Companion {
 }
 
 public final class io/github/edgar2701/smartcache/CacheOptionsBuilder {
-	public final fun getLoadTimeout-UwyO8pc ()J
-	public final fun getLocalTtl-FghU774 ()Lkotlin/time/Duration;
+	public final synthetic fun getLoadTimeout-UwyO8pc ()J
+	public final synthetic fun getLocalTtl-FghU774 ()Lkotlin/time/Duration;
 	public final fun getMaxEntries ()J
-	public final fun getOutageTtl-FghU774 ()Lkotlin/time/Duration;
-	public final fun getTtl-FghU774 ()Lkotlin/time/Duration;
-	public final fun setLoadTimeout-LRDsOJo (J)V
-	public final fun setLocalTtl-BwNAW2A (Lkotlin/time/Duration;)V
+	public final synthetic fun getOutageTtl-FghU774 ()Lkotlin/time/Duration;
+	public final synthetic fun getTtl-FghU774 ()Lkotlin/time/Duration;
+	public final synthetic fun setLoadTimeout-LRDsOJo (J)V
+	public final synthetic fun setLocalTtl-BwNAW2A (Lkotlin/time/Duration;)V
 	public final fun setMaxEntries (J)V
-	public final fun setOutageTtl-BwNAW2A (Lkotlin/time/Duration;)V
-	public final fun setTtl-BwNAW2A (Lkotlin/time/Duration;)V
+	public final synthetic fun setOutageTtl-BwNAW2A (Lkotlin/time/Duration;)V
+	public final synthetic fun setTtl-BwNAW2A (Lkotlin/time/Duration;)V
 }
 
 public final class io/github/edgar2701/smartcache/LoadTimeoutException : io/github/edgar2701/smartcache/SmartCacheException {
@@ -53,7 +54,7 @@ public final class io/github/edgar2701/smartcache/SmartCaches : java/lang/AutoCl
 	public static final field Companion Lio/github/edgar2701/smartcache/SmartCaches$Companion;
 	public final fun asAsync ()Lio/github/edgar2701/smartcache/SmartCachesAsync;
 	public fun close ()V
-	public final fun createCache (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/reflect/KType;Lkotlin/reflect/KType;)Lio/github/edgar2701/smartcache/SmartCache;
+	public final synthetic fun createCache (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/reflect/KType;Lkotlin/reflect/KType;)Lio/github/edgar2701/smartcache/SmartCache;
 	public static final fun local ()Lio/github/edgar2701/smartcache/SmartCaches;
 	public static final fun remote (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;
 	public static final fun tiered (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;

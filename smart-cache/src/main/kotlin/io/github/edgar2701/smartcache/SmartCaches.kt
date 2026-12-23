@@ -85,6 +85,7 @@ public class SmartCaches internal constructor(
     ): SmartCache<K, V> = createCache(name, key, source, options, typeOf<K>(), typeOf<V>())
 
     @PublishedApi
+    @JvmSynthetic
     internal fun <K : Any, V : Any> createCache(
         name: String,
         key: ((K) -> String)?,

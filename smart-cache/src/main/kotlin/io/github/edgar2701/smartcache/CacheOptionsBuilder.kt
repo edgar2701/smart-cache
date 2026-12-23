@@ -14,6 +14,7 @@ public class CacheOptionsBuilder internal constructor() {
      * Required, greater than zero. Lifetime of an entry: in `local` mode in memory, in `remote` and `tiered` modes in
      * Valkey.
      */
+    @get:JvmSynthetic @set:JvmSynthetic
     public var ttl: Duration? = null
 
     /**
@@ -21,6 +22,7 @@ public class CacheOptionsBuilder internal constructor() {
      * in memory, and the longest an instance can serve an old value when a notice is lost. Default: the smaller of [ttl]
      * and one minute.
      */
+    @get:JvmSynthetic @set:JvmSynthetic
     public var localTtl: Duration? = null
 
     /**
@@ -29,6 +31,7 @@ public class CacheOptionsBuilder internal constructor() {
      * In `tiered` it defaults to [localTtl]. In `remote` it has no default: without it, every `get` of the outage asks
      * the source of truth and nothing is kept in memory.
      */
+    @get:JvmSynthetic @set:JvmSynthetic
     public var outageTtl: Duration? = null
 
     /**
@@ -38,5 +41,6 @@ public class CacheOptionsBuilder internal constructor() {
     public var maxEntries: Long = 10_000
 
     /** Greater than zero. A load that takes longer fails with [LoadTimeoutException]. Default 30 seconds. */
+    @get:JvmSynthetic @set:JvmSynthetic
     public var loadTimeout: Duration = 30.seconds
 }

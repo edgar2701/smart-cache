@@ -14,7 +14,7 @@ import kotlin.time.toKotlinDuration
  * CacheOptions.ttl(Duration.ofMinutes(10)).withLocalTtl(Duration.ofSeconds(30)).withMaxEntries(5_000)
  * ```
  */
-public class CacheOptions internal constructor(
+public class CacheOptions private constructor(
     private val ttl: Duration,
     private val localTtl: Duration?,
     private val outageTtl: Duration?,

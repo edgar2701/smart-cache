@@ -8,9 +8,11 @@ import io.github.edgar2701.smartcache.SmartCaches
 import io.github.edgar2701.smartcache.SmartCachesAsync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.CompletionStage
@@ -81,7 +83,7 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
     override fun <R> write(
         key: K,
         block: Supplier<CompletionStage<R>>,
-    ): CompletableFuture<R> = futureOf { cache.write(key) { block.get().await() } }
+    ): CompletableFuture<R> = futureOf { cache.write(key) { awaitBlock(block) } }
 
     override fun <R> writeAll(
         keys: Collection<K>,
@@ -94,7 +96,7 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
 
             @Suppress("UNCHECKED_CAST")
             val others = all.drop(1).toTypedArray<Any>() as Array<K>
-            cache.write(all.first(), *others) { block.get().await() }
+            cache.write(all.first(), *others) { awaitBlock(block) }
         }
     }
 
@@ -104,6 +106,16 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
         key: K,
         value: V,
     ): CompletableFuture<Void?> = futureOf { cache.put(key, value).let { null } }
+
+    /**
+     * Calls the block and waits for its stage even if the caller cancels the future: the invalidation of `write` must come
+     * after the change of the source, which is when the stage completes. Cancelling would invalidate while the change is
+     * still running, and a `get` in between would store the old value again.
+     */
+    private suspend fun <R> awaitBlock(block: Supplier<CompletionStage<R>>): R {
+        val stage = block.get()
+        return withContext(NonCancellable) { stage.await() }
+    }
 
     /**
      * Runs [operation] and completes the future with its result or its exception, as it is. Cancelling the future cancels
