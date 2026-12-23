@@ -197,7 +197,9 @@ public class SmartCaches internal constructor(
     /**
      * Releases everything, cancels the loads in flight and stops the `smart-cache-timer` thread of this instance.
      * In `remote` and `tiered` it first waits, at most 5 s, for the changes under way (`put`, `invalidate`, the end of
-     * `write`, and their notices) to reach Valkey; if Valkey does not receive them all, it logs a warning with how many.
+     * `write`, and their notices) to reach Valkey; if Valkey may not have received them all, it logs a warning with the
+     * number of keys. Writes of one key are sent one at a time, so for a heavily written key that wait may not be enough
+     * even with a healthy server: the calls whose changes are not sent still end without error.
      * A change made after that, such as the end of a `write` whose block was still running, is not sent; it is logged once,
      * and only if this method did not already warn.
      * Without it that daemon thread stays alive until the JVM exits. Calling it again has no effect.

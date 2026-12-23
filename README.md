@@ -359,6 +359,8 @@ Instances running the old and the new code share the same keys, for example duri
 
 An instance has at most 500 requests to Valkey uncompleted at a time; the rest wait their turn, so a burst does not fail. When Valkey does not answer, those waiting find the outage mode and do not wait for a timeout of their own. With a Valkey that answers but slowly, that wait grows with the line and no timeout of the library bounds it.
 
+**A heavily written key.** The writes of one key (`put`, `invalidate`, the end of `write`) are sent one at a time, each after the previous one is answered; other keys do not wait. If one key is written faster than once per round trip for long, its wait grows without limit. In a test against a healthy local server, 20,000 simultaneous `invalidate` calls of one key took 11 to 13 s.
+
 These operations end without error. In `remote` without `outageTtl`, **the source receives every read** during an outage: if it has a rate limit, set `outageTtl`.
 
 When Valkey answers again, the instance deletes the pending keys from Valkey, sends their notices, empties its memory and goes back to normal. Pending keys live in memory, at most 100 000 per instance: if the instance restarts during the outage, or goes over that number, Valkey can keep old values until `ttl`.
@@ -367,7 +369,7 @@ Under sustained writes, recovery may not finish until they slow down, because pe
 
 **Cancelling does not undo an order.** Once `put`, `invalidate` or `write` has ordered its change, it is sent even if you cancel the caller (`withTimeout`, `cancel` of a Java future): cancelling only stops your wait.
 
-**Closing.** `close()` blocks for at most 5 s while the changes already ordered reach Valkey, which a healthy server easily meets. If that is not enough, or keys are still pending from an outage, it logs one `WARNING` with their number, and Valkey can keep their old values until `ttl`. A change made after that (the block of a `write` that ends after `close()`) is not sent; it is logged once, and only if `close()` did not already warn.
+**Closing.** `close()` waits at most 5 s for the changes already ordered to reach Valkey. With a heavily written key that may not be enough to send them all, even with a healthy server: the calls whose changes are not sent still end without error. If it is not enough, or keys are still pending from an outage, it logs one `WARNING` with the number of keys (which can be far smaller than the number of changes not sent), and Valkey can keep their old values until `ttl`. A change made after that (the block of a `write` that ends after `close()`) is not sent; it is logged once, and only if `close()` did not already warn.
 
 **Valkey refuses an order** (permissions or data). That is not an outage. A load logs it and uses the source. `put`, `invalidate` and `write` throw `SmartCacheException` after trying; with `write`, **your block has already run**, so do not repeat it blindly.
 

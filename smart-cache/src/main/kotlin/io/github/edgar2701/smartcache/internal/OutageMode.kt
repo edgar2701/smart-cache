@@ -42,8 +42,9 @@ private const val CLOSE_POLL_MILLIS = 5L
  *
  * **Probe.** On entering, a coroutine in the scope of the instance waits [OutageLimits.PROBE_INTERVAL], asks [probe]
  * (`PING`, and in `tiered` the subscription when it is missing), and if Valkey answers runs the recovery; otherwise it
- * waits again. `close()` cancels the scope, and with it the probe. Its requests and those of the recovery do not wait
- * behind the others ([RecoveryTraffic]).
+ * waits again. `close()` cancels the scope, and with it the probe. Its requests and those of the recovery take no turn
+ * and do not wait in line ([RecoveryTraffic]); a write of the recovery does wait behind the uncompleted write of its key
+ * ([RequestLimiter]).
  *
  * **Recovery**, in the order of §3.2:
  * 1. Take the pending keys (the set is emptied), and for each one `DEL` it in L2 and publish its notice. If Valkey does
