@@ -62,11 +62,14 @@ internal class GlideConnection internal constructor(
      * Runs [request] on the client, in its turn ([RequestLimiter]), and classifies its failure; without a client, Valkey
      * has not answered yet. Cancelling the caller ends its wait, not the request, which is sent all the same.
      */
-    suspend fun <T> call(request: (BaseClient) -> CompletableFuture<T>): T {
+    suspend fun <T> call(
+        writes: String? = null,
+        request: (BaseClient) -> CompletableFuture<T>,
+    ): T {
         val current = client ?: throw L2StoreException("ConnectionException", unavailable = true)
         val reply =
             try {
-                limiter.send { request(current) }
+                limiter.send(writes) { request(current) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (notSent: L2StoreException) {
@@ -192,11 +195,13 @@ internal class GlideL2Store internal constructor(
                 .apply { if (onlyIfAbsent) conditionalSetOnlyIfNotExist() }
                 .build()
         // `SET ... NX PX` answers OK when it wrote and null when the key already held a value (§5.1).
-        return connection.call { it.set(gs(key), gs(value), options) } != null
+        // A SET NX writes nothing over a value: it need not wait behind the writes of its key (§3.3 covers it).
+        val writes = key.takeUnless { onlyIfAbsent }
+        return connection.call(writes) { it.set(gs(key), gs(value), options) } != null
     }
 
     override suspend fun delete(key: String) {
-        connection.call { it.del(arrayOf<GlideString>(gs(key))) }
+        connection.call(key) { it.del(arrayOf<GlideString>(gs(key))) }
     }
 
     override fun follow(gate: OutageGate) {

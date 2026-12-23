@@ -307,4 +307,59 @@ class RequestLimiterTest {
 
         assertEquals(listOf("SET", "DEL"), order)
     }
+
+    @Test
+    fun `what follows a rejected request does not run before the rest of the line is sent`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+            val first = CompletableFuture<String>()
+            var secondSent = false
+            var sentWhenItFollowed: Boolean? = null
+            limiter.send { first }
+            val rejected = limiter.send<String> { CompletableFuture.failedFuture(RequestException("rejected")) }
+            rejected.whenComplete { _, _ -> sentWhenItFollowed = secondSent }
+            limiter.send {
+                secondSent = true
+                CompletableFuture<String>()
+            }
+
+            first.complete("")
+
+            assertEquals(true, sentWhenItFollowed)
+        }
+
+    @Test
+    fun `a write waits for the uncompleted write of its key, and nothing else does`() =
+        runTest {
+            val limiter = RequestLimiter()
+            val sent = mutableListOf<String>()
+            val set = CompletableFuture<String>()
+            limiter.send("a") { set.also { sent += "SET a" } }
+            limiter.send("a") { CompletableFuture.completedFuture("").also { sent += "DEL a" } }
+            limiter.send("b") { CompletableFuture.completedFuture("").also { sent += "DEL b" } }
+            limiter.send { CompletableFuture.completedFuture("").also { sent += "GET a" } }
+            val recovery = async(RecoveryTraffic) { limiter.send("a") { CompletableFuture.completedFuture("").also { sent += "R a" } } }
+            runCurrent()
+            assertEquals(listOf("SET a", "DEL b", "GET a"), sent)
+            assertTrue(recovery.isCompleted)
+
+            set.complete("")
+
+            assertEquals(listOf("SET a", "DEL b", "GET a", "DEL a", "R a"), sent)
+        }
+
+    @Test
+    fun `close fails the writes that wait behind another of their key`() =
+        runTest {
+            val limiter = RequestLimiter()
+            val sent = Sent()
+            limiter.send("a", sent::request)
+            val behind = limiter.send("a", sent::request)
+
+            limiter.close()
+
+            assertTrue(behind.isCompletedExceptionally)
+            sent.futures.single().complete("")
+            assertEquals(1, sent.futures.size)
+        }
 }

@@ -134,10 +134,17 @@ internal class OutageMode(
     fun notePending(
         cache: String,
         encoded: String,
+    ): Boolean = noteIfDown(cache, encoded, unsent = true)
+
+    /** [notePending]; [unsent] is false when only the notice of the change was not sent. */
+    private fun noteIfDown(
+        cache: String,
+        encoded: String,
+        unsent: Boolean,
     ): Boolean =
         synchronized(lock) {
             if (!down) return false
-            addLocked(Pending(cache, encoded))
+            addLocked(Pending(cache, encoded), unsent)
             true
         }
 
@@ -246,9 +253,9 @@ internal class OutageMode(
                     break
                 } catch (failure: L2StoreException) {
                     if (!failure.unavailable) throw failure
-                    if (notePending(cache, encoded)) break
+                    if (noteIfDown(cache, encoded, unsent = false)) break
                     if (closing) {
-                        synchronized(lock) { addLocked(Pending(cache, encoded)) }
+                        synchronized(lock) { addLocked(Pending(cache, encoded), unsent = false) }
                         break
                     }
                     if (!failure.refusedByOutage) throw failure
@@ -311,8 +318,11 @@ internal class OutageMode(
         scope.launch(RecoveryTraffic) { probeUntilRecovered() }
     }
 
-    private fun addLocked(key: Pending) {
-        if (closed && !warned) {
+    private fun addLocked(
+        key: Pending,
+        unsent: Boolean = true,
+    ) {
+        if (unsent && closed && !warned) {
             warned = true
             logger.log(
                 System.Logger.Level.WARNING,
@@ -389,7 +399,7 @@ internal class OutageMode(
                 }
             } catch (failure: Throwable) {
                 synchronized(lock) {
-                    batch.subList(done, batch.size).forEach(::addLocked)
+                    batch.subList(done, batch.size).forEach { addLocked(it) }
                     recovering.clear()
                 }
                 throw failure

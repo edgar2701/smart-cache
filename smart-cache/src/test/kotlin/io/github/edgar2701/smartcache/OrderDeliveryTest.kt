@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache
 
+import glide.api.models.exceptions.TimeoutException
+import io.github.edgar2701.smartcache.internal.L2Store
 import io.github.edgar2701.smartcache.internal.L2StoreException
+import io.github.edgar2701.smartcache.internal.OutageGate
+import io.github.edgar2701.smartcache.internal.RequestLimiter
+import io.github.edgar2701.smartcache.internal.awaitGlide
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.future.future
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -14,6 +24,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -24,11 +35,12 @@ class OrderDeliveryTest {
 
     private class Env(
         scope: TestScope,
+        limited: Boolean = false,
     ) {
         val l2 = InMemoryL2Store()
         val hub = InMemoryBusHub()
         val logger = CapturingLogger()
-        val caches = scope.tieredCaches(l2, hub.bus(), logger = logger)
+        val caches = scope.tieredCaches(if (limited) LimitedL2Store(l2) else l2, hub.bus(), logger = logger)
         val users = caches.cache<Long, UserDto>("users", source = CountingSource()::invoke) { ttl = 10.minutes }
 
         val warnings: List<String> get() = logger.messages.filter { it.startsWith("WARNING") }
@@ -200,6 +212,151 @@ class OrderDeliveryTest {
                     assertFalse("users" in env.warnings.single(), env.warnings.single())
                 }
             }
+        }
+
+    /** [inner] behind a [RequestLimiter], as `GlideL2Store` is: a failure without answer is a timeout of GLIDE. */
+    private class LimitedL2Store(
+        private val inner: InMemoryL2Store,
+    ) : L2Store by inner {
+        private val limiter = RequestLimiter()
+
+        private suspend fun <T> send(
+            writes: String?,
+            order: suspend () -> T,
+        ): T {
+            val context = currentCoroutineContext().minusKey(Job)
+            val reply =
+                limiter.send(writes) {
+                    CoroutineScope(context).future(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            order()
+                        } catch (failure: L2StoreException) {
+                            if (failure.unavailable) throw TimeoutException("no answer")
+                            throw failure
+                        }
+                    }
+                }
+            return awaitGlide(reply, cluster = false) { true }
+        }
+
+        override suspend fun get(key: String): ByteArray? = send(null) { inner.get(key) }
+
+        override suspend fun set(
+            key: String,
+            value: ByteArray,
+            ttl: Duration,
+            onlyIfAbsent: Boolean,
+        ): Boolean = send(key.takeUnless { onlyIfAbsent }) { inner.set(key, value, ttl, onlyIfAbsent) }
+
+        override suspend fun delete(key: String) = send(key) { inner.delete(key) }
+
+        override fun follow(gate: OutageGate) {
+            limiter.gate = gate
+        }
+    }
+
+    /** Holds the first SET until [HeldSet.answer] completes, with its failure if it has one. */
+    private class HeldSet(
+        l2: InMemoryL2Store,
+    ) {
+        val answer = CompletableDeferred<Unit>()
+
+        init {
+            var held = false
+            l2.hook = { op, _ ->
+                if (op == L2Op.SET && !held) {
+                    held = true
+                    answer.await()
+                }
+            }
+        }
+    }
+
+    private fun InMemoryL2Store.deletes(key: String): Int = events.count { it == "DEL $key" }
+
+    @Test
+    fun `the DEL of a key is not requested until its SET completes, and other keys do not wait`() =
+        runTest {
+            val env = Env(this, limited = true)
+            val set = HeldSet(env.l2)
+            env.caches.use {
+                val put = async { env.users.put(1, UserDto("1", "old")) }
+                runCurrent()
+                put.cancel()
+                val same = async { env.users.invalidate(1) }
+                val other = async { env.users.invalidate(2) }
+                runCurrent()
+
+                assertTrue(other.isCompleted)
+                assertFalse(same.isCompleted)
+                assertEquals(0, env.l2.deletes("app:users:1"))
+
+                set.answer.complete(Unit)
+                runCurrent()
+
+                assertTrue(same.isCompleted)
+                assertEquals(1, env.l2.deletes("app:users:1"))
+                assertNull(env.l2.peek("app:users:1"))
+            }
+        }
+
+    @Test
+    fun `a DEL that waited behind a SET without answer is not sent, and its key is pending`() =
+        runTest {
+            val env = Env(this, limited = true)
+            val set = HeldSet(env.l2)
+            env.caches.use {
+                val put = async { env.users.put(1, UserDto("1", "old")) }
+                runCurrent()
+                val invalidation = async { env.users.invalidate(1) }
+                runCurrent()
+                env.l2.failAll(L2Op.PROBE)
+
+                set.answer.completeExceptionally(InMemoryL2Store.unavailable())
+                runCurrent()
+
+                assertTrue(put.isCompleted && invalidation.isCompleted)
+                assertEquals(0, env.l2.deletes("app:users:1"))
+                assertEquals(1, env.caches.pendingCount())
+            }
+        }
+
+    @Test
+    fun `the recovery does not delete a key while its SET is uncompleted`() =
+        runTest {
+            val env = Env(this, limited = true)
+            val set = HeldSet(env.l2)
+            env.caches.use {
+                val put = async { env.users.put(1, UserDto("1", "old")) }
+                runCurrent()
+                put.cancel()
+                env.startOutage()
+                env.users.invalidate(1)
+                env.l2.recover()
+                advanceTimeBy(5.seconds)
+                runCurrent()
+                assertEquals(0, env.l2.deletes("app:users:1"))
+
+                set.answer.complete(Unit)
+                runCurrent()
+
+                assertEquals(1, env.l2.deletes("app:users:1"))
+                assertNull(env.l2.peek("app:users:1"))
+                assertFalse(env.caches.isInOutage())
+            }
+        }
+
+    @Test
+    fun `a notice that fails after close is not reported as a change that was not sent`() =
+        runTest {
+            val env = Env(this)
+            env.users.write(1) {
+                env.caches.close()
+                env.hub.publishFailure = InMemoryL2Store.unavailable()
+            }
+
+            assertEquals(1, env.l2.deletes("app:users:1"))
+            assertEquals(emptyList<String>(), env.warnings)
         }
 
     /** A read without answer, which starts the outage mode while the probe keeps failing. */
