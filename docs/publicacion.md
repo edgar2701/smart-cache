@@ -60,7 +60,7 @@ Sin pausas entre hacerlo público y proteger las ramas.
 - [ ] *Settings → General → Change visibility → Public*.
 - [ ] *Settings → Advanced Security* (o *Code security*): activar **Private vulnerability reporting** (`SECURITY.md` depende de él), *Secret scanning* y *Push protection*, *Dependabot alerts*. No activar el *default setup* de *code scanning*: CodeQL ya está en `ci.yml`.
 - [ ] *Settings → Actions → General*: *Workflow permissions* en solo lectura; *Fork pull request workflows*: exigir aprobación a todos los colaboradores externos.
-- [ ] *Settings → General → Pull Requests*: permitir *squash merging* y quitar los demás.
+- [ ] *Settings → General → Pull Requests*: dejar *squash merging* y *merge commits*, y quitar *rebase merging*. Los *merge commits* se quitan después del paso 6.
 - [ ] *Settings → Rules → Rulesets*, ruleset de `main`: exigir PR (0 aprobaciones), checks requeridos `ci` y `DCO`, bloquear *force push* y borrado, sin *bypass*. `DCO` se puede elegir cuando haya corrido una vez (paso siguiente).
 - [ ] Ruleset de etiquetas `v*`: restringir actualización y borrado, sin *bypass*.
 - [ ] Instalar la app DCO2 en el repositorio. Comprobar cómo trata las direcciones *noreply* (ver `CONTRIBUTING.md`).
@@ -94,8 +94,9 @@ gh api repos/edgar2701/smart-cache/rulesets/$RULESET_ID
 
 ## 6. PR `develop` → `main`
 
-- [ ] En *Settings → Emails* de la cuenta, *Keep my email addresses private*, para que el commit del *squash* use la dirección *noreply*.
-- [ ] Abrir el PR, esperar `ci` y `DCO`, y fusionar con *squash* dejando `Signed-off-by` en el mensaje.
+- [ ] En *Settings → Emails* de la cuenta, *Keep my email addresses private*, para que el commit de fusión use la dirección *noreply*.
+- [ ] Abrir el PR, esperar `ci` y `DCO`, y fusionar con *merge commit*, para conservar la historia, dejando `Signed-off-by` en el mensaje. Es una excepción a la regla de *squash*, solo para este PR.
+- [ ] *Settings → General → Pull Requests*: quitar *merge commits*.
 
 ## 7. Construir y firmar el *bundle*
 
@@ -175,9 +176,9 @@ Si algo falla antes del paso 8, se corrige por el flujo normal (`develop` → `m
 
 ## La siguiente versión: `develop` → `main` otra vez
 
-Por el *squash*, `main` y `develop` no comparten la historia de la versión anterior: un PR directo de `develop` a `main` da conflictos en todo lo que se vuelva a tocar. Se abre el PR desde una rama que parte de `main` y lleva el contenido exacto de `develop`.
+Desde que un PR a `main` se fusiona con *squash*, `main` y `develop` dejan de compartir la historia de esa versión: el siguiente PR directo de `develop` a `main` da conflictos en todo lo que se vuelva a tocar. Se abre el PR desde una rama que parte de `main` y lleva el contenido exacto de `develop`.
 
-Vale mientras `main` solo reciba estos *squash*. Si `main` tiene algo más (por ejemplo, un PR de Dependabot fusionado allí), el bloque se detiene: primero se lleva ese cambio a `develop` y se compara a mano. Con el árbol limpio, porque `read-tree` descarta los cambios sin confirmar:
+Vale mientras `main` solo reciba el *merge commit* de 0.1.0 y estos *squash*. Si `main` tiene algo más (por ejemplo, un PR de Dependabot fusionado allí), el bloque se detiene: primero se lleva ese cambio a `develop` y se compara a mano. Con el árbol limpio, porque `read-tree` descarta los cambios sin confirmar:
 
 ```
 git fetch origin --tags &&
