@@ -12,7 +12,7 @@ In Valkey, values are stored as protobuf; you write no codec.
 
 ## Status
 
-The first version is **0.1.0**. Whether you can already download it is shown by its [page on Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701.smartcache/smart-cache): until that page lists 0.1.0, it is not published and the coordinates below do not resolve. Before version 1.0 the API can still change. See [CHANGELOG.md](CHANGELOG.md) for what each version contains; the design is in [PLAN.md](PLAN.md) (in Spanish).
+The first version is **0.1.0**. Whether you can already download it is shown by its [page on Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701/smart-cache): until that page lists 0.1.0, it is not published and the coordinates below do not resolve. Before version 1.0 the API can still change. See [CHANGELOG.md](CHANGELOG.md) for what each version contains; the design is in [PLAN.md](PLAN.md) (in Spanish).
 
 - Java 11 or later.
 - Valkey, for `remote` and `tiered`. The tests run against Valkey 9.2.1 with GLIDE 2.6.0.
@@ -31,7 +31,7 @@ plugins {
 }
 
 dependencies {
-    implementation("io.github.edgar2701.smartcache:smart-cache:0.1.0")
+    implementation("io.github.edgar2701:smart-cache:0.1.0")
     // To call the suspend functions from Kotlin (runBlocking, Dispatchers.IO).
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     // Only if your own classes are @Serializable (@ProtoNumber lives here).

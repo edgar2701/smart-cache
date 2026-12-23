@@ -31,7 +31,7 @@ Every file of a release on Maven Central has a detached signature next to it (`.
 
 **The line above is a placeholder:** the maintainer replaces it before the first release. Do not trust an artifact of this project while this file does not show a fingerprint.
 
-To verify a file, download it and its `.asc` from the [page of the artifact on Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701.smartcache/smart-cache), and then:
+To verify a file, download it and its `.asc` from the [page of the artifact on Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701/smart-cache), and then:
 
 ```
 gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys <fingerprint>

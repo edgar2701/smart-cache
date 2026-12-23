@@ -621,7 +621,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 **Decidido por Edgar**
 - Se publica desde la máquina de Edgar. No hay atestación de procedencia del build: `SECURITY.md` no la promete y la verificación es la firma GPG.
 - `maven-publish` y `signing` de Gradle, y subida del *bundle* desde la web de Central Portal. Sin *plugins* de la comunidad ni dependencias nuevas.
-- Coordenadas: `io.github.edgar2701.smartcache:smart-cache:0.1.0`.
+- Coordenadas: `io.github.edgar2701:smart-cache:0.1.0`. El paquete del código sigue siendo `io.github.edgar2701.smartcache`.
 - 0.1.0 sale con las dependencias verificadas solo con SHA-256 (decisión D), sin Dokka, sin SBOM y con las versiones actuales de las dependencias.
 
 **Preparación por el agente, en la rama**

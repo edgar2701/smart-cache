@@ -153,6 +153,14 @@ pom_is_complete() {
 }
 report "pom_is_complete" pom_is_complete
 
+# The coordinates that are published (PLAN section 7, task 9), written here on purpose and not read from the build:
+# releases on Central are immutable. The code package is another thing and does not have to match the group.
+published_coordinates() {
+  [ -f "$WORK/bundle/io/github/edgar2701/smart-cache/$VERSION/$BASE.pom" ] \
+    && pom_has "<groupId>io.github.edgar2701</groupId>" && pom_has "<artifactId>smart-cache</artifactId>"
+}
+report "published_coordinates" published_coordinates
+
 jars_have_content() {
   unzip -l "$WORK/bundle/$DIR/$BASE-sources.jar" | grep -q '/SmartCaches\.kt$' \
     && unzip -p "$WORK/bundle/$DIR/$BASE-javadoc.jar" README.txt | grep -q 'sources' \

@@ -12,7 +12,7 @@ Estado de partida: el repositorio es privado, `main` es la rama por defecto y so
 ## 1. Cuenta en Central Portal
 
 - [ ] Entrar en [central.sonatype.com](https://central.sonatype.com) con la cuenta de GitHub `edgar2701`.
-- [ ] En *Namespaces*, comprobar que `io.github.edgar2701` aparece verificado. Central suele concederlo solo al entrar con GitHub ([namespaces](https://central.sonatype.org/register/namespace/)); si no, se añade y se verifica allí. El grupo `io.github.edgar2701.smartcache` queda debajo.
+- [ ] En *Namespaces*, comprobar que `io.github.edgar2701` aparece verificado. Central suele concederlo solo al entrar con GitHub ([namespaces](https://central.sonatype.org/register/namespace/)); si no, se añade y se verifica allí. Ese es el grupo con el que se publica (`io.github.edgar2701:smart-cache`); el paquete del código, `io.github.edgar2701.smartcache`, no interviene.
 
 No hace falta *token* de Central: la subida es por la web. Si algún día se usa la API, el *token* va en `~/.gradle/gradle.properties` o en un gestor de secretos, nunca en el repositorio.
 
@@ -132,7 +132,7 @@ echo prueba | gpg --local-user "$KEY" --clearsign > /dev/null &&
 
 `release/verify-signatures.sh` comprueba que los cinco ficheros del *bundle* están firmados con la clave primaria cuya huella publica `SECURITY.md`. **No subir un ZIP que no haya pasado esta comprobación.**
 
-El ZIP tiene 20 ficheros en `io/github/edgar2701/smartcache/smart-cache/0.1.0/`: `.pom`, `.module`, `.jar`, `-sources.jar` y `-javadoc.jar`, cada uno con `.asc`, `.md5` y `.sha1`. Sin `maven-metadata.xml`. El bloque deja una copia en la carpeta personal.
+El ZIP tiene 20 ficheros en `io/github/edgar2701/smart-cache/0.1.0/`: `.pom`, `.module`, `.jar`, `-sources.jar` y `-javadoc.jar`, cada uno con `.asc`, `.md5` y `.sha1`. Sin `maven-metadata.xml`. El bloque deja una copia en la carpeta personal.
 
 ## 8. Subir y publicar
 
@@ -146,7 +146,7 @@ Cuando la versión esté en Maven Central. Descarga lo publicado en un directori
 
 ```
 D=$(mktemp -d)
-B=https://repo1.maven.org/maven2/io/github/edgar2701/smartcache/smart-cache/0.1.0
+B=https://repo1.maven.org/maven2/io/github/edgar2701/smart-cache/0.1.0
 ( cd "$D" && for s in .pom .module .jar -sources.jar -javadoc.jar; do
     curl -fsSO "$B/smart-cache-0.1.0$s" && curl -fsSO "$B/smart-cache-0.1.0$s.asc" || exit 1
   done ) &&
