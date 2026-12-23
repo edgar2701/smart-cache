@@ -36,7 +36,7 @@ Entorno: macOS, `gh` CLI autenticado con la cuenta del mantenedor, plan gratuito
 ## Decisión y consecuencias (secciones de PLAN.md afectadas)
 1. **Excepción.** Mientras el repositorio sea privado, T-0.3 a T-0.9 pueden ejecutarse sin que T-0.2 esté cerrada. Es una excepción a `Depende = T-0.2` de §11 solo para esas tareas. Ningún otro `Depende` cambia.
 
-2. **Pendiente de T-0.2 hasta el cambio a público.** Se hace entonces, en este orden: ruleset de `main` y de los tags `v*` (§2); check `DCO` y check `ci` requeridos; merge por squash; secret scanning, push protection, Dependabot alerts, code scanning y private vulnerability reporting, los que exige el plan; `GITHUB_TOKEN` de solo lectura y aprobación de workflows externos; `scripts/verify-repo-protection.sh`; ADR-006 y ADR-008 en estado Aceptado; y la prueba (1) de T-0.2, con un PR de prueba fusionado sin bypass y con `ci` y `DCO` bloqueando hasta pasar. El 2FA de la cuenta es un ajuste personal que no depende del plan y lo confirma el mantenedor aparte. Mientras el repositorio sea privado, ningún ajuste de GitHub se da por cumplido aunque esté activo.
+2. **Pendiente de T-0.2 hasta el cambio a público.** Se hace entonces, en este orden: ruleset de `main` y de los tags `v*` (§2); check `DCO` y check `ci` requeridos; merge por squash; secret scanning, push protection, Dependabot alerts, code scanning y private vulnerability reporting, los que exige el plan; `GITHUB_TOKEN` de solo lectura y aprobación de workflows externos; las comprobaciones manuales de `docs/publicacion.md` (sustituyen a `scripts/verify-repo-protection.sh`, que no existe); ADR-006 y ADR-008 en estado Aceptado; y la prueba (1) de T-0.2, con un PR de prueba fusionado sin bypass y con `ci` y `DCO` bloqueando hasta pasar. El 2FA de la cuenta es un ajuste personal que no depende del plan y lo confirma el mantenedor aparte. Mientras el repositorio sea privado, ningún ajuste de GitHub se da por cumplido aunque esté activo.
 
 3. **Controles compensatorios** (obligatorios en cada PR de Fase 0 mientras el repositorio sea privado):
    a. Ningún PR se fusiona a `main`. Cada PR de tarea va a `develop` con squash (§0.12, punto 5).
@@ -51,7 +51,7 @@ Entorno: macOS, `gh` CLI autenticado con la cuenta del mantenedor, plan gratuito
    f. No se hace force-push a `develop` ni a una rama que ya tenga PR abierto.
    g. Por instrucción del mantenedor (2026-12-10), la confirmación de cada commit local de §0.12, punto 3 a, se sustituye por la confirmación de cada PR (punto 3 b). Los commits locales en la rama de la tarea los hace el orquestador.
 
-4. **Cambio a público.** Antes del PR final `develop` → `main`, el mantenedor completa T-0.2. G0 se da por cumplido solo cuando `scripts/verify-repo-protection.sh` sale con 0 sobre el repositorio público y la prueba (1) queda documentada. El PR final no se fusiona antes.
+4. **Cambio a público.** Antes del PR final `develop` → `main`, el mantenedor completa T-0.2. G0 se da por cumplido solo cuando esas comprobaciones manuales dan lo esperado sobre el repositorio público y la prueba (1) queda documentada. El PR final no se fusiona antes.
 
 5. **Límites.** S-1 y S-2 conservan su `Depende` con T-0.2 y no empiezan hasta cumplir G0 o hasta un ADR posterior que lo cambie. T-R.1 (depende de T-0.9) no se ve afectada por esta excepción.
 

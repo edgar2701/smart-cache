@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Convention for the Kotlin JVM module of smart-cache: JDK 21 toolchain, bytecode level from the property
 // smartcache.jvmRelease (Java 11 by default), explicit API, Kotlin 2.3 language and API level, ABI validation
-// in check, and reproducible jars. Publication (maven-publish, signing) is not here.
+// in check, and reproducible jars. Publication is in smartcache.publishing.
 
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.tasks.testing.Test

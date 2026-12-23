@@ -36,6 +36,12 @@ class ReadmeTest {
             .joinToString("\n")
             .trim()
 
+    // The coordinates the build publishes, given by the test task (from gradle.properties).
+    private val group = publishedProperty("smartcache.group")
+    private val version = publishedProperty("smartcache.version")
+
+    private fun publishedProperty(name: String): String = requireNotNull(System.getProperty(name)) { "the test task does not pass $name" }
+
     @Test
     fun `every code block has a marker`() {
         val unmarked = blocks.filterNot { it.marker == INSTALL || it.marker.startsWith(EXAMPLE) }
@@ -51,22 +57,29 @@ class ReadmeTest {
     }
 
     @Test
-    fun `the install block uses the versions of the build and the group of the library`() {
+    fun `the install block uses the versions of the build and the coordinates of the library`() {
         val install = blocks.filter { it.marker == INSTALL }
         assertEquals(1, install.size)
         val catalog = File("../gradle/libs.versions.toml").readText()
 
         fun version(name: String): String = Regex("""(?m)^$name = "([^"]+)"""").find(catalog)!!.groupValues[1]
-        val group = Regex("""(?m)^smartcache\.group=(.+)$""").find(File("../gradle.properties").readText())!!.groupValues[1]
         val code = install.single().code
         for (line in listOf(
             "kotlin(\"plugin.serialization\") version \"${version("kotlin")}\"",
-            "\"$group:smart-cache:$PLANNED_VERSION\"",
+            "\"$group:smart-cache:$version\"",
             "\"org.jetbrains.kotlinx:kotlinx-coroutines-core:${version("kotlinx-coroutines")}\"",
             "\"org.jetbrains.kotlinx:kotlinx-serialization-protobuf:${version("kotlinx-serialization")}\"",
         )) {
             assertTrue(line in code, "the install block lacks $line")
         }
+    }
+
+    @Test
+    fun `the status names the version and where to see whether it is published`() {
+        val status = readme.substringAfter("\n## Status\n").substringBefore("\n## ")
+        assertTrue("**$version**" in status, "the status does not name $version")
+        val central = "central.sonatype.com/artifact/$group/smart-cache)"
+        assertTrue(central in status, "the status does not link to $central")
     }
 
     @Test
@@ -79,9 +92,6 @@ class ReadmeTest {
     private companion object {
         const val EXAMPLE = "example: "
         const val INSTALL = "install"
-
-        /** The first release (PLAN §7, task 9). */
-        const val PLANNED_VERSION = "0.1.0"
 
         /** A `kotlin` or `java` block, with the HTML comment on the line before it, if any. */
         val FENCE = Regex("""(?m)^(?:<!--(.*?)-->\n)?```(?:kotlin|java)\n([\s\S]*?)^```$""")

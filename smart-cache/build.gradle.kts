@@ -2,6 +2,7 @@
 
 plugins {
     id("smartcache.kotlin-library")
+    id("smartcache.publishing")
     // The serialization compiler plugin is only for the test sources (@Serializable test classes); main has none.
     alias(libs.plugins.kotlin.serialization)
 }
@@ -48,6 +49,10 @@ val testWithoutProtobuf by tasks.registering(Test::class) {
 
 tasks.named<Test>("test") {
     filter { excludeTestsMatching(noProtobufTestClass) }
+    // The coordinates of gradle.properties, for ReadmeTest. As system properties they are inputs of the task: a change
+    // of group or version runs the tests again.
+    systemProperty("smartcache.group", project.group.toString())
+    systemProperty("smartcache.version", project.version.toString())
     // ReadmeTest compares the README with the sources of the examples: a change to either must run it again, also a
     // change that leaves the compiled classes as they were.
     inputs.file(rootProject.file("README.md")).withPathSensitivity(PathSensitivity.RELATIVE)
