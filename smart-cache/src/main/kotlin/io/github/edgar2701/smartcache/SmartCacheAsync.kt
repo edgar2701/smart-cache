@@ -38,6 +38,10 @@ public interface SmartCacheAsync<K : Any, V : Any> {
      * or its stage fails or is cancelled, the key is invalidated all the same and the future fails with that error. If the
      * future is cancelled, the key is invalidated when the stage completes.
      * The change must be committed inside the stage.
+     *
+     * In `remote` and `tiered` modes the future fails with [SmartCacheException] when Valkey refuses to delete a key
+     * (data or permissions; a Valkey that does not answer is not an error). The block has already run by then: do not
+     * run it again. If its stage failed too, the future fails with that error and this one is added as suppressed.
      */
     public fun <R> write(
         key: K,
@@ -50,10 +54,16 @@ public interface SmartCacheAsync<K : Any, V : Any> {
         block: Supplier<out CompletionStage<out R>>,
     ): CompletableFuture<R>
 
-    /** As [SmartCache.invalidate]: call it after the change is committed. */
+    /**
+     * As [SmartCache.invalidate]: call it after the change is committed. The future fails with [SmartCacheException] when
+     * Valkey refuses the order.
+     */
     public fun invalidate(key: K): CompletableFuture<Void?>
 
-    /** As [SmartCache.put]: stores [value] in the cache only, never in the source of truth. */
+    /**
+     * As [SmartCache.put]: stores [value] in the cache only, never in the source of truth. The future fails with
+     * [SmartCacheException] when the value cannot be encoded or Valkey refuses the order.
+     */
     public fun put(
         key: K,
         value: V,
