@@ -13,8 +13,9 @@
 
 - Una rama por tarea: `t-<número>/<nombre-corto>`. Nunca se trabaja en `main` ni en `develop`.
 - Commits locales sin preguntar, con `git commit -s`, en formato `tipo(ámbito): resumen [Task N]`. Sin líneas de atribución a herramientas ni nombres de modelos.
-- **Solo con permiso de Edgar, cada vez:** `push`, abrir o fusionar un PR, comentar en GitHub, borrar ramas y publicar. Una autorización no vale para la siguiente.
-- Los PR van a `develop`, con *squash*. Nunca a `main` durante el desarrollo.
+- **Solo con permiso de Edgar, cada vez:** `push`, abrir o fusionar un PR, comentar o abrir un *issue* en GitHub y borrar ramas. Una autorización no vale para la siguiente.
+- **Solo Edgar:** publicar (en Maven Central o en otro repositorio), hacer público el repositorio y crear etiquetas. Ningún agente lo hace.
+- Los PR van a `develop`, con *squash*. La única excepción es el PR final `develop` → `main`, con permiso de Edgar (`docs/publicacion.md`).
 - Trabaja en este mismo directorio, sin *worktree*: los agentes de `.claude/agents/` no se versionan y no existirían en otro.
 
 ## Ciclo de cada tarea
