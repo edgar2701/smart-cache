@@ -35,8 +35,14 @@ final class JavaFacadeErrorsTest {
         caches.close();
     }
 
-    private static <T> T causeOf(Throwable thrown, Class<T> type) {
-        return type.cast(thrown.getCause());
+    /**
+     * The failure that arrives is the one that was thrown. With assertions on, kotlinx.coroutines may hand it over as a
+     * copy of the same class and message whose cause is the original (stack trace recovery), so this accepts both.
+     */
+    private static void assertSameFailure(Throwable expected, Throwable actual) {
+        assertEquals(expected.getClass(), actual.getClass());
+        assertEquals(expected.getMessage(), actual.getMessage());
+        assertTrue(actual == expected || actual.getCause() == expected, "not the failure that was thrown: " + actual);
     }
 
     @Test
@@ -46,9 +52,9 @@ final class JavaFacadeErrorsTest {
                 caches.cache("c", String.class, String.class, k -> CompletableFuture.failedFuture(failure), OPTIONS);
 
         CompletionException joined = assertThrows(CompletionException.class, () -> cache.get("k").join());
-        assertSame(failure, joined.getCause());
+        assertSameFailure(failure, joined.getCause());
         ExecutionException got = assertThrows(ExecutionException.class, () -> cache.get("k").get());
-        assertSame(failure, got.getCause());
+        assertSameFailure(failure, got.getCause());
     }
 
     @Test
@@ -63,7 +69,7 @@ final class JavaFacadeErrorsTest {
                         OPTIONS);
 
         CompletionException joined = assertThrows(CompletionException.class, () -> cache.get("k").join());
-        assertSame(failure, joined.getCause());
+        assertSameFailure(failure, joined.getCause());
     }
 
     @Test
@@ -73,7 +79,7 @@ final class JavaFacadeErrorsTest {
                 caches.cache("c", String.class, String.class, k -> { throw failure; }, OPTIONS);
 
         CompletionException joined = assertThrows(CompletionException.class, () -> cache.get("k").join());
-        assertSame(failure, joined.getCause());
+        assertSameFailure(failure, joined.getCause());
         ExecutionException got = assertThrows(ExecutionException.class, () -> cache.get("k").get());
         assertSame(failure, got.getCause());
     }
@@ -162,7 +168,7 @@ final class JavaFacadeErrorsTest {
 
         CompletionException failedStage =
                 assertThrows(CompletionException.class, () -> cache.write("k", () -> CompletableFuture.failedFuture(failure)).join());
-        assertSame(failure, failedStage.getCause());
+        assertSameFailure(failure, failedStage.getCause());
         cache.get("k").get();
         assertEquals(2, loads.get(), "a failed write invalidates");
 

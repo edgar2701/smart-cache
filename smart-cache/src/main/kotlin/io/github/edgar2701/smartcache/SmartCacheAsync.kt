@@ -43,11 +43,11 @@ public interface SmartCacheAsync<K : Any, V : Any> {
     ): CompletableFuture<R>
 
     /** As [SmartCache.invalidate]: call it after the change is committed. */
-    public fun invalidate(key: K): CompletableFuture<Void>
+    public fun invalidate(key: K): CompletableFuture<Void?>
 
     /** As [SmartCache.put]: stores [value] in the cache only, never in the source of truth. */
     public fun put(
         key: K,
         value: V,
-    ): CompletableFuture<Void>
+    ): CompletableFuture<Void?>
 }
