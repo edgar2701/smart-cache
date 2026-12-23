@@ -100,4 +100,11 @@ class DockerHelperTest {
             assertTrue(nodes.lines().all { "127.0.0.1:" in it }, nodes)
         }
     }
+
+    @Test
+    fun `the ports of a cluster are never 10000 apart, which is the bus port of the other node`() {
+        val candidates = listOf(30_000, 40_000, 30_000, 20_000, 25_000, 26_000).iterator()
+
+        assertEquals(listOf(30_000, 25_000, 26_000), ClusterValkey.freeClusterPorts(candidates::next))
+    }
 }

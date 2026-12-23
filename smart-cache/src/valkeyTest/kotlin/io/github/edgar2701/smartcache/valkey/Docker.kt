@@ -6,6 +6,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -528,7 +529,20 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
     }
 
     companion object {
-        private fun freeClusterPorts(): List<Int> = generateSequence { Docker.freeClusterPort() }.distinct().take(3).toList()
+        /**
+         * Three ports from [candidates], no two equal or 10000 apart: a node listens on its port and on that plus 10000,
+         * the port of the cluster bus, so such a pair would leave one node unable to start.
+         */
+        fun freeClusterPorts(candidates: () -> Int = Docker::freeClusterPort): List<Int> {
+            val chosen = mutableListOf<Int>()
+            while (chosen.size < 3) {
+                val port = candidates()
+                if (chosen.none { it == port || abs(it - port) == CLUSTER_BUS_OFFSET }) chosen += port
+            }
+            return chosen
+        }
+
+        private const val CLUSTER_BUS_OFFSET = 10_000
 
         fun start(): ClusterValkey {
             Docker.requireAvailable()
