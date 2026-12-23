@@ -56,7 +56,7 @@ gradle_release() { # key-name tasks...
     "-Psigning.gnupg.homeDir=$GNUPGHOME" "-Psigning.gnupg.keyName=$key" "-Psigning.gnupg.passphrase=")
 }
 
-gpg --batch --quiet --passphrase '' --quick-gen-key \
+gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key \
   "smart-cache throwaway <throwaway@users.noreply.github.com>" rsa3072 sign,cert 1d >/dev/null 2>&1 || exit 1
 FPR="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
 
