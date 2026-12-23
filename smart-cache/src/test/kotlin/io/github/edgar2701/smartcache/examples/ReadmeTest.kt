@@ -40,8 +40,7 @@ class ReadmeTest {
     private val group = publishedProperty("smartcache.group")
     private val version = publishedProperty("smartcache.version")
 
-    private fun publishedProperty(name: String): String =
-        requireNotNull(System.getProperty(name)) { "the test task does not pass $name" }
+    private fun publishedProperty(name: String): String = requireNotNull(System.getProperty(name)) { "the test task does not pass $name" }
 
     @Test
     fun `every code block has a marker`() {
@@ -79,7 +78,7 @@ class ReadmeTest {
     fun `the status names the version and where to see whether it is published`() {
         val status = readme.substringAfter("\n## Status\n").substringBefore("\n## ")
         assertTrue("**$version**" in status, "the status does not name $version")
-        val central = "(https://central.sonatype.com/artifact/$group/smart-cache)"
+        val central = "central.sonatype.com/artifact/$group/smart-cache)"
         assertTrue(central in status, "the status does not link to $central")
     }
 

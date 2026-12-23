@@ -56,6 +56,6 @@ La decisión de arriba no cambia y **queda pendiente de Edgar** (ver el final). 
 Sobre GLIDE, lo único medido además de la firma válida:
 - [keys.openpgp.org](https://keys.openpgp.org) devuelve esta clave al buscar por la dirección de su identidad, `glide-for-redis` en el dominio de Amazon. Ese servidor solo asocia una dirección a una clave después de que quien recibe su correo lo confirme. Es un indicio, no una huella publicada por el proyecto.
 - El JAR y el POM de 2.6.0, y el JAR de 2.7.0, van firmados con la misma clave.
-- La búsqueda de la huella en GitHub y en la web no dio ninguna publicación oficial. La clave no está en `keyserver.ubuntu.com`.
+- La búsqueda de la huella en GitHub y en la web no dio ninguna publicación oficial. La clave no está en el servidor de claves de Ubuntu.
 
 **Pendiente de Edgar, antes de publicar:** aceptar de nuevo el riesgo de la identidad de GLIDE (y, si quiere, pedir a sus mantenedores que publiquen la huella) o no publicar.
