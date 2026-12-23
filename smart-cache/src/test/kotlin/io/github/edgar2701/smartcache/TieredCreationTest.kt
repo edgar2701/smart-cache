@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.UUID
 import kotlin.time.Duration
@@ -122,7 +123,8 @@ class TieredCreationTest {
     @Test
     fun `tiered starts in outage mode when nothing listens, without the password in the log`() {
         val password = CREDENTIAL
-        val port = ServerSocket(0).use { it.localPort }
+        // Bound to 127.0.0.1: see RemoteConnectTest.freePort.
+        val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         val config = ValkeyConfig("127.0.0.1", port = port, password = password, tls = false)
         val logger = CapturingLogger()
 

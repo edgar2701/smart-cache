@@ -3,7 +3,6 @@ package io.github.edgar2701.smartcache.functional
 
 import io.github.edgar2701.smartcache.functional.CacheName.LONG
 import io.github.edgar2701.smartcache.functional.CacheName.SHORT
-import io.github.edgar2701.smartcache.valkey.Docker
 import io.github.edgar2701.smartcache.valkey.StandaloneValkey
 import io.github.edgar2701.smartcache.valkey.awaitCondition
 import org.junit.jupiter.api.AfterEach
@@ -177,7 +176,7 @@ class TwoInstancesTest {
         assertNotEquals(readsOfB, api.reads(b, expiring), "B asked the API")
 
         // 5. The old value is still in Valkey. It is checked on a port that A and B do not know, before A can delete it.
-        valkey.restart(onPort = generateSequence { Docker.freePort() }.first { it != port })
+        valkey.restartOnAnotherPort()
         assertEquals("old", stored(LONG, lasting), "without the old value in Valkey the recovery would prove nothing")
         valkey.restart(onPort = port)
         // No read in B before the DEL of A: B could recover first, take the old value and miss the notice.

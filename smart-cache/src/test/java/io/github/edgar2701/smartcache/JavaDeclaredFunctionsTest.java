@@ -13,12 +13,13 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Functions declared before the call, with the types that Java code usually has: a `CompletableFuture` instead of a
- * `CompletionStage`, and a `key` function written for a supertype of the key. They only compile with wildcards.
+ * `CompletionStage`, functions written for a supertype of the key, a source that returns a subtype of the value and a
+ * write whose result is kept as a supertype. They only compile with every wildcard of the facade.
  */
 final class JavaDeclaredFunctionsTest {
     private static final CacheOptions OPTIONS = CacheOptions.ttl(Duration.ofMinutes(10));
 
-    static final class User {
+    static class User {
         final String name;
 
         User(String name) {
@@ -26,12 +27,18 @@ final class JavaDeclaredFunctionsTest {
         }
     }
 
+    static final class Admin extends User {
+        Admin(String name) {
+            super(name);
+        }
+    }
+
     private final AtomicInteger loads = new AtomicInteger();
 
-    private final Function<Long, CompletableFuture<User>> source =
+    private final Function<Number, CompletableFuture<Admin>> source =
             id -> {
                 loads.incrementAndGet();
-                return CompletableFuture.completedFuture(new User("user" + id));
+                return CompletableFuture.completedFuture(new Admin("user" + id));
             };
 
     private final Function<Number, String> key = number -> "n" + number.longValue();
@@ -42,12 +49,12 @@ final class JavaDeclaredFunctionsTest {
         assertEquals(1, loads.get());
 
         Supplier<CompletableFuture<String>> block = () -> CompletableFuture.completedFuture("saved");
-        CompletableFuture<String> written = users.write(1L, block);
+        CompletableFuture<Object> written = users.write(1L, block);
         assertEquals("saved", written.get());
         users.get(1L).get();
         assertEquals(2, loads.get());
 
-        CompletableFuture<String> all = users.writeAll(Arrays.asList(1L, 2L), block);
+        CompletableFuture<Object> all = users.writeAll(Arrays.asList(1L, 2L), block);
         assertEquals("saved", all.get());
         users.get(1L).get();
         assertEquals(3, loads.get());

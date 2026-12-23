@@ -30,10 +30,34 @@ class DockerHelperTest {
             valkey.cli("SET", "kept", "yes")
             val before = valkey.port
 
-            valkey.restart(onPort = Docker.freePort())
+            valkey.restartOnAnotherPort()
 
             assertNotEquals(before, valkey.port)
             assertEquals("yes", valkey.cli("GET", "kept"))
+        }
+    }
+
+    @Test
+    fun `a restart on another port moves on when docker reports the first candidate in use`() {
+        val volume = Docker.createVolume()
+        val taken = Docker.freePort()
+        // Docker itself holds the port, through a container of this run.
+        val blocker = Docker.startContainer("blocker", volume, listOf(taken), entrypoint = "sleep", args = listOf("infinity"))
+        try {
+            StandaloneValkey.start().use { valkey ->
+                valkey.cli("SET", "kept", "yes")
+                val before = valkey.port
+                val offered = mutableListOf<Int>()
+
+                valkey.restartOnAnotherPort { (if (offered.isEmpty()) taken else Docker.freePort()).also { offered += it } }
+
+                assertEquals(taken, offered.first())
+                assertNotEquals(taken, valkey.port)
+                assertNotEquals(before, valkey.port)
+                assertEquals("yes", valkey.cli("GET", "kept"))
+            }
+        } finally {
+            Docker.remove(listOf(blocker), listOf(volume))
         }
     }
 

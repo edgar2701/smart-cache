@@ -35,8 +35,8 @@ public class CacheOptionsBuilder internal constructor() {
     public var outageTtl: Duration? = null
 
     /**
-     * Greater than zero. Maximum number of entries in memory (per cache) in `local` and `tiered`. Default 10 000. `remote`
-     * keeps no entries in memory.
+     * Greater than zero. Maximum number of entries in memory (per cache). Default 10 000. It bounds `local`, `tiered`,
+     * and `remote` with [outageTtl], which keeps entries in memory only while Valkey does not answer.
      */
     public var maxEntries: Long = 10_000
 
