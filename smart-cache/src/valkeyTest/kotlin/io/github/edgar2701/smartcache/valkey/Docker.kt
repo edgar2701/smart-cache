@@ -287,7 +287,7 @@ internal interface ValkeyFixture : AutoCloseable {
 
 /**
  * One standalone server in a container, with `appendonly yes` on a labeled volume, so that it can be stopped and started
- * again with the same data, on the same port or on another free one ([restart]).
+ * again with the same data, on the same port ([restart]) or on another one ([restartOnAnotherPort]).
  */
 internal class StandaloneValkey private constructor(
     private val password: String?,
@@ -303,7 +303,8 @@ internal class StandaloneValkey private constructor(
         container =
             try {
                 // A port the caller did not ask for may change if someone takes it before docker binds it.
-                startServer(requestedPort)
+                var first = true
+                startServer(requestedPort) { (if (first) port else Docker.freePort()).also { first = false } }
             } catch (failure: Throwable) {
                 // Nobody gets this object, so nobody would close it: remove what was started.
                 close()
@@ -311,8 +312,14 @@ internal class StandaloneValkey private constructor(
             }
     }
 
-    /** Starts the server on [fixedPort], or on a free port that may change if it is taken (then [port] is the final one). */
-    private fun startServer(fixedPort: Int?): String {
+    /**
+     * Starts the server on [fixedPort], or, without one, on a port from [candidates], asking for another if docker reports
+     * it in use. [port] is the final one.
+     */
+    private fun startServer(
+        fixedPort: Int?,
+        candidates: () -> Int = { port },
+    ): String {
         fun spec(port: Int): Pair<String?, List<String>> =
             null to
                 buildList {
@@ -326,12 +333,11 @@ internal class StandaloneValkey private constructor(
             port = fixedPort
             name = Docker.startContainerOnSamePort("standalone", volume, listOf(port), args = spec(port).second)
         } else {
-            var first = true
             val started =
                 Docker.startContainerOnFreePorts(
                     "standalone",
                     volume,
-                    nextPorts = { listOf(if (first) port else Docker.freePort()).also { first = false } },
+                    nextPorts = { listOf(candidates()) },
                     spec = { ports -> spec(ports.single()) },
                 )
             name = started.first
@@ -370,11 +376,21 @@ internal class StandaloneValkey private constructor(
 
     /** Stops the server if it runs and starts it again with the same data, on [onPort] (the same one by default). */
     fun restart(onPort: Int = port) {
+        replaceServer { startServer(onPort) }
+    }
+
+    private fun replaceServer(start: () -> String) {
         stop()
         // A new container on the same volume: the data (the append-only file) is the same, the port can change.
         Docker.remove(listOf(container), emptyList())
         containers -= container
-        container = startServer(onPort)
+        container = start()
+    }
+
+    /** Restarts on a port other than the current one, taken from [candidates]. */
+    fun restartOnAnotherPort(candidates: () -> Int = Docker::freePort) {
+        val previous = port
+        replaceServer { startServer(fixedPort = null) { generateSequence(candidates).first { it != previous } } }
     }
 
     override fun close() {
