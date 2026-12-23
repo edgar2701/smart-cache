@@ -4,6 +4,7 @@ package io.github.edgar2701.smartcache.internal
 import glide.api.models.exceptions.RequestException
 import glide.api.models.exceptions.TimeoutException
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.test.TestScope
@@ -20,6 +21,7 @@ import java.util.concurrent.CompletableFuture
  * The limit of requests of task 9.1: a turn lasts as long as GLIDE counts the request, which is until the future it
  * returned completes; cancelling the caller does not end it.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class RequestLimiterTest {
     private class Gate : OutageGate {
         override var isDown = false
