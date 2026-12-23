@@ -3,6 +3,7 @@ package io.github.edgar2701.smartcache
 
 import io.github.edgar2701.smartcache.internal.CacheRuntime
 import io.github.edgar2701.smartcache.internal.DefaultSmartCache
+import io.github.edgar2701.smartcache.internal.DefaultSmartCachesAsync
 import io.github.edgar2701.smartcache.internal.GlideConnection
 import io.github.edgar2701.smartcache.internal.InvalidationBus
 import io.github.edgar2701.smartcache.internal.InvalidationMessage
@@ -184,6 +185,9 @@ public class SmartCaches internal constructor(
         name: String,
         encodedKey: String,
     ): Boolean = synchronized(lock) { caches[name] }?.hasThreadWaitingForMark(encodedKey) ?: false
+
+    /** The Java view of this instance, with `CompletableFuture`. It shares this instance: closing either closes both. */
+    public fun asAsync(): SmartCachesAsync = DefaultSmartCachesAsync(this)
 
     /**
      * Releases everything, cancels the loads in flight and stops the `smart-cache-timer` thread of this instance.
