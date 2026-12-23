@@ -295,7 +295,7 @@ public final class TieredExample {
 
 - The source and the block of `write` or `writeAll` are called on threads of the library (`Dispatchers.Default`). **They must not block**: hand blocking work to your own executor and return its stage, as above.
 - Errors reach the future as the cause of the `CompletionException` (`join`) or `ExecutionException` (`get`). With assertions enabled (`-ea`) that cause can be a copy of the exception, of the same class, whose own cause is the original: compare by type, or walk the causes.
-- Cancelling the future of `write` or `writeAll` cancels it at once for you, but the invalidation happens when **your** stage completes. If that stage never completes, the keys are never invalidated. Calling `close()` while a stage is pending may mean the `DEL` is never sent: Valkey then keeps the old value until `ttl`.
+- Cancelling the future of `write` or `writeAll` cancels it at once for you, but the invalidation happens when **your** stage completes. If that stage never completes, the keys are never invalidated. Calling `close()` while a stage is pending may mean the `DEL` is never sent: Valkey then keeps the old value until `ttl`. `close()` waits (at most 5 s) only for orders already given.
 - Cancelling the future of `get` does not cancel the load that other callers share.
 - `Class` tokens carry no type arguments, so generic values such as `List<User>` are available from Kotlin only.
 
@@ -309,7 +309,7 @@ public final class TieredExample {
 | `localTtl` | the smaller of `ttl` and 1 minute | `tiered` only. Lifetime in memory |
 | `outageTtl` | `localTtl` in `tiered`; unset in `remote` | Lifetime in memory of what is stored while Valkey is down. Not in `local` |
 | `maxEntries` | 10 000 | Entries in memory, per cache |
-| `loadTimeout` | 30 s | Maximum time of one call to the source. It does not cover Valkey, which `ValkeyConfig.requestTimeout` (1 s) bounds |
+| `loadTimeout` | 30 s | Maximum time of one call to the source. It does not cover Valkey, where `ValkeyConfig.requestTimeout` (1 s) bounds each request, not the wait for its turn |
 
 Java sets the same ones with `CacheOptions.ttl(...).withLocalTtl(...)` and so on.
 
@@ -357,7 +357,11 @@ Instances running the old and the new code share the same keys, for example duri
 | `put` | Kept in memory for `outageTtl`; key marked as pending | Key marked as pending; kept in memory only with `outageTtl` |
 | `invalidate`, `write` | Removed from memory; key marked as pending | The same |
 
-An instance has at most 500 requests to Valkey uncompleted at a time; the rest wait their turn, so a burst does not fail. When Valkey does not answer, those waiting find the outage mode and do not wait for a timeout of their own.
+An instance has at most 500 requests to Valkey uncompleted at a time; the rest wait their turn, so a burst does not fail. When Valkey does not answer, those waiting find the outage mode and do not wait for a timeout of their own. With a Valkey that answers but slowly, that wait grows with the line and no timeout of the library bounds it.
+
+**Cancelling does not undo an order.** Once `put`, `invalidate` or `write` has ordered its change, it is sent even if you cancel the caller (`withTimeout`, `cancel` of a Java future): cancelling only stops your wait.
+
+**Closing.** `close()` blocks for at most 5 s while the changes already ordered reach Valkey, which a healthy server easily meets. If that is not enough, or keys are still pending from an outage, it logs one `WARNING` with their number, and Valkey can keep their old values until `ttl`.
 
 These operations end without error. In `remote` without `outageTtl`, **the source receives every read** during an outage: if it has a rate limit, set `outageTtl`.
 
