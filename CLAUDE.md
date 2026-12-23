@@ -54,7 +54,7 @@ Modelos: Sonnet para implementar y revisar; Opus para `cache-consistency-reviewe
 ./gradlew valkeyTest           # requiere Docker en marcha; sin él falla, no se omite
 ./gradlew functionalTest       # requiere Docker en marcha; sin él falla, no se omite
 ./gradlew -p build-logic cleanTest test
-for f in scripts/check-*.sh scripts/test/*.sh; do bash "$f" || break; done
+(for f in scripts/check-*.sh scripts/test/*.sh; do bash "$f" || exit 1; done)
 ```
 
 No declares que algo pasa sin haberlo ejecutado en ese estado del código. Una tarea `UP-TO-DATE` no prueba nada.
