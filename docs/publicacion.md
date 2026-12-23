@@ -7,8 +7,7 @@ Estado de partida: el repositorio es privado, `main` es la rama por defecto y so
 ## 0. Decisiones antes de empezar
 
 - [ ] Identidad de la clave de GLIDE: no contrastada con una fuente oficial. Aceptar el riesgo o no publicar ([ADR-032](adr/032-aceptacion-valkey-glide-2-6-0.md)).
-- [ ] Firmas PGP de las dependencias: la decisión D las quitó «hasta preparar la publicación». Hoy el build solo verifica sumas SHA-256. Confirmar que 0.1.0 sale así.
-- [ ] Versiones de las dependencias: se publica con las actuales salvo que se decida otra cosa.
+- [ ] La tarea 9.1 (PLAN.md §7) está fusionada en `develop`. **No se publica sin ella.**
 
 ## 1. Cuenta en Central Portal
 
@@ -71,7 +70,7 @@ Sin pausas entre hacerlo público y proteger las ramas.
 
 ### Comprobaciones (ADR-031)
 
-El ADR-031 pide `scripts/verify-repo-protection.sh`, que **no existe**. En su lugar, comprobar a mano:
+Estas comprobaciones sustituyen a `scripts/verify-repo-protection.sh`, que no existe (ADR-031):
 
 ```
 R=repos/edgar2701/smart-cache

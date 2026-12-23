@@ -361,6 +361,8 @@ These operations end without error. In `remote` without `outageTtl`, **the sourc
 
 When Valkey answers again, the instance deletes the pending keys from Valkey, sends their notices, empties its memory and goes back to normal. Pending keys live in memory, at most 100 000 per instance: if the instance restarts during the outage, or goes over that number, Valkey can keep old values until `ttl`.
 
+Under sustained writes, recovery may not finish until they slow down, because pending keys are deleted one by one. In a test of `tiered` aiming at 1,000 invalidations per second, the instance was still in outage mode 40 s after Valkey was back, emptying its memory on each attempt, and recovered within 8 s once the writes stopped. Other rates and `remote` were not measured.
+
 **Valkey refuses an order** (permissions or data). That is not an outage. A load logs it and uses the source. `put`, `invalidate` and `write` throw `SmartCacheException` after trying; with `write`, **your block has already run**, so do not repeat it blindly.
 
 **At startup.** `remote` and `tiered` block until Valkey answers or is found not to answer; in the second case they start in outage mode and log what to check. A wrong or missing password, or a user without the permissions needed to connect, throws `SmartCacheException`.

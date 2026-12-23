@@ -225,6 +225,8 @@ Si la instancia arrancó caída, en `tiered` se suscribe en la recuperación, de
 
 **Límites de las claves pendientes.** Viven en memoria, hasta 100 000 por instancia. Si la instancia se reinicia durante la caída, o supera ese número (se avisa en el log), L2 puede conservar el valor viejo hasta `ttl`.
 
+**La recuperación puede no terminar con escrituras sostenidas.** Las pendientes se borran una a una (`DEL` y aviso) y, mientras entren otras nuevas, se repite el paso 1. Medido en `tiered`, con un objetivo de 1 000 invalidaciones por segundo: la instancia seguía caída 40 s después de volver Valkey, con L1 vaciándose en cada vuelta, y se recuperó en los 8 s siguientes a parar las escrituras. No se midió en `remote` ni con otros ritmos. En 0.1.0 se deja así.
+
 ### 3.3 Qué se garantiza
 
 - **Se puede leer un dato viejo**, y siempre está acotado: hasta `localTtl` si se pierde un aviso, y hasta `ttl` + `localTtl` si una carga coincide con un `invalidate` (sobre todo de otra instancia) y vuelve a escribir el valor anterior en L2.
@@ -266,7 +268,7 @@ Se elegiría `serverAssisted` si importara más detectar cambios externos que la
 
 **C. Un solo módulo: decidida por el mantenedor (2026-12-21).** Decisión: **sí**. El coste: el JAR de GLIDE ocupa 44 MB y también lo arrastra quien solo use `local`. Si molesta, se separa después sin cambiar la API.
 
-**D. Verificación de dependencias: decidida por el mantenedor (2026-12-21).** Decisión: conservar las sumas SHA-256 y quitar las firmas PGP, su llavero y sus scripts hasta preparar la publicación.
+**D. Verificación de dependencias: decidida por el mantenedor (2026-12-21).** Decisión: conservar las sumas SHA-256 y quitar las firmas PGP, su llavero y sus scripts. La versión 0.1.0 se publica así, con las dependencias verificadas solo con SHA-256.
 
 **E. Escritura en la fuente de la verdad: decidida por el mantenedor (2026-12-21).** `put` no escribe en la fuente. Quien define la escritura es el servicio, y después se invalidan L1 y L2 con aviso por pub/sub (decisión G).
 
@@ -300,14 +302,15 @@ Tamaño nominal: S = 0,5 días-persona, M = 1, L = 2,5.
 | 7 | Fachada Java | 2, 3 | S |
 | 8 | README y ejemplos | 6, 7 | S |
 | 9 | Publicación 0.1.0 | 6.1, 8 | L |
+| 9.1 | Límite de peticiones en vuelo de GLIDE | 9 | M |
 
 Se ejecutan en orden, de una en una. El detalle y los criterios de cada una están en §7.
 
-Total nominal: 13 días-persona. Con el factor 1,7 del plan anterior, unos 22; aquel plan calculaba 72 y 122. La estimación no está contrastada con tareas ya hechas.
+Total nominal: 14 días-persona. Con el factor 1,7 del plan anterior, unos 24; aquel plan calculaba 72 y 122. La estimación no está contrastada con tareas ya hechas.
 
 **Camino corto:** tras la tarea 2 ya hay una caché en memoria utilizable; tras la 6, los tres modos completos.
 
-Las pruebas con Valkey real usan Docker y son dos tareas de Gradle aparte: `valkeyTest` (§7, tarea 4) y `functionalTest`, con dos instancias completas (§7, tarea 6.1). Sin Docker fallan, no se omiten. La versión 0.1.0 no se publica sin las dos en verde. Las de tiempo usan `runTest` y un `Ticker` derivado de su planificador.
+Las pruebas con Valkey real usan Docker y son dos tareas de Gradle aparte: `valkeyTest` (§7, tarea 4) y `functionalTest`, con dos instancias completas (§7, tarea 6.1). Sin Docker fallan, no se omiten. La versión 0.1.0 no se publica sin las dos en verde, ni antes de terminar la tarea 9.1. Las de tiempo usan `runTest` y un `Ticker` derivado de su planificador.
 
 ### 5.1 Datos ya medidos que ahorran trabajo
 
@@ -613,12 +616,13 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 
 ### Task 9: Publicación 0.1.0
 
-**Objetivo:** dejar lista la versión. **Publicar, hacer público el repositorio y crear la etiqueta los hace Edgar.**
+**Objetivo:** dejar lista la versión. **Publicar, hacer público el repositorio y crear la etiqueta los hace Edgar**, después de la tarea 9.1.
 
 **Decidido por Edgar**
 - Se publica desde la máquina de Edgar. No hay atestación de procedencia del build: `SECURITY.md` no la promete y la verificación es la firma GPG.
 - `maven-publish` y `signing` de Gradle, y subida del *bundle* desde la web de Central Portal. Sin *plugins* de la comunidad ni dependencias nuevas.
 - Coordenadas: `io.github.edgar2701.smartcache:smart-cache:0.1.0`.
+- 0.1.0 sale con las dependencias verificadas solo con SHA-256 (decisión D), sin Dokka, sin SBOM y con las versiones actuales de las dependencias.
 
 **Preparación por el agente, en la rama**
 - Al fijar `group` y versión, `README.md` (coordenadas y estado) y `ReadmeTest` quedan coherentes. Hoy, cambiar solo `smartcache.group` deja `:smart-cache:test` en `UP-TO-DATE`: los valores de `gradle.properties` deben ser entrada de la tarea `test`.
@@ -628,6 +632,27 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Revisar también la versión del plugin de Kover: el actual provoca el aviso de Gradle `Configuration.setVisible(boolean)`, que se elimina en Gradle 11. Buscar una versión que lo arregle.
 - Contrastar la identidad de los firmantes de las dependencias de ejecución, pendiente desde el ADR-032.
 - Publicar en un repositorio local y usarlo desde un proyecto externo limpio, en Kotlin y en Java, en los tres modos.
-- `CHANGELOG.md` y una lista de pasos manuales para Edgar: repositorio público, protección de `main` y comprobaciones pendientes del ADR-031, claves, publicación y etiqueta.
+- `CHANGELOG.md` y una lista de pasos manuales para Edgar: repositorio público, protección de `main` y comprobaciones pendientes del ADR-031, claves, publicación y etiqueta. Las comprobaciones manuales de `docs/publicacion.md` sustituyen a `scripts/verify-repo-protection.sh`, que no existe.
 
 **Terminada cuando** `valkeyTest` y `functionalTest` pasan en el commit que se va a publicar, el proyecto externo funciona con la versión local y Edgar tiene la lista. Después de publicar, se repite con la versión de Maven Central.
+
+### Task 9.1: Límite de peticiones en vuelo de GLIDE
+
+**Objetivo:** que §3.1 se cumpla también bajo carga. Es requisito para publicar 0.1.0. Va en su propia rama, después de fusionar la tarea 9.
+
+**El fallo** (medido con GLIDE 2.6.0 y Valkey 9.2.1, en `remote`): por encima de su límite de peticiones en vuelo, GLIDE rechaza las nuevas con `RequestException`, que hoy se trata como una orden rechazada por Valkey. Con Valkey colgado y 2 000 lecturas a la vez, un `write` lanzó `SmartCacheException`, la clave no quedó pendiente y L2 conservó el valor viejo. Con Valkey sano, de 3 000 `invalidate` a la vez fallaron 179, y de 6 000, 496; con 500 y 1 500, ninguno. Cada carga rechazada escribe hasta dos líneas de log.
+
+**Archivos:** en `internal/`, `GlideL2Store.kt` y `DefaultSmartCache.kt`; además, `SmartCache.kt`.
+
+**Detalle**
+- Limitar en `GlideConnection.call` las peticiones simultáneas por debajo del límite de GLIDE, que se fija de forma explícita. Tras esperar turno, volver a mirar el modo caído, para que las operaciones en cola no esperen cada una un vencimiento. Subir solo el límite no basta: mueve el umbral.
+- Si aun así se rechaza un borrado, la clave queda pendiente. GLIDE usa el mismo tipo de error que para un rechazo por permisos y el mensaje no se lee: si cumplirlo obliga a cambiar §3.1, §3.2 o §3.3, preguntar a Edgar antes.
+- `ttl = Duration.INFINITE` se rechaza al crear la caché con `IllegalArgumentException`: hoy se acepta y no puede funcionar en L2 (razonado, no medido).
+- La KDoc de `write`, `invalidate` y `put` dice que lanzan `SmartCacheException` cuando Valkey rechaza la orden y, en `write`, que el bloque ya se ha ejecutado.
+
+**Pruebas**
+- `valkeyTest`, en `remote` y `tiered`, con Valkey colgado bajo carga: un `write` en medio de 2 000 lecturas termina sin error y, al recuperarse, L2 no conserva el valor viejo.
+- `valkeyTest`, en `remote` y `tiered`, con Valkey sano: en una ráfaga de 6 000 `invalidate` no falla ninguno.
+- Se rechaza `ttl = Duration.INFINITE`.
+
+**Terminada cuando** pasan `./gradlew build`, `./gradlew valkeyTest` y `./gradlew functionalTest`. La versión que se publica es un commit que ya la incluye.

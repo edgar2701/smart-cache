@@ -41,5 +41,5 @@ Verificación estricta: `./gradlew clean build koverXmlReport` y `./gradlew -p b
 ## Decisión y consecuencias (secciones de PLAN.md afectadas)
 - **Decisión:** alternativa A (PLAN.md §4, decisión D). Se eliminan `gradle/verification-keyring.keys`, `build-logic/gradle/verification-keyring.keys`, `scripts/expand-gradle-trust.sh` y `docs/unsigned-dependencies.md`.
 - Un cambio de versión regenera la metadata con el procedimiento de Método y repite el contraste con Central.
-- Las firmas PGP vuelven al preparar la publicación (PLAN.md, Task 9). Entonces se contrasta la identidad de los firmantes de las dependencias de ejecución (kotlinx, GLIDE y las demás).
+- La versión 0.1.0 se publica solo con sumas SHA-256 (PLAN.md §4, decisión D). La identidad de los firmantes de las dependencias de ejecución (kotlinx, GLIDE y las demás) se contrasta antes de publicar (ADR-032).
 - La primera versión de este ADR, con su tabla de huellas y sus desviaciones, está en el historial de git (`git show 71f5797:docs/adr/027-verificacion-dependencias-gradle.md`).
