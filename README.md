@@ -12,7 +12,7 @@ In Valkey, values are stored as protobuf; you write no codec.
 
 ## Status
 
-**Not released yet.** There is no artifact on Maven Central and the API can still change; the first version, 0.1.0, is planned. The design is in [PLAN.md](PLAN.md) (in Spanish).
+The first version is **0.1.0**. Whether you can already download it is shown by its [page on Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701.smartcache/smart-cache): until that page lists 0.1.0, it is not published and the coordinates below do not resolve. Before version 1.0 the API can still change. See [CHANGELOG.md](CHANGELOG.md) for what each version contains; the design is in [PLAN.md](PLAN.md) (in Spanish).
 
 - Java 11 or later.
 - Valkey, for `remote` and `tiered`. The tests run against Valkey 9.2.1 with GLIDE 2.6.0.
@@ -20,7 +20,7 @@ In Valkey, values are stored as protobuf; you write no codec.
 
 ## Installation
 
-These are the planned coordinates; **they do not resolve yet**.
+The library is one artifact, from Maven Central (`mavenCentral()` in your repositories). There is nothing else to add for the native library of GLIDE: its JAR carries the binaries for Linux (glibc and musl) and macOS, on x86_64 and aarch64, and for Windows on x86_64.
 
 <!-- install -->
 ```kotlin
