@@ -46,7 +46,7 @@ Entorno: macOS, `curl` del sistema.
 ## Decisión y consecuencias (secciones de PLAN.md afectadas)
 1. Se adoptan Spotless con ktlint, la validación ABI integrada de Kotlin y el plugin CycloneDX (DM-3 y DM-42).
 2. No se adoptan Dokka (la documentación de la API se genera con `javadoc`), el plugin `com.vanniktech.maven.publish` (la publicación usa `maven-publish` + `signing`) ni JMH (DM-3).
-3. Consecuencias en PLAN §11: T-11.1 pasa a L por el uso de `maven-publish` + `signing`; el SBOM CycloneDX y la atestación de procedencia van en `release.yml` (T-11.2, ADR-028).
+3. Consecuencias en PLAN §11: T-11.1 pasa a L por el uso de `maven-publish` + `signing`; el SBOM CycloneDX y la atestación de procedencia van en `release.yml` (T-11.2, ADR-028). Para 0.1.0 no se aplica: se publica desde la máquina del mantenedor, sin `release.yml` ni atestación (PLAN.md §7, tarea 9), y la documentación de la API va en el JAR de fuentes, sin `javadoc` generado.
 4. Las versiones de los plugins las fija T-0.5 en `gradle/libs.versions.toml`, con la discrepancia de CycloneDX indicada arriba.
 
 ## Alternativas evaluadas para Spotless+ktlint y para la validación ABI (2026-12-14)

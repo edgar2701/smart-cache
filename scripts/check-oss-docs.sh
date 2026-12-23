@@ -61,7 +61,7 @@ $(grep -E '^## \[' "$ROOT/CHANGELOG.md")
 EOF
 fi
 
-# AT-OS12: SECURITY.md has its 7 sections, in order, and the required periods and verification command.
+# AT-OS12: SECURITY.md has its 7 sections, in order, and the required periods.
 if [ -f "$ROOT/SECURITY.md" ]; then
   for number in 1 2 3 4 5 6 7; do
     has_regex "SECURITY.md" "^## $number\. " || fail "AT-OS12: SECURITY.md lacks section $number"
@@ -69,7 +69,6 @@ if [ -f "$ROOT/SECURITY.md" ]; then
   has_regex "SECURITY.md" '7 (calendar )?days' || fail "AT-OS12: SECURITY.md lacks the 7-day acknowledgement period"
   has_regex "SECURITY.md" '14 (calendar )?days' || fail "AT-OS12: SECURITY.md lacks the 14-day initial assessment period"
   has_fixed "SECURITY.md" "90 days" || fail "AT-OS12: SECURITY.md lacks the 90-day embargo limit"
-  has_fixed "SECURITY.md" "gh attestation verify" || fail "AT-OS12: SECURITY.md lacks 'gh attestation verify'"
 fi
 
 if [ "$failures" -gt 0 ]; then

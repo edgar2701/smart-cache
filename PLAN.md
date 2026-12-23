@@ -615,9 +615,15 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 
 **Objetivo:** dejar lista la versión. **Publicar, hacer público el repositorio y crear la etiqueta los hace Edgar.**
 
+**Decidido por Edgar**
+- Se publica desde la máquina de Edgar. No hay atestación de procedencia del build: `SECURITY.md` no la promete y la verificación es la firma GPG.
+- `maven-publish` y `signing` de Gradle, y subida del *bundle* desde la web de Central Portal. Sin *plugins* de la comunidad ni dependencias nuevas.
+- Coordenadas: `io.github.edgar2701.smartcache:smart-cache:0.1.0`.
+
 **Preparación por el agente, en la rama**
 - Al fijar `group` y versión, `README.md` (coordenadas y estado) y `ReadmeTest` quedan coherentes. Hoy, cambiar solo `smartcache.group` deja `:smart-cache:test` en `UP-TO-DATE`: los valores de `gradle.properties` deben ser entrada de la tarea `test`.
-- `maven-publish` y `signing` con las credenciales fuera del repositorio. POM con licencia, SCM y desarrollador con dirección *noreply*. JAR de fuentes y de documentación.
+- `maven-publish` y `signing` con las credenciales fuera del repositorio. POM con licencia, SCM y desarrollador con dirección *noreply*. JAR de fuentes y de documentación (este, sin documentación generada: un `README.txt` que remite a las fuentes, porque Dokka sería una dependencia nueva).
+- El *bundle* se construye con `releaseBundle`, con `gpg` y `gpg-agent`; el único repositorio de publicación es un directorio bajo `build/`. Su prueba es `scripts/test/test-release-bundle.sh`; la del proyecto externo, `release/consumer-check/run.sh`. Los pasos de Edgar están en `docs/publicacion.md`.
 - Revisar las versiones de GLIDE, Kotlin y kotlinx, y proponer cambios si hay arreglos relevantes.
 - Revisar también la versión del plugin de Kover: el actual provoca el aviso de Gradle `Configuration.setVisible(boolean)`, que se elimina en Gradle 11. Buscar una versión que lo arregle.
 - Contrastar la identidad de los firmantes de las dependencias de ejecución, pendiente desde el ADR-032.

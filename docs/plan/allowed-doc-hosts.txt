@@ -1,7 +1,8 @@
 # Hosts permitidos en enlaces https:// de los archivos *.md (AT-OS10 publicRepoHygiene).
 # Fuente única: la lee build-logic (HygieneRules). La lista la fijó el mantenedor el 2026-12-11 y se amplió
 # con plugins.gradle.org el mismo día (fuentes oficiales de JUnit y Gradle para ADR-004 y ADR-010), y con
-# redisson.pro para la comparación del README (tarea 8).
+# redisson.pro para la comparación del README (tarea 8). La tarea 9 añade las fuentes de la publicación y del
+# contraste de firmantes: central.sonatype.org, repo1.maven.org, downloads.apache.org y keys.openpgp.org.
 # Un host por línea; las líneas que empiezan por # se ignoran.
 keepachangelog.com
 semver.org
@@ -18,3 +19,7 @@ junit.org
 docs.junit.org
 plugins.gradle.org
 redisson.pro
+central.sonatype.org
+repo1.maven.org
+downloads.apache.org
+keys.openpgp.org

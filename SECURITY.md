@@ -21,15 +21,24 @@ Use **Private vulnerability reporting** on the GitHub repository (the *Security*
 
 ## 5. Verifying releases
 
-Release artifacts are signed with the project GPG key, whose fingerprint is `<huella-PGP>`. This placeholder is replaced when the signing key is published (PLAN.md, Task 9).
+Releases are built and signed on the maintainer's own machine. There is **no build provenance attestation**: what you can verify is the GPG signature.
 
-Each release also has a build provenance attestation. Verify it with:
+Every file of a release on Maven Central has a detached signature next to it (`.asc`), made with the release signing key of the project. Its fingerprint is:
 
 ```
-gh attestation verify <artifact> --repo <owner>/smart-cache
+<PGP-FINGERPRINT-PENDING>
 ```
 
-Check the GPG signature of the artifact against the fingerprint above.
+**The line above is a placeholder:** the maintainer replaces it before the first release. Do not trust an artifact of this project while this file does not show a fingerprint.
+
+To verify a file, download it and its `.asc` from the [page of the artifact on Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701.smartcache/smart-cache), and then:
+
+```
+gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys <fingerprint>
+gpg --verify smart-cache-<version>.jar.asc smart-cache-<version>.jar
+```
+
+`gpg` must report a good signature, and the *primary key fingerprint* it prints must be the one above. A warning that the key is not certified only means that you have not signed it yourself.
 
 ## 6. Scope
 

@@ -37,3 +37,25 @@ La pregunta: ¿se acepta Glide 2.6.0 con la misma política que kotlinx y lz4-ja
 Además de `io.valkey:valkey-glide:2.6.0` (clave `87F51A88C7361DE5`), la regeneración añade entradas para artefactos cuyos
 firmantes ya estaban en el llavero: `org.junit:junit-bom:5.13.4` (clave `FF6E2C…`) y `org.apache:apache:35` (clave `84789D24…`,
 ya presente en el llavero de HEAD). Ninguna de estas claves es nueva.
+
+## Contraste de los firmantes de las dependencias de ejecución (2026-12-23, tarea 9)
+
+La decisión de arriba no cambia y **queda pendiente de Edgar** (ver el final). Medido: firma `.asc` de Maven Central de cada dependencia de `runtimeClasspath`, verificada con `gpg --verify` en un `GNUPGHOME` temporal; la huella primaria de la tabla se compara con la que publica la fuente.
+
+| Dependencia | Huella primaria | Fuente de la huella | Resultado |
+|---|---|---|---|
+| `kotlin-stdlib` 2.3.21 | `2FBA29D08D2E25EE84C132C30729A0AFF8999A87` | [Seguridad de Kotlin](https://kotlinlang.org/docs/security.html) | Contrastada |
+| `kotlinx-coroutines-core-jvm` 1.11.0 y `kotlinx-serialization` 1.11.0 (`core`, `protobuf`, `bom`) | `BC900CD2FC9A9D906ECBA48BE3822B59020A349D` | [Seguridad de Kotlin](https://kotlinlang.org/docs/security.html) | Contrastada |
+| `org.jetbrains:annotations` 23.0.0 | `B46DC71E03FEEB7F89D1F2491F7A8F87B9D8F501` | [`KEYS` de java-annotations](https://github.com/JetBrains/java-annotations/blob/master/KEYS) | Contrastada |
+| `commons-lang3` 3.20.0 | `2DB4F1EF0FA761ECC4EA935C86FDC7E2A11262CB` | [`KEYS` de Apache Commons](https://downloads.apache.org/commons/KEYS) | Contrastada |
+| `error_prone_annotations` 2.50.0 | `EE0CA873074092F806F59B65D364ABAA39A47320` | [`KEYS.txt` de Error Prone](https://github.com/google/error-prone/blob/master/KEYS.txt) | Contrastada |
+| `caffeine` 3.3.1 | `635EE627345F3C1DD422B2E207D3516820BCF6B1` | Claves de la [cuenta del autor en GitHub](https://github.com/ben-manes.gpg) | Coincide; la fuente es la cuenta personal del autor, no un documento del proyecto |
+| `jspecify` 1.0.1 | `41CD49B4EF5876F9E9F691DABAC30622339994C4` | Claves de la [cuenta de GitHub](https://github.com/cpovirk.gpg) de quien firma | Coincide; la fuente es una cuenta personal, no un documento del proyecto |
+| `valkey-glide` 2.6.0 | `35C59615F524874F10D96CD487F51A88C7361DE5` | Ninguna publicación oficial de Valkey o Amazon | **No contrastada** |
+
+Sobre GLIDE, lo único medido además de la firma válida:
+- [keys.openpgp.org](https://keys.openpgp.org) devuelve esta clave al buscar por la dirección de su identidad, `glide-for-redis` en el dominio de Amazon. Ese servidor solo asocia una dirección a una clave después de que quien recibe su correo lo confirme. Es un indicio, no una huella publicada por el proyecto.
+- El JAR y el POM de 2.6.0, y el JAR de 2.7.0, van firmados con la misma clave.
+- La búsqueda de la huella en GitHub y en la web no dio ninguna publicación oficial. La clave no está en `keyserver.ubuntu.com`.
+
+**Pendiente de Edgar, antes de publicar:** aceptar de nuevo el riesgo de la identidad de GLIDE (y, si quiere, pedir a sus mantenedores que publiquen la huella) o no publicar.
