@@ -18,7 +18,8 @@ mkdir -m 700 "$GNUPGHOME"
 
 cleanup() {
   gpgconf --kill all >/dev/null 2>&1
-  rm -rf "$WORK"
+  # A bundle signed with the throwaway key must not stay where the real one is built.
+  rm -rf "$WORK" "$REPO/build/release"
 }
 trap cleanup EXIT
 
