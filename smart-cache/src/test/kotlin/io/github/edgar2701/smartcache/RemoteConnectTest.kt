@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.time.Duration.Companion.minutes
 
@@ -16,7 +17,9 @@ class RemoteConnectTest {
         const val CREDENTIAL = "hunter2-secret"
     }
 
-    private fun freePort(): Int = ServerSocket(0).use { it.localPort }
+    // Bound to the address the client connects to: a wildcard bind can get a port where another process already
+    // listens on 127.0.0.1, and that process would answer.
+    private fun freePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
 
     private fun config(cluster: Boolean = false) =
         ValkeyConfig("127.0.0.1", port = freePort(), password = CREDENTIAL, tls = false, cluster = cluster)
