@@ -374,6 +374,15 @@ internal class StandaloneValkey private constructor(
         Docker.stopContainer(container)
     }
 
+    /** Freezes the server: its connections stay open and nothing is answered, until [unpause]. */
+    fun pause() {
+        Docker.runOk("pause", container, timeout = 30.seconds)
+    }
+
+    fun unpause() {
+        Docker.runOk("unpause", container, timeout = 30.seconds)
+    }
+
     /** Stops the server if it runs and starts it again with the same data, on [onPort] (the same one by default). */
     fun restart(onPort: Int = port) {
         replaceServer { startServer(onPort) }

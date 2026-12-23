@@ -32,7 +32,8 @@ internal object OutageLimits {
  *
  * **Probe.** On entering, a coroutine in the scope of the instance waits [OutageLimits.PROBE_INTERVAL], asks [probe]
  * (`PING`, and in `tiered` the subscription when it is missing), and if Valkey answers runs the recovery; otherwise it
- * waits again. `close()` cancels the scope, and with it the probe.
+ * waits again. `close()` cancels the scope, and with it the probe. Its requests and those of the recovery do not wait
+ * behind the others ([RecoveryTraffic]).
  *
  * **Recovery**, in the order of §3.2:
  * 1. Take the pending keys (the set is emptied), and for each one `DEL` it in L2 and publish its notice. If Valkey does
@@ -58,7 +59,7 @@ internal class OutageMode(
     private val caches: () -> List<ManagedCache>,
     private val checkpoints: Checkpoints,
     private val logger: System.Logger,
-) {
+) : OutageGate {
     private data class Pending(
         val cache: String,
         val encoded: String,
@@ -71,7 +72,12 @@ internal class OutageMode(
     private var overflowLogged = false
 
     /** Whether the instance is in outage mode. Read without the lock: [notePending] checks it again under the lock. */
-    val isDown: Boolean get() = down
+    override val isDown: Boolean get() = down
+
+    /** A request with no answer, whoever was waiting for it, as [enter]. */
+    override fun noAnswer(reason: String) {
+        enter(reason)
+    }
 
     val pendingCount: Int get() = synchronized(lock) { pending.size }
 
@@ -126,7 +132,7 @@ internal class OutageMode(
             }
         logger.log(System.Logger.Level.WARNING, message)
         // Launching only schedules the probe: it runs later, on the dispatcher of the instance, without this lock.
-        scope.launch { probeUntilRecovered() }
+        scope.launch(RecoveryTraffic) { probeUntilRecovered() }
     }
 
     private fun addLocked(key: Pending) {

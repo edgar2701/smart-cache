@@ -40,7 +40,8 @@ import kotlin.coroutines.cancellation.CancellationException
 /**
  * Translates a GLIDE failure into an [L2StoreException] by the type of the error, never by its message. Connection
  * errors and timeouts are [L2StoreException.unavailable]. A `RequestException` is a refused order (data or
- * permissions), except in [cluster] when no seed answers ([seedsAnswer]): then the cluster is down.
+ * permissions), except in two cases: GLIDE threw it without sending the order ([rejectedBeforeSending]), or, in
+ * [cluster], no seed answers ([seedsAnswer]) and the cluster is down. Both are unavailable.
  */
 internal suspend fun classifyGlideError(
     error: Throwable,
@@ -50,15 +51,30 @@ internal suspend fun classifyGlideError(
     val cause = unwrap(error)
     val reason = cause.javaClass.simpleName
     val unavailable =
-        when (cause) {
-            is TimeoutException, is ConnectionException, is ClosingException, is CircuitBreakerException -> true
-            is RequestException -> cluster && !seedsAnswer()
+        when {
+            saysNoAnswer(cause) -> true
+            cause is RequestException -> rejectedBeforeSending(cause) || (cluster && !seedsAnswer())
             else -> false
         }
     return L2StoreException(reason, unavailable)
 }
 
-private fun unwrap(error: Throwable): Throwable {
+/** Whether the type of [cause], already unwrapped, is that of a request that got no answer. */
+internal fun saysNoAnswer(cause: Throwable): Boolean =
+    cause is TimeoutException || cause is ConnectionException || cause is ClosingException || cause is CircuitBreakerException
+
+/**
+ * Whether GLIDE 2.6.0 threw [error] by itself, without sending the order: its limit of requests in flight, checked in
+ * Java or in the native call that submits. It has the type of a refusal of Valkey, so where it was thrown tells them
+ * apart. [RequestLimiter] keeps the instance below the limit; this is for the case that it did not.
+ */
+private fun rejectedBeforeSending(error: RequestException): Boolean =
+    error.stackTrace.any { frame ->
+        (frame.className == "glide.internal.AsyncRegistry" && frame.methodName == "enforceInflightLimit") ||
+            (frame.className == "glide.internal.GlideNativeBridge" && frame.methodName == "executeCommandAsync")
+    }
+
+internal fun unwrap(error: Throwable): Throwable {
     var current = error
     while ((current is ExecutionException || current is CompletionException) && current.cause != null) current = current.cause!!
     return current

@@ -31,6 +31,9 @@ internal interface L2Store {
      */
     suspend fun probe()
 
+    /** Gives the store the outage mode of its instance, for the orders that wait for their turn ([RequestLimiter]). */
+    fun follow(gate: OutageGate) = Unit
+
     /** Releases the connection. Calling it again has no effect. */
     suspend fun close()
 }

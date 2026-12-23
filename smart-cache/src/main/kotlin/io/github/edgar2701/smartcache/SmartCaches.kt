@@ -64,7 +64,7 @@ public class SmartCaches internal constructor(
                 caches = { synchronized(lock) { caches.values.toList() } },
                 checkpoints = runtime.checkpoints,
                 logger = runtime.logger,
-            )
+            ).also(store::follow)
         }
 
     /**

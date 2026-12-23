@@ -62,6 +62,29 @@ class GlideErrorsTest {
             assertFalse(classifyGlideError(RequestException("x"), cluster = true) { true }.unavailable)
         }
 
+    /** The error GLIDE throws by itself, at the limit of requests in flight: it never reached Valkey. */
+    private fun thrownBy(
+        className: String,
+        method: String,
+    ) = RequestException("x").apply { stackTrace = arrayOf(StackTraceElement(className, method, null, -1)) }
+
+    @Test
+    fun `a RequestException of GLIDE's own limit of requests is not a refused order`() =
+        runTest {
+            val origins =
+                listOf(
+                    thrownBy("glide.internal.AsyncRegistry", "enforceInflightLimit"),
+                    thrownBy("glide.internal.GlideNativeBridge", "executeCommandAsync"),
+                )
+            for (error in origins) {
+                for (cluster in listOf(false, true)) {
+                    assertTrue(classifyGlideError(error, cluster, noSeedCheck).unavailable, "${error.stackTrace[0]}, cluster=$cluster")
+                }
+            }
+            val answered = thrownBy("glide.internal.AsyncRegistry", "completeCallbackWithErrorCode")
+            assertFalse(classifyGlideError(answered, cluster = false, noSeedCheck).unavailable)
+        }
+
     @Test
     fun `wrapped errors are unwrapped, and anything else is a refused order that keeps only its class name`() =
         runTest {

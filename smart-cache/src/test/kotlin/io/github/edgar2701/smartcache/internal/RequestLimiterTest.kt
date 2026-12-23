@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache.internal
+
+import glide.api.models.exceptions.RequestException
+import glide.api.models.exceptions.TimeoutException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.future.await
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.util.concurrent.CompletableFuture
+
+/**
+ * The limit of requests of task 9.1: a turn lasts as long as GLIDE counts the request, which is until the future it
+ * returned completes; cancelling the caller does not end it.
+ */
+class RequestLimiterTest {
+    private class Gate : OutageGate {
+        override var isDown = false
+        val reasons = mutableListOf<String>()
+
+        override fun noAnswer(reason: String) {
+            reasons += reason
+            isDown = true
+        }
+    }
+
+    /** The futures GLIDE would have returned, one per request sent. */
+    private class Sent {
+        val futures = mutableListOf<CompletableFuture<String>>()
+
+        fun request(): CompletableFuture<String> = CompletableFuture<String>().also { futures += it }
+    }
+
+    private fun TestScope.call(
+        limiter: RequestLimiter,
+        sent: Sent,
+    ): Deferred<Result<String>> = backgroundScope.async { runCatching { limiter.send(sent::request).await() } }
+
+    private fun Result<String>.reason(): String? = (exceptionOrNull() as? L2StoreException)?.reason
+
+    @Test
+    fun `no more than the limit of requests are uncompleted, and they are served in order`() =
+        runTest {
+            val limiter = RequestLimiter(2)
+            val sent = Sent()
+            val calls = List(5) { call(limiter, sent) }
+            runCurrent()
+            assertEquals(2, sent.futures.size)
+
+            sent.futures[0].complete("a")
+            runCurrent()
+
+            assertEquals(3, sent.futures.size)
+            assertEquals("a", calls[0].await().getOrThrow())
+            assertFalse(calls[2].isCompleted)
+        }
+
+    @Test
+    fun `cancelling a caller neither cancels its request nor gives its turn to another`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+            val sent = Sent()
+            val first = call(limiter, sent)
+            call(limiter, sent)
+            runCurrent()
+
+            first.cancel()
+            runCurrent()
+
+            assertFalse(sent.futures.single().isDone, "GLIDE still counts the request")
+            sent.futures[0].completeExceptionally(RequestException("x"))
+            runCurrent()
+            assertEquals(2, sent.futures.size)
+        }
+
+    @Test
+    fun `a caller cancelled while it waits takes no turn`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+            val sent = Sent()
+            call(limiter, sent)
+            val waiting = call(limiter, sent)
+            call(limiter, sent)
+            runCurrent()
+
+            waiting.cancel()
+            sent.futures[0].complete("a")
+            runCurrent()
+
+            assertEquals(2, sent.futures.size)
+        }
+
+    @Test
+    fun `a request that cannot be sent gives its turn back`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+
+            val failed = runCatching { limiter.send<String>({ throw IllegalStateException("closed") }) }
+
+            assertTrue(failed.exceptionOrNull() is IllegalStateException)
+            val sent = Sent()
+            call(limiter, sent)
+            runCurrent()
+            assertEquals(1, sent.futures.size)
+        }
+
+    @Test
+    fun `a request with no answer tells the gate before the next in line, which then does not call Valkey`() =
+        runTest {
+            val gate = Gate()
+            val limiter = RequestLimiter(1).also { it.gate = gate }
+            val sent = Sent()
+            val calls = List(100) { call(limiter, sent) }
+            runCurrent()
+
+            sent.futures[0].completeExceptionally(TimeoutException("t"))
+            runCurrent()
+
+            assertEquals(1, sent.futures.size, "nobody else was sent")
+            assertEquals(listOf("TimeoutException"), gate.reasons)
+            calls.drop(1).forEach {
+                val failure = it.await().exceptionOrNull() as L2StoreException
+                assertTrue(failure.unavailable, "the key of a delete stays pending")
+            }
+        }
+
+    @Test
+    fun `a refused order does not tell the gate`() =
+        runTest {
+            val gate = Gate()
+            val limiter = RequestLimiter(1).also { it.gate = gate }
+            val sent = Sent()
+            call(limiter, sent)
+            call(limiter, sent)
+            runCurrent()
+
+            sent.futures[0].completeExceptionally(RequestException("WRONGTYPE"))
+            runCurrent()
+
+            assertEquals(emptyList<String>(), gate.reasons)
+            assertEquals(2, sent.futures.size)
+        }
+
+    @Test
+    fun `a notice with no answer does not tell the gate, as it never started an outage`() =
+        runTest {
+            val gate = Gate()
+            val limiter = RequestLimiter(1).also { it.gate = gate }
+            val sent = Sent()
+            backgroundScope.async { runCatching { limiter.send(sent::request, startsOutage = false).await() } }
+            runCurrent()
+
+            sent.futures[0].completeExceptionally(TimeoutException("t"))
+            runCurrent()
+
+            assertEquals(emptyList<String>(), gate.reasons)
+        }
+
+    @Test
+    fun `during an outage a request that did not wait is sent`() =
+        runTest {
+            val limiter = RequestLimiter(1).also { it.gate = Gate().apply { isDown = true } }
+            val sent = Sent()
+
+            call(limiter, sent)
+            runCurrent()
+
+            assertEquals(1, sent.futures.size)
+        }
+
+    @Test
+    fun `the traffic of the recovery does not wait behind the others, during an outage too`() =
+        runTest {
+            val gate = Gate()
+            val limiter = RequestLimiter(1).also { it.gate = gate }
+            val sent = Sent()
+            call(limiter, sent)
+            call(limiter, sent)
+            gate.isDown = true
+
+            val recovery = backgroundScope.async(RecoveryTraffic) { limiter.send(sent::request).await() }
+            runCurrent()
+
+            assertEquals(2, sent.futures.size)
+            sent.futures[1].complete("PONG")
+            assertEquals("PONG", recovery.await())
+        }
+
+    @Test
+    fun `after close, those that wait end without being sent`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+            val sent = Sent()
+            val calls = List(50) { call(limiter, sent) }
+            runCurrent()
+
+            limiter.close()
+            sent.futures[0].completeExceptionally(TimeoutException("t"))
+            runCurrent()
+
+            assertEquals(1, sent.futures.size)
+            calls.drop(1).forEach { assertEquals("ClosingException", it.await().reason()) }
+            val late = runCatching { withContext(RecoveryTraffic) { limiter.send(sent::request) } }
+            assertEquals("ClosingException", (late.exceptionOrNull() as L2StoreException).reason)
+        }
+}

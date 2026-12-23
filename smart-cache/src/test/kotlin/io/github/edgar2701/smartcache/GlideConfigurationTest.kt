@@ -4,6 +4,7 @@ package io.github.edgar2701.smartcache
 import glide.api.models.configuration.GlideClientConfiguration
 import glide.api.models.configuration.GlideClusterClientConfiguration
 import io.github.edgar2701.smartcache.internal.GlideL2Store
+import io.github.edgar2701.smartcache.internal.RequestLimiter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -26,6 +27,7 @@ class GlideConfigurationTest {
         assertEquals("valkey.internal", configuration.addresses.single().host)
         assertEquals(6390, configuration.addresses.single().port)
         assertEquals(null, configuration.credentials)
+        assertEquals(RequestLimiter.GLIDE_LIMIT, configuration.inflightRequestsLimit)
     }
 
     @Test
@@ -47,6 +49,7 @@ class GlideConfigurationTest {
         assertEquals(250, configuration.requestTimeout)
         assertEquals("svc", configuration.credentials.username)
         assertEquals(CREDENTIAL, configuration.credentials.password)
+        assertEquals(RequestLimiter.GLIDE_LIMIT, configuration.inflightRequestsLimit)
     }
 
     @Test

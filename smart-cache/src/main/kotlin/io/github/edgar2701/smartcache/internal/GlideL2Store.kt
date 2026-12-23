@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeoutException
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 
 /**
@@ -43,6 +44,8 @@ internal class GlideConnection internal constructor(
     val receiver: GlideInvalidationBus.Receiver?,
     private val seeds: SeedCheck,
     initial: BaseClient?,
+    /** Every request of the client goes through it. */
+    val limiter: RequestLimiter = RequestLimiter(),
     /** Creates the cluster client on recovery; tests replace it. */
     private val connector: () -> BaseClient = { GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver) },
 ) {
@@ -55,17 +58,27 @@ internal class GlideConnection internal constructor(
 
     val requestTimeoutMillis: Int get() = config.requestTimeoutMillis
 
-    /** Runs [request] on the client and classifies its failure; without a client, Valkey has not answered yet. */
-    suspend fun <T> call(request: (BaseClient) -> CompletableFuture<T>): T {
+    /**
+     * Runs [request] on the client, in its turn ([RequestLimiter]), and classifies its failure; without a client, Valkey
+     * has not answered yet. Cancelling the caller ends its wait, not the request.
+     */
+    suspend fun <T> call(
+        startsOutage: Boolean = true,
+        request: (BaseClient) -> CompletableFuture<T>,
+    ): T {
         val current = client ?: throw L2StoreException("ConnectionException", unavailable = true)
-        val future =
+        val reply =
             try {
-                request(current)
+                limiter.send({ request(current) }, startsOutage)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (notSent: L2StoreException) {
+                throw notSent
             } catch (failure: Exception) {
                 // GLIDE can also fail before it returns a future, for example on a closed client.
                 throw classifyGlideError(failure, cluster, seeds::anyAnswers)
             }
-        return awaitGlide(future, cluster, seeds::anyAnswers)
+        return awaitGlide(reply, cluster, seeds::anyAnswers)
     }
 
     /** Sends `PING`. */
@@ -101,6 +114,7 @@ internal class GlideConnection internal constructor(
 
     fun close() {
         closed = true
+        limiter.close()
         client?.close()
     }
 
@@ -182,6 +196,10 @@ internal class GlideL2Store internal constructor(
         connection.call { it.del(arrayOf<GlideString>(gs(key))) }
     }
 
+    override fun follow(gate: OutageGate) {
+        connection.limiter.gate = gate
+    }
+
     /** Creates the cluster client if it could not be created yet, then `PING`. */
     override suspend fun probe() {
         connection.ensureClient()
@@ -200,7 +218,8 @@ internal class GlideL2Store internal constructor(
         val CONNECT_TIMEOUT: java.time.Duration = java.time.Duration.ofSeconds(30)
 
         /**
-         * The GLIDE configuration for [config]: a cluster client if `cluster`, TLS unless `tls = false`, and a lazy
+         * The GLIDE configuration for [config]: a cluster client if `cluster`, TLS unless `tls = false`, the limit of
+         * requests in flight ([RequestLimiter]), and a lazy
          * connection in standalone (see [GlideConnection]). With [onMessage] the client gets a subscription
          * configuration with that callback and no channel yet: [GlideInvalidationBus] subscribes afterwards and waits
          * for the confirmation.
@@ -229,6 +248,7 @@ internal class GlideL2Store internal constructor(
                     .address(address)
                     .useTLS(config.tls)
                     .requestTimeout(config.requestTimeoutMillis)
+                    .inflightRequestsLimit(RequestLimiter.GLIDE_LIMIT)
                     .credentials(credentials)
                     .apply {
                         onMessage?.let { subscriptionConfiguration(ClusterSubscriptionConfiguration.builder().callback(it).build()) }
@@ -239,6 +259,7 @@ internal class GlideL2Store internal constructor(
                     .address(address)
                     .useTLS(config.tls)
                     .requestTimeout(config.requestTimeoutMillis)
+                    .inflightRequestsLimit(RequestLimiter.GLIDE_LIMIT)
                     .credentials(credentials)
                     .lazyConnect(true)
                     .apply {
