@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Tests the release bundle that is uploaded to the Central Portal (PLAN section 7, task 9). It signs with a key that
-# it creates in a temporary GNUPGHOME and deletes at the end: it never uses the keys of whoever runs it. Nothing
-# leaves the machine. Needs gpg, unzip and the Gradle wrapper.
+# it creates in a temporary GNUPGHOME and deletes at the end: it never uses the keys of whoever runs it. It releases
+# to a temporary directory: a bundle in build/release stays. Nothing leaves the machine. Needs gpg, unzip and the Gradle wrapper.
 #
 # Usage: scripts/test/test-release-bundle.sh
 
@@ -16,10 +16,27 @@ WORK="$(mktemp -d /tmp/sc-release.XXXXXX)" || exit 1
 export GNUPGHOME="$WORK/gnupg"
 mkdir -m 700 "$GNUPGHOME"
 
+# Gradle leaves each signature next to the file it signed, inside the build. Those made with the keys of this script
+# are removed; any other one stays.
+remove_throwaway_signatures() {
+  local ids file id
+  ids="$( (gpg --batch --with-colons --list-secret-keys
+    [ ! -d "$WORK/other" ] || gpg --homedir "$WORK/other" --batch --with-colons --list-secret-keys) 2>/dev/null \
+    | awk -F: '$1 == "sec" { print $5 }')"
+  for file in "$REPO"/smart-cache/build/libs/*.asc "$REPO"/smart-cache/build/publications/*/*.asc; do
+    [ -f "$file" ] || continue
+    id="$(gpg --batch --list-packets "$file" 2>/dev/null | sed -n 's/.*keyid \([0-9A-F]*\).*/\1/p' | head -1)"
+    case $'\n'"$ids"$'\n' in *$'\n'"$id"$'\n'*) [ -z "$id" ] || rm -f "$file" ;; esac
+  done
+}
+
+SENTINEL=""
 cleanup() {
+  remove_throwaway_signatures
+  [ -z "$SENTINEL" ] || rm -f "$SENTINEL"
   gpgconf --kill all >/dev/null 2>&1
-  # A bundle signed with the throwaway key must not stay where the real one is built.
-  rm -rf "$WORK" "$REPO/build/release"
+  [ ! -d "$WORK/other" ] || gpgconf --homedir "$WORK/other" --kill all >/dev/null 2>&1
+  rm -rf "$WORK"
 }
 trap cleanup EXIT
 
@@ -46,20 +63,26 @@ VERSION="$(property smartcache.version)"
 URL="$(property smartcache.pom.url)"
 BASE="smart-cache-$VERSION"
 DIR="$(printf '%s' "$GROUP" | tr . /)/smart-cache/$VERSION"
-ZIP="$REPO/build/release/$BASE-bundle.zip"
+RELEASE="$WORK/release"
+ZIP="$RELEASE/$BASE-bundle.zip"
 POM="$WORK/bundle/$DIR/$BASE.pom"
 
 # The signing properties of whoever runs this are always overridden, also with "no key".
 gradle_release() { # key-name tasks...
   local key="$1"
   shift
-  (cd "$REPO" && ./gradlew "$@" --console=plain \
+  (cd "$REPO" && ./gradlew "$@" --console=plain "-Psmartcache.releaseDirectory=$RELEASE" \
     "-Psigning.gnupg.homeDir=$GNUPGHOME" "-Psigning.gnupg.keyName=$key" "-Psigning.gnupg.passphrase=")
 }
 
 gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key \
   "smart-cache throwaway <throwaway@users.noreply.github.com>" rsa3072 sign,cert 1d >/dev/null 2>&1 || exit 1
 FPR="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
+
+# Stands for a real bundle that is waiting to be uploaded: this script must leave build/release as it is. The file
+# is its own.
+SENTINEL="$REPO/build/release/repository/sentinel.$$"
+mkdir -p "${SENTINEL%/*}" && : >"$SENTINEL" || exit 1
 
 # Without a key there is no bundle, not even an unsigned one.
 no_key_no_bundle() {
@@ -138,6 +161,45 @@ jars_have_content() {
 }
 report "jars_have_content" jars_have_content
 
+# A second release with another key, without clean: nothing signed with the first one may be reused.
+signs_again_with_another_key() {
+  local second file status count=0
+  gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key \
+    "smart-cache second throwaway <second@users.noreply.github.com>" rsa3072 sign,cert 1d || return 1
+  second="$(gpg --batch --with-colons --list-secret-keys second@users.noreply.github.com \
+    | awk -F: '$1 == "fpr" { print $10; exit }')"
+  gradle_release "$second!" releaseBundle >/dev/null || return 1
+  mkdir -p "$WORK/second" && unzip -q "$ZIP" -d "$WORK/second" || return 1
+  for file in "$WORK/second/$DIR"/*.{jar,pom,module}; do
+    status="$(gpg --batch --status-fd 1 --verify "$file.asc" "$file" 2>/dev/null)" || { echo "$file"; return 1; }
+    printf '%s\n' "$status" | grep -qE "^\[GNUPG:\] VALIDSIG $second " \
+      || { echo "${file##*/} is not signed with the second key"; return 1; }
+    count=$((count + 1))
+  done
+  [ "$count" -eq 5 ]
+}
+report "signatures_are_made_again_with_another_key" signs_again_with_another_key
+
+# The same key name can mean another key (a name or an email, another GNUPGHOME). Gradle only sees the name.
+signs_again_when_the_name_means_another_key() {
+  local name=throwaway@users.noreply.github.com other="$WORK/other" second file status count=0
+  mkdir -m 700 "$other" || return 1
+  gpg --homedir "$other" --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key \
+    "smart-cache other throwaway <$name>" rsa3072 sign,cert 1d || return 1
+  second="$(gpg --homedir "$other" --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
+  gradle_release "$name" releaseBundle >/dev/null || return 1
+  (export GNUPGHOME="$other" && gradle_release "$name" releaseBundle >/dev/null) || return 1
+  mkdir -p "$WORK/renamed" && unzip -q "$ZIP" -d "$WORK/renamed" || return 1
+  for file in "$WORK/renamed/$DIR"/*.{jar,pom,module}; do
+    status="$(gpg --homedir "$other" --batch --status-fd 1 --verify "$file.asc" "$file" 2>/dev/null)"
+    printf '%s\n' "$status" | grep -qE "^\[GNUPG:\] VALIDSIG $second " \
+      || { echo "${file##*/} still has the signature of the other key"; return 1; }
+    count=$((count + 1))
+  done
+  [ "$count" -eq 5 ]
+}
+report "signatures_are_made_again_when_the_name_means_another_key" signs_again_when_the_name_means_another_key
+
 # No task can upload by accident: the only publishing repositories are local directories.
 only_local_publishing() {
   local tasks
@@ -148,6 +210,9 @@ only_local_publishing() {
   [ -z "$other" ] || { echo "$other"; return 1; }
 }
 report "only_local_publishing_tasks" only_local_publishing
+
+report "build_release_is_left_alone" test -e "$SENTINEL"
+rm -f "$SENTINEL"
 
 echo "----"
 echo "Cases: $total, OK: $((total - failed)), FALLO: $failed"

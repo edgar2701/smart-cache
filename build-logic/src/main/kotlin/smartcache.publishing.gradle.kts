@@ -16,7 +16,12 @@ val projectUrl = property("smartcache.pom.url") as String
 val licenseUrl = property("smartcache.pom.licenseUrl") as String
 val developerScm = property("smartcache.pom.developerConnection") as String
 
-val releaseDirectory = rootProject.layout.buildDirectory.dir("release")
+// build/release, or another directory for the test of the bundle, which must not touch a real one.
+val releaseDirectory =
+    providers
+        .gradleProperty("smartcache.releaseDirectory")
+        .map { rootProject.layout.projectDirectory.dir(it) }
+        .orElse(rootProject.layout.buildDirectory.dir("release"))
 val stagingDirectory = releaseDirectory.map { it.dir("repository") }
 val bundleName = "${project.name}-$version-bundle.zip"
 
@@ -99,6 +104,12 @@ if (signingKeyName != null) {
         useGpgCmd()
         sign(publishing.publications["maven"])
     }
+}
+
+// Gradle only sees the name of the key, and the same name can mean another key: a signature is never reused.
+tasks.withType<Sign>().configureEach {
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
 }
 
 // Every publication to the staging directory starts from nothing, so no file of an earlier run ends up in the bundle.
