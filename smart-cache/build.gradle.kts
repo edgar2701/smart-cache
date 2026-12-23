@@ -75,3 +75,34 @@ val valkeyTest by tasks.registering(Test::class) {
         showStandardStreams = false
     }
 }
+
+// functionalTest: two Java processes that use the library, a real Valkey in Docker and a fake HTTP API (PLAN §7, task
+// 6.1). Outside `check`, like valkeyTest, whose Docker helper it uses through the association.
+val functionalTestCompilation =
+    kotlin.target.compilations.create("functionalTest") {
+        associateWith(valkeyTestCompilation)
+    }
+
+configurations.named("functionalTestImplementation") { extendsFrom(configurations.testImplementation.get()) }
+configurations.named("functionalTestRuntimeOnly") { extendsFrom(configurations.testRuntimeOnly.get()) }
+
+val functionalTest by tasks.registering(Test::class) {
+    description = "Runs two instances of a small service against a real Valkey in Docker. Fails without Docker."
+    group = "verification"
+    testClassesDirs = functionalTestCompilation.output.classesDirs
+    classpath =
+        files(
+            functionalTestCompilation.output.allOutputs,
+            valkeyTestCompilation.output.allOutputs,
+            sourceSets.main.get().output,
+            functionalTestCompilation.runtimeDependencyFiles,
+        )
+    // The two instances run with the classpath of the tests.
+    doFirst { systemProperty("smartcache.instanceClasspath", classpath.asPath) }
+    shouldRunAfter(valkeyTest)
+    outputs.upToDateWhen { false }
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
