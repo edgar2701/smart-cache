@@ -466,6 +466,22 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
         """.trimIndent()
 
     private fun awaitHealthy() {
+        try {
+            awaitNodes()
+        } catch (failure: AssertionError) {
+            throw AssertionError("${failure.message}\nPorts: $ports\n${startLogs()}", failure)
+        }
+    }
+
+    /** The output of the start script and the end of the log of each node, for the message of a failed start. */
+    private fun startLogs(): String =
+        runCatching {
+            val script = Docker.run("logs", "--tail", "20", container, timeout = 30.seconds).output
+            val nodes = ports.joinToString(" ") { "/data/$it/valkey.log" }
+            script + "\n" + Docker.run("exec", container, "sh", "-c", "tail -n 20 $nodes", timeout = 30.seconds).output
+        }.getOrElse { "No logs: ${it.javaClass.simpleName}" }
+
+    private fun awaitNodes() {
         for (port in ports) {
             awaitCondition("the cluster node on port $port is ok with all the slots assigned", timeout = 90.seconds) {
                 val info = Docker.run("exec", container, "valkey-cli", "-p", "$port", "cluster", "info", timeout = 30.seconds).output
@@ -477,7 +493,7 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
     /** The command that starts the node on [port] in the background, the same at the first start and after [stopNode]. */
     private fun nodeCommand(port: String): String =
         "valkey-server --port $port --dir /data/$port --cluster-enabled yes --cluster-config-file nodes.conf " +
-            "--cluster-announce-ip 127.0.0.1 --appendonly yes --protected-mode no --daemonize yes"
+            "--cluster-announce-ip 127.0.0.1 --appendonly yes --protected-mode no --daemonize yes --logfile /data/$port/valkey.log"
 
     /** The ports of the three primaries. */
     val nodePorts: List<Int> get() = ports
