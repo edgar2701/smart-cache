@@ -37,6 +37,7 @@
 | 7 | `cache-consistency-reviewer`, `ecc:java-reviewer` |
 | 8 | Ninguno |
 | 9 | `ecc:security-reviewer` |
+| 9.1 | `cache-consistency-reviewer`, `ecc:silent-failure-hunter` |
 
 Si falla la compilación y no es evidente, `ecc:kotlin-build-resolver`. De `ecc:kotlin-reviewer` y `ecc:java-reviewer` se descartan los hallazgos sobre Android, Compose, Spring o Quarkus: esto es una librería JVM.
 
@@ -49,10 +50,10 @@ Modelos: Sonnet para implementar y revisar; Opus para `cache-consistency-reviewe
 ./gradlew build
 ./gradlew updateKotlinAbi      # solo si cambió la API pública; revisa el diff del volcado
 ./gradlew checkKotlinAbi
-./gradlew valkeyTest           # desde la tarea 4; necesita Docker en marcha
-./gradlew functionalTest       # desde la tarea 6.1; necesita Docker en marcha
+./gradlew valkeyTest           # requiere Docker en marcha; sin él falla, no se omite
+./gradlew functionalTest       # requiere Docker en marcha; sin él falla, no se omite
 ./gradlew -p build-logic cleanTest test
-bash scripts/check-oss-docs.sh
+for f in scripts/check-*.sh scripts/test/*.sh; do bash "$f" || break; done
 ```
 
 No declares que algo pasa sin haberlo ejecutado en ese estado del código. Una tarea `UP-TO-DATE` no prueba nada.
@@ -67,3 +68,4 @@ No declares que algo pasa sin haberlo ejecutado en ese estado del código. Una t
 - En `runTest`, un `async` hijo que falla hace fallar la prueba aunque se capture en `await()`: usa `runCatching` dentro del `async`.
 - No se debilita ni se borra una prueba para que pase el build.
 - No subas secretos, correos personales ni rutas locales.
+- Ningún agente abre, lee, copia ni modifica `~/.gradle/gradle.properties` ni claves GPG privadas (`~/.gnupg`). Las pruebas de firma usan una clave desechable en un `GNUPGHOME` temporal.
