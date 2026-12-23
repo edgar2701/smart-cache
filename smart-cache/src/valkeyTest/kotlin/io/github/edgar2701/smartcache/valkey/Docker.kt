@@ -90,7 +90,10 @@ internal object Docker {
         return name
     }
 
-    /** Starts a labeled container in the background and returns its name. [args] go after the image (or [entrypoint]). */
+    /**
+     * Starts a labeled container in the background and returns its name. [args] go after the image (or [entrypoint]).
+     * A single attempt: a busy port fails with the output of docker. See [startContainerOnFreePorts] to retry.
+     */
     fun startContainer(
         kind: String,
         volume: String,
@@ -99,18 +102,100 @@ internal object Docker {
         args: List<String>,
     ): String {
         val name = newName(kind)
-        val command =
-            buildList {
-                addAll(listOf("run", "-d", "--init", "--name", name, "--label", "$LABEL_KEY=$runId", "-v", "$volume:/data"))
-                // Published on the loopback of the machine only, with the same port inside and outside.
-                ports.forEach { addAll(listOf("-p", "127.0.0.1:$it:$it")) }
-                if (entrypoint != null) addAll(listOf("--entrypoint", entrypoint))
-                add(IMAGE)
-                addAll(args)
-            }
         ownContainers += name
-        runOk(*command.toTypedArray(), timeout = 300.seconds)
+        runOk(*runCommand(name, volume, ports, entrypoint, args), timeout = 300.seconds)
         return name
+    }
+
+    private fun runCommand(
+        name: String,
+        volume: String,
+        ports: List<Int>,
+        entrypoint: String?,
+        args: List<String>,
+    ): Array<String> =
+        buildList {
+            addAll(listOf("run", "-d", "--init", "--name", name, "--label", "$LABEL_KEY=$runId", "-v", "$volume:/data"))
+            // Published on the loopback of the machine only, with the same port inside and outside.
+            ports.forEach { addAll(listOf("-p", "127.0.0.1:$it:$it")) }
+            if (entrypoint != null) addAll(listOf("--entrypoint", entrypoint))
+            add(IMAGE)
+            addAll(args)
+        }.toTypedArray()
+
+    /** Attempts of [startContainerOnFreePorts] and [startAgainOnSamePort] before they give up. */
+    private const val PORT_ATTEMPTS = 5
+
+    /**
+     * Whether `docker run` or `docker start` failed because a host port is taken: exit status 125 (the daemon refused) with
+     * the text of the daemon in the output. The free port that a test picks can be taken by someone else before docker binds it.
+     */
+    private fun isPortInUse(result: Result): Boolean =
+        result.exitCode == 125 && ("address already in use" in result.output || "port is already allocated" in result.output)
+
+    /**
+     * Starts a container whose ports come from [nextPorts] and whose command depends on them ([spec] gives the entrypoint
+     * and the arguments for a list of ports). If docker fails because a port is in use, it removes the half-created
+     * container and tries again with new ports, up to [PORT_ATTEMPTS] attempts in all. Any other failure is raised at once.
+     * Returns the name and the ports it ended up with.
+     */
+    fun startContainerOnFreePorts(
+        kind: String,
+        volume: String,
+        nextPorts: () -> List<Int>,
+        spec: (List<Int>) -> Pair<String?, List<String>>,
+    ): Pair<String, List<Int>> {
+        var last = ""
+        repeat(PORT_ATTEMPTS) {
+            val ports = nextPorts()
+            val name = newName(kind)
+            ownContainers += name
+            val (entrypoint, args) = spec(ports)
+            val result = run(*runCommand(name, volume, ports, entrypoint, args), timeout = 300.seconds)
+            if (result.exitCode == 0) return name to ports
+            last = result.output
+            remove(listOf(name), emptyList())
+            check(isPortInUse(result)) { "`docker run` failed (${result.exitCode}): ${result.output}" }
+        }
+        throw AssertionError("A free port was taken by someone else in each of $PORT_ATTEMPTS attempts. Last error: $last")
+    }
+
+    /**
+     * Like [startContainer] for a port that the caller chose and that must not change: if it is in use, waits a second and
+     * tries again, up to [PORT_ATTEMPTS] attempts in all (the old container may still be releasing it).
+     */
+    fun startContainerOnSamePort(
+        kind: String,
+        volume: String,
+        ports: List<Int>,
+        entrypoint: String? = null,
+        args: List<String>,
+    ): String {
+        var last = ""
+        repeat(PORT_ATTEMPTS) {
+            val name = newName(kind)
+            ownContainers += name
+            val result = run(*runCommand(name, volume, ports, entrypoint, args), timeout = 300.seconds)
+            if (result.exitCode == 0) return name
+            last = result.output
+            remove(listOf(name), emptyList())
+            check(isPortInUse(result)) { "`docker run` failed (${result.exitCode}): ${result.output}" }
+            Thread.sleep(1_000)
+        }
+        throw AssertionError("The port $ports stayed in use in each of $PORT_ATTEMPTS attempts. Last error: $last")
+    }
+
+    /** `docker start` of a stopped container that must keep its ports; a port in use is retried a bounded number of times. */
+    fun startAgainOnSamePort(container: String) {
+        var last = ""
+        repeat(PORT_ATTEMPTS) {
+            val result = run("start", container, timeout = 120.seconds)
+            if (result.exitCode == 0) return
+            last = result.output
+            check(isPortInUse(result)) { "`docker start $container` failed (${result.exitCode}): ${result.output}" }
+            Thread.sleep(1_000)
+        }
+        throw AssertionError("The ports of $container stayed in use in each of $PORT_ATTEMPTS attempts. Last error: $last")
     }
 
     fun stopContainer(name: String) {
@@ -206,18 +291,19 @@ internal interface ValkeyFixture : AutoCloseable {
  */
 internal class StandaloneValkey private constructor(
     private val password: String?,
-    port: Int,
+    requestedPort: Int?,
 ) : ValkeyFixture {
     private val volume = Docker.createVolume()
     private val containers = mutableListOf<String>()
     private var container: String
-    var port: Int = port
+    var port: Int = requestedPort ?: Docker.freePort()
         private set
 
     init {
         container =
             try {
-                startServer(port)
+                // A port the caller did not ask for may change if someone takes it before docker binds it.
+                startServer(requestedPort)
             } catch (failure: Throwable) {
                 // Nobody gets this object, so nobody would close it: remove what was started.
                 close()
@@ -225,15 +311,32 @@ internal class StandaloneValkey private constructor(
             }
     }
 
-    private fun startServer(port: Int): String {
-        val args =
-            buildList {
-                addAll(listOf("valkey-server", "--port", "$port", "--dir", "/data", "--appendonly", "yes", "--appendfsync", "always"))
-                // The published port reaches the server from the Docker bridge, which protected mode would refuse.
-                addAll(listOf("--protected-mode", "no"))
-                if (password != null) addAll(listOf("--requirepass", password))
-            }
-        val name = Docker.startContainer("standalone", volume, listOf(port), args = args)
+    /** Starts the server on [fixedPort], or on a free port that may change if it is taken (then [port] is the final one). */
+    private fun startServer(fixedPort: Int?): String {
+        fun spec(port: Int): Pair<String?, List<String>> =
+            null to
+                buildList {
+                    addAll(listOf("valkey-server", "--port", "$port", "--dir", "/data", "--appendonly", "yes", "--appendfsync", "always"))
+                    // The published port reaches the server from the Docker bridge, which protected mode would refuse.
+                    addAll(listOf("--protected-mode", "no"))
+                    if (password != null) addAll(listOf("--requirepass", password))
+                }
+        val name: String
+        if (fixedPort != null) {
+            port = fixedPort
+            name = Docker.startContainerOnSamePort("standalone", volume, listOf(port), args = spec(port).second)
+        } else {
+            var first = true
+            val started =
+                Docker.startContainerOnFreePorts(
+                    "standalone",
+                    volume,
+                    nextPorts = { listOf(if (first) port else Docker.freePort()).also { first = false } },
+                    spec = { ports -> spec(ports.single()) },
+                )
+            name = started.first
+            port = started.second.single()
+        }
         containers += name
         awaitCondition("the server on port $port answers PING") { cli(name, port, "PING") == "PONG" }
         return name
@@ -271,7 +374,6 @@ internal class StandaloneValkey private constructor(
         // A new container on the same volume: the data (the append-only file) is the same, the port can change.
         Docker.remove(listOf(container), emptyList())
         containers -= container
-        port = onPort
         container = startServer(onPort)
     }
 
@@ -282,7 +384,7 @@ internal class StandaloneValkey private constructor(
     companion object {
         fun start(
             password: String? = null,
-            port: Int = Docker.freePort(),
+            port: Int? = null,
         ): StandaloneValkey {
             Docker.requireAvailable()
             return StandaloneValkey(password, port)
@@ -293,7 +395,7 @@ internal class StandaloneValkey private constructor(
 /** A cluster of three primaries in ONE container; each node uses the same port inside and outside. */
 internal class ClusterValkey private constructor() : ValkeyFixture {
     private val volume = Docker.createVolume()
-    private val ports = generateSequence { Docker.freeClusterPort() }.distinct().take(3).toList()
+    private var ports = freeClusterPorts()
     private lateinit var container: String
 
     init {
@@ -306,26 +408,36 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
     }
 
     private fun launch() {
-        val script =
-            """
-            set -e
-            for p in ${ports.joinToString(" ")}; do
-              mkdir -p /data/${'$'}p
-              ${nodeCommand("${'$'}p")}
-            done
-            for p in ${ports.joinToString(" ")}; do
-              until [ "${'$'}(valkey-cli -p ${'$'}p ping 2>/dev/null)" = "PONG" ]; do sleep 0.1; done
-            done
-            # Only the first start creates the cluster; a restart finds it again in nodes.conf, on the same volume.
-            if [ ! -f /data/cluster-created ]; then
-              valkey-cli --cluster create ${ports.joinToString(" ") { "127.0.0.1:$it" }} --cluster-yes
-              touch /data/cluster-created
-            fi
-            exec tail -f /dev/null
-            """.trimIndent()
-        container = Docker.startContainer("cluster", volume, ports, entrypoint = "sh", args = listOf("-c", script))
+        var first = true
+        val started =
+            Docker.startContainerOnFreePorts(
+                "cluster",
+                volume,
+                nextPorts = { (if (first) ports else freeClusterPorts()).also { first = false } },
+                spec = { chosen -> "sh" to listOf("-c", script(chosen)) },
+            )
+        container = started.first
+        ports = started.second
         awaitHealthy()
     }
+
+    private fun script(ports: List<Int>): String =
+        """
+        set -e
+        for p in ${ports.joinToString(" ")}; do
+          mkdir -p /data/${'$'}p
+          ${nodeCommand("${'$'}p")}
+        done
+        for p in ${ports.joinToString(" ")}; do
+          until [ "${'$'}(valkey-cli -p ${'$'}p ping 2>/dev/null)" = "PONG" ]; do sleep 0.1; done
+        done
+        # Only the first start creates the cluster; a restart finds it again in nodes.conf, on the same volume.
+        if [ ! -f /data/cluster-created ]; then
+          valkey-cli --cluster create ${ports.joinToString(" ") { "127.0.0.1:$it" }} --cluster-yes
+          touch /data/cluster-created
+        fi
+        exec tail -f /dev/null
+        """.trimIndent()
 
     private fun awaitHealthy() {
         for (port in ports) {
@@ -365,7 +477,7 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
 
     /** Starts the same container again, on the same ports, and waits until the cluster is ok with every slot assigned. */
     fun startAgain() {
-        Docker.runOk("start", container, timeout = 120.seconds)
+        Docker.startAgainOnSamePort(container)
         awaitHealthy()
     }
 
@@ -391,6 +503,8 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
     }
 
     companion object {
+        private fun freeClusterPorts(): List<Int> = generateSequence { Docker.freeClusterPort() }.distinct().take(3).toList()
+
         fun start(): ClusterValkey {
             Docker.requireAvailable()
             return ClusterValkey()
