@@ -12,7 +12,7 @@ Criterios: que un artefacto alterado falle, que el build sea reproducible, que n
 
 A. **Solo SHA-256, sin firmas, claves ni llavero (elegida, decisión D, 2026-12-21).** `verify-metadata` en `true`, `verify-signatures` en `false`, y una suma SHA-256 por artefacto. Un artefacto alterado después de registrado falla. Lo que no cubre: un artefacto malicioso ya publicado en el momento de generar las sumas; para eso se contrastan las sumas nuevas con las que publica Maven Central (ver Método).
 
-B. **PGP con llavero local y `<trusted-key>` por componente (la de la primera versión).** Descartada hasta preparar la publicación: el llavero, el script de expansión y la lista de artefactos sin firma son proceso sin beneficio contrastable mientras la identidad de varios firmantes no tiene fuente oficial. La identidad de las claves de las dependencias de ejecución sigue pendiente antes de publicar (PLAN.md, Task 9).
+B. **PGP con llavero local y `<trusted-key>` por componente (la de la primera versión).** Descartada hasta preparar la publicación: el llavero, el script de expansión y la lista de artefactos sin firma son proceso sin beneficio contrastable mientras la identidad de varios firmantes no tiene fuente oficial. El contraste de las claves de las dependencias de ejecución, hecho antes de publicar, está en el ADR-032.
 
 C. **Dejar que Gradle descargue las claves durante la generación.** Descartada: añade `<ignored-keys>` cuando una clave no se obtiene, y AT-OS13 prohíbe esa entrada.
 
@@ -41,5 +41,5 @@ Verificación estricta: `./gradlew clean build koverXmlReport` y `./gradlew -p b
 ## Decisión y consecuencias (secciones de PLAN.md afectadas)
 - **Decisión:** alternativa A (PLAN.md §4, decisión D). Se eliminan `gradle/verification-keyring.keys`, `build-logic/gradle/verification-keyring.keys`, `scripts/expand-gradle-trust.sh` y `docs/unsigned-dependencies.md`.
 - Un cambio de versión regenera la metadata con el procedimiento de Método y repite el contraste con Central.
-- La versión 0.1.0 se publica solo con sumas SHA-256 (PLAN.md §4, decisión D). La identidad de los firmantes de las dependencias de ejecución (kotlinx, GLIDE y las demás) se contrasta antes de publicar (ADR-032).
+- La versión 0.1.0 se publica solo con sumas SHA-256 (PLAN.md §4, decisión D). La identidad de los firmantes de las dependencias de ejecución (kotlinx, GLIDE y las demás) se contrastó antes de publicar; la de GLIDE no tiene fuente oficial y el mantenedor la acepta para 0.1.0 (ADR-032).
 - La primera versión de este ADR, con su tabla de huellas y sus desviaciones, está en el historial de git (`git show 71f5797:docs/adr/027-verificacion-dependencias-gradle.md`).

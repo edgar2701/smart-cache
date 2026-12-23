@@ -4,10 +4,10 @@ Esta lista la ejecuta Edgar, en este orden. Los bloques de órdenes se pueden pe
 
 Estado de partida: el repositorio es privado, `main` es la rama por defecto y solo tiene el commit inicial, y la protección de ramas no está disponible mientras sea privado (ADR-031).
 
-## 0. Decisiones antes de empezar
+## 0. Antes de empezar
 
-- [ ] Identidad de la clave de GLIDE: no contrastada con una fuente oficial. Aceptar el riesgo o no publicar ([ADR-032](adr/032-aceptacion-valkey-glide-2-6-0.md)).
 - [ ] La tarea 9.1 (PLAN.md §7) está fusionada en `develop`. **No se publica sin ella.**
+- [ ] Publicar en el repositorio de GLIDE la petición de que publiquen la huella de su clave, ya redactada ([ADR-032](adr/032-aceptacion-valkey-glide-2-6-0.md)). No bloquea la publicación.
 
 ## 1. Cuenta en Central Portal
 

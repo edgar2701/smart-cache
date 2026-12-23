@@ -623,6 +623,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - `maven-publish` y `signing` de Gradle, y subida del *bundle* desde la web de Central Portal. Sin *plugins* de la comunidad ni dependencias nuevas.
 - Coordenadas: `io.github.edgar2701:smart-cache:0.1.0`. El paquete del código sigue siendo `io.github.edgar2701.smartcache`.
 - 0.1.0 sale con las dependencias verificadas solo con SHA-256 (decisión D), sin Dokka, sin SBOM y con las versiones actuales de las dependencias.
+- La identidad de la clave que firma GLIDE 2.6.0, sin fuente oficial, se acepta también para 0.1.0. Se pedirá a sus mantenedores que publiquen la huella (ADR-032); 0.1.0 no espera a la respuesta.
 
 **Preparación por el agente, en la rama**
 - Al fijar `group` y versión, `README.md` (coordenadas y estado) y `ReadmeTest` quedan coherentes. Hoy, cambiar solo `smartcache.group` deja `:smart-cache:test` en `UP-TO-DATE`: los valores de `gradle.properties` deben ser entrada de la tarea `test`.
@@ -630,7 +631,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - El *bundle* se construye con `releaseBundle`, con `gpg` y `gpg-agent`; el único repositorio de publicación es un directorio bajo `build/`. Su prueba es `scripts/test/test-release-bundle.sh`; la del proyecto externo, `release/consumer-check/run.sh`. Antes de subir y después de publicar, `release/verify-signatures.sh` comprueba que firma la clave de `SECURITY.md` (prueba: `scripts/test/test-verify-signatures.sh`). Los pasos de Edgar están en `docs/publicacion.md`.
 - Revisar las versiones de GLIDE, Kotlin y kotlinx, y proponer cambios si hay arreglos relevantes.
 - Revisar también la versión del plugin de Kover: el actual provoca el aviso de Gradle `Configuration.setVisible(boolean)`, que se elimina en Gradle 11. Buscar una versión que lo arregle.
-- Contrastar la identidad de los firmantes de las dependencias de ejecución, pendiente desde el ADR-032.
+- Contrastar la identidad de los firmantes de las dependencias de ejecución, que el ADR-032 dejó sin contrastar; el resultado se anota en él.
 - Publicar en un repositorio local y usarlo desde un proyecto externo limpio, en Kotlin y en Java, en los tres modos.
 - `CHANGELOG.md` y una lista de pasos manuales para Edgar: repositorio público, protección de `main` y comprobaciones pendientes del ADR-031, claves, publicación y etiqueta. Las comprobaciones manuales de `docs/publicacion.md` sustituyen a `scripts/verify-repo-protection.sh`, que no existe.
 

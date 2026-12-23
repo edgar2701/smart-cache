@@ -1,5 +1,5 @@
 # ADR-032: Aceptación de io.valkey:valkey-glide 2.6.0 en la verificación de dependencias
-Estado: Aceptado. Decisión del mantenedor, 2026-12-16 (se acepta GLIDE sin esperar una fuente oficial de su clave). Desde el 2026-12-21 (decisión D de PLAN.md §4, ADR-027) GLIDE se verifica solo por su suma SHA-256; la identidad de su clave sigue pendiente de contrastar antes de publicar.
+Estado: Aceptado. Decisión del mantenedor, 2026-12-16 (se acepta GLIDE sin esperar una fuente oficial de su clave). Desde el 2026-12-21 (decisión D de PLAN.md §4, ADR-027) GLIDE se verifica solo por su suma SHA-256; la identidad de su clave no está contrastada con una fuente oficial y el mantenedor aceptó de nuevo ese riesgo para 0.1.0 el 2026-12-23.
 Fecha: 2026-12-16
 
 ## Contexto / pregunta
@@ -26,7 +26,7 @@ La pregunta: ¿se acepta Glide 2.6.0 con la misma política que kotlinx y lz4-ja
 - Verificación estricta de Gradle con un `GRADLE_USER_HOME` nuevo: pasa. AT-OS13 (`check-gradle-verification.sh`): OK.
 
 ## Decisión y consecuencias (secciones de PLAN.md afectadas)
-- Se acepta `io.valkey:valkey-glide` 2.6.0 con la misma política que kotlinx y lz4-java: **firma verificada, identidad no contrastada**, riesgo aceptado hasta T-11.1 (R-65). Antes de la primera publicación, el mantenedor debe contrastar la clave con una fuente oficial o confirmar de nuevo el riesgo.
+- Se acepta `io.valkey:valkey-glide` 2.6.0 con la misma política que kotlinx y lz4-java: **firma verificada, identidad no contrastada**, riesgo aceptado hasta T-11.1 (R-65). Antes de la primera publicación, el mantenedor debe contrastar la clave con una fuente oficial o confirmar de nuevo el riesgo: lo confirmó para 0.1.0 el 2026-12-23.
 - Se acepta la clave de Apache Commons como dependencia transitiva de Glide (`commons-lang3`, `commons-parent`), con identidad contrastada.
 - La verificación de Glide ya no espera a T-6.4: la reemplaza este ADR.
 - Consecuencias en el plan: V-1 y R-65 mantienen su texto; §15 registra el estado.
@@ -40,7 +40,7 @@ ya presente en el llavero de HEAD). Ninguna de estas claves es nueva.
 
 ## Contraste de los firmantes de las dependencias de ejecución (2026-12-23, tarea 9)
 
-La decisión de arriba no cambia y **queda pendiente de Edgar** (ver el final). Medido: firma `.asc` de Maven Central de cada dependencia de `runtimeClasspath`, verificada con `gpg --verify` en un `GNUPGHOME` temporal; la huella primaria de la tabla se compara con la que publica la fuente.
+La decisión de arriba no cambia (ver el final). Medido: firma `.asc` de Maven Central de cada dependencia de `runtimeClasspath`, verificada con `gpg --verify` en un `GNUPGHOME` temporal; la huella primaria de la tabla se compara con la que publica la fuente.
 
 | Dependencia | Huella primaria | Fuente de la huella | Resultado |
 |---|---|---|---|
@@ -58,4 +58,4 @@ Sobre GLIDE, lo único medido además de la firma válida:
 - El JAR y el POM de 2.6.0, y el JAR de 2.7.0, van firmados con la misma clave.
 - La búsqueda de la huella en GitHub y en la web no dio ninguna publicación oficial. La clave no está en el servidor de claves de Ubuntu.
 
-**Pendiente de Edgar, antes de publicar:** aceptar de nuevo el riesgo de la identidad de GLIDE (y, si quiere, pedir a sus mantenedores que publiquen la huella) o no publicar.
+**Decisión del mantenedor (2026-12-23):** se acepta de nuevo, para 0.1.0, la identidad no contrastada de la clave de GLIDE 2.6.0. Además, se pedirá a los mantenedores de GLIDE que publiquen la huella en una fuente oficial: la petición, una *issue* pública, está redactada y **todavía no publicada**. La publicación de 0.1.0 no espera a la respuesta.

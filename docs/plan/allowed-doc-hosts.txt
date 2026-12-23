@@ -3,6 +3,7 @@
 # con plugins.gradle.org el mismo día (fuentes oficiales de JUnit y Gradle para ADR-004 y ADR-010), y con
 # redisson.pro para la comparación del README (tarea 8). La tarea 9 añade las fuentes de la publicación y del
 # contraste de firmantes: central.sonatype.org, repo1.maven.org, downloads.apache.org y keys.openpgp.org.
+# El mantenedor aceptó esos cuatro el 2026-12-23.
 # Un host por línea; las líneas que empiezan por # se ignoran.
 keepachangelog.com
 semver.org
