@@ -37,33 +37,32 @@ internal class DefaultSmartCachesAsync(
         name: String,
         keyType: Class<K>,
         valueType: Class<V>,
-        source: Function<K, CompletionStage<V?>>,
+        source: Function<in K, out CompletionStage<out V?>>,
         options: CacheOptions,
-    ): SmartCacheAsync<K, V> = create(name, keyType, valueType, null, source, options)
+    ): SmartCacheAsync<K, V> = create(name, keyType, valueType, null, { k -> source.apply(k).await() }, options)
 
     override fun <K : Any, V : Any> cache(
         name: String,
         keyType: Class<K>,
         valueType: Class<V>,
-        key: Function<K, String>,
-        source: Function<K, CompletionStage<V?>>,
+        key: Function<in K, String>,
+        source: Function<in K, out CompletionStage<out V?>>,
         options: CacheOptions,
-    ): SmartCacheAsync<K, V> = create(name, keyType, valueType, key, source, options)
+    ): SmartCacheAsync<K, V> = create(name, keyType, valueType, { k -> key.apply(k) }, { k -> source.apply(k).await() }, options)
 
     private fun <K : Any, V : Any> create(
         name: String,
         keyType: Class<K>,
         valueType: Class<V>,
-        key: Function<K, String>?,
-        source: Function<K, CompletionStage<V?>>,
+        key: ((K) -> String)?,
+        source: suspend (K) -> V?,
         options: CacheOptions,
     ): SmartCacheAsync<K, V> {
-        val keyFunction: ((K) -> String)? = key?.let { function -> { k: K -> function.apply(k) } }
         val cache =
             caches.createCache<K, V>(
                 name,
-                keyFunction,
-                { k -> source.apply(k).await() },
+                key,
+                source,
                 { options.applyTo(this) },
                 ClassType(keyType.kotlin),
                 ClassType(valueType.kotlin),
@@ -82,12 +81,12 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
 
     override fun <R> write(
         key: K,
-        block: Supplier<CompletionStage<R>>,
+        block: Supplier<out CompletionStage<out R>>,
     ): CompletableFuture<R> = futureOf { cache.write(key) { awaitBlock(block) } }
 
     override fun <R> writeAll(
         keys: Collection<K>,
-        block: Supplier<CompletionStage<R>>,
+        block: Supplier<out CompletionStage<out R>>,
     ): CompletableFuture<R> {
         // A copy now: the caller may change its collection once this method returns.
         val all = ArrayList(keys)
@@ -112,7 +111,7 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
      * after the change of the source, which is when the stage completes. Cancelling would invalidate while the change is
      * still running, and a `get` in between would store the old value again.
      */
-    private suspend fun <R> awaitBlock(block: Supplier<CompletionStage<R>>): R {
+    private suspend fun <R> awaitBlock(block: Supplier<out CompletionStage<out R>>): R {
         val stage = block.get()
         return withContext(NonCancellable) { stage.await() }
     }

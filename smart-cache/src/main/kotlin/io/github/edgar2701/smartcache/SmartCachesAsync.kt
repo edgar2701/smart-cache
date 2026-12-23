@@ -35,7 +35,7 @@ public interface SmartCachesAsync : AutoCloseable {
         name: String,
         keyType: Class<K>,
         valueType: Class<V>,
-        source: Function<K, CompletionStage<V?>>,
+        source: Function<in K, out CompletionStage<out V?>>,
         options: CacheOptions,
     ): SmartCacheAsync<K, V>
 
@@ -47,8 +47,8 @@ public interface SmartCachesAsync : AutoCloseable {
         name: String,
         keyType: Class<K>,
         valueType: Class<V>,
-        key: Function<K, String>,
-        source: Function<K, CompletionStage<V?>>,
+        key: Function<in K, String>,
+        source: Function<in K, out CompletionStage<out V?>>,
         options: CacheOptions,
     ): SmartCacheAsync<K, V>
 

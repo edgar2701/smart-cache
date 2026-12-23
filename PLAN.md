@@ -130,14 +130,14 @@ Para Java (tarea 7), con `CompletableFuture`:
 ```kotlin
 public interface SmartCachesAsync : AutoCloseable {
     public fun <K : Any, V : Any> cache(name: String, keyType: Class<K>, valueType: Class<V>,
-        source: Function<K, CompletionStage<V?>>, options: CacheOptions): SmartCacheAsync<K, V>
-    // y una sobrecarga con `key: Function<K, String>` después de `valueType`
+        source: Function<in K, out CompletionStage<out V?>>, options: CacheOptions): SmartCacheAsync<K, V>
+    // y una sobrecarga con `key: Function<in K, String>` después de `valueType`
 }
 
 public interface SmartCacheAsync<K : Any, V : Any> {
     public fun get(key: K): CompletableFuture<V?>
-    public fun <R> write(key: K, block: Supplier<CompletionStage<R>>): CompletableFuture<R>
-    public fun <R> writeAll(keys: Collection<K>, block: Supplier<CompletionStage<R>>): CompletableFuture<R>
+    public fun <R> write(key: K, block: Supplier<out CompletionStage<out R>>): CompletableFuture<R>
+    public fun <R> writeAll(keys: Collection<K>, block: Supplier<out CompletionStage<out R>>): CompletableFuture<R>
     public fun invalidate(key: K): CompletableFuture<Void>
     public fun put(key: K, value: V): CompletableFuture<Void>
 }

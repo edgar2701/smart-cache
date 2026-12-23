@@ -41,13 +41,13 @@ public interface SmartCacheAsync<K : Any, V : Any> {
      */
     public fun <R> write(
         key: K,
-        block: Supplier<CompletionStage<R>>,
+        block: Supplier<out CompletionStage<out R>>,
     ): CompletableFuture<R>
 
     /** As [write], for several [keys], which must not be empty; it invalidates all of them. */
     public fun <R> writeAll(
         keys: Collection<K>,
-        block: Supplier<CompletionStage<R>>,
+        block: Supplier<out CompletionStage<out R>>,
     ): CompletableFuture<R>
 
     /** As [SmartCache.invalidate]: call it after the change is committed. */
