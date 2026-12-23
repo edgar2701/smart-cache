@@ -367,7 +367,7 @@ Under sustained writes, recovery may not finish until they slow down, because pe
 
 **Cancelling does not undo an order.** Once `put`, `invalidate` or `write` has ordered its change, it is sent even if you cancel the caller (`withTimeout`, `cancel` of a Java future): cancelling only stops your wait.
 
-**Closing.** `close()` blocks for at most 5 s while the changes already ordered reach Valkey, which a healthy server easily meets. If that is not enough, or keys are still pending from an outage, it logs one `WARNING` with their number, and Valkey can keep their old values until `ttl`. A change made after that (the block of a `write` that ends after `close()`) is not sent, and is logged.
+**Closing.** `close()` blocks for at most 5 s while the changes already ordered reach Valkey, which a healthy server easily meets. If that is not enough, or keys are still pending from an outage, it logs one `WARNING` with their number, and Valkey can keep their old values until `ttl`. A change made after that (the block of a `write` that ends after `close()`) is not sent; it is logged once, and only if `close()` did not already warn.
 
 **Valkey refuses an order** (permissions or data). That is not an outage. A load logs it and uses the source. `put`, `invalidate` and `write` throw `SmartCacheException` after trying; with `write`, **your block has already run**, so do not repeat it blindly.
 
