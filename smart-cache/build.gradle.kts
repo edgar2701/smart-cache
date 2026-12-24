@@ -24,6 +24,11 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
+// The name of the module for applications that use the module path. Without it Java derives one from the file name.
+tasks.named<Jar>("jar") {
+    manifest.attributes("Automatic-Module-Name" to "io.github.edgar2701.smartcache")
+}
+
 // The serialization plugin must not touch main: only the test compilation uses it.
 configurations.named("kotlinCompilerPluginClasspathMain") {
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-serialization-compiler-plugin-embeddable")
