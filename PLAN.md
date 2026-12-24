@@ -747,6 +747,11 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 
 **Terminada cuando** pasan los comandos de `CLAUDE.md` y el proyecto externo (`release/consumer-check/run.sh`), y el README cubre los puntos 5 a 10.
 
+Añadido tras la última revisión, también para después de 0.1.0:
+
+- Con `requestTimeout` menor de 1 s, el plazo de conexión *standalone* queda por debajo de los 2 s de GLIDE; no debería bajar de 2 000 ms. Con plazos largos, una reconexión puede tardar más y alargar el modo caído (§3.3 habla de unos 5 s).
+- `CHANGELOG.md` no recoge en *Known issues* la línea `ERROR` de un `SUBSCRIBE` en curso al cerrar.
+
 ### Task 9.3: Documentación del repositorio en inglés
 
 **Objetivo:** que lo versionado esté en inglés. Empieza cuando el PR de la tarea 9.2 esté fusionado y termina antes de construir el *bundle* (decidido por el mantenedor, 2026-12-24).
