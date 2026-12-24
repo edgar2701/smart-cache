@@ -3,6 +3,7 @@ package io.github.edgar2701.smartcache.examples;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.edgar2701.smartcache.CacheOptions;
 import io.github.edgar2701.smartcache.LoadTimeoutException;
@@ -64,13 +65,19 @@ final class JavaBlockingCallerTest {
                     id -> CompletableFuture.supplyAsync(() -> "name" + id, callers),
                     CacheOptions.ttl(Duration.ofMinutes(10)).withLoadTimeout(Duration.ofSeconds(2)));
 
+            int timedOut = 0;
             for (CompletableFuture<String> call : callFromEveryThread(names)) {
-                Throwable failure = org.junit.jupiter.api.Assertions.assertThrows(CompletionException.class, call::join);
+                Throwable failure = call.handle((name, error) -> error).join();
                 while (failure instanceof CompletionException) {
                     failure = failure.getCause();
                 }
-                assertInstanceOf(LoadTimeoutException.class, failure);
+                if (failure != null) {
+                    assertInstanceOf(LoadTimeoutException.class, failure);
+                    timedOut++;
+                }
             }
+            // No source can run until a load times out; the thread that frees may then serve the others.
+            assertTrue(timedOut > 0, "no call timed out");
         }
     }
 

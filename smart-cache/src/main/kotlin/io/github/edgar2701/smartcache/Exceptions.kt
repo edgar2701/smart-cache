@@ -30,6 +30,8 @@ public class LoadTimeoutException(
  * (permissions or data). **The source of truth has already been written**: do not run the write again as if it had
  * failed. Valkey can keep the old value of the key until `ttl`; `invalidate` tries to delete it again.
  *
+ * A `write` inside the block of another throws it too, and then the outer block did not complete: check that yours did.
+ *
  * It does not carry the result of the block: keep it inside the block if you need it. When the block itself fails or is
  * cancelled, its own error reaches the caller, with the failure of the invalidation as a suppressed exception.
  */

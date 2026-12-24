@@ -4,6 +4,7 @@ package io.github.edgar2701.smartcache.examples
 import io.github.edgar2701.smartcache.CapturingLogger
 import io.github.edgar2701.smartcache.InMemoryBusHub
 import io.github.edgar2701.smartcache.InMemoryL2Store
+import io.github.edgar2701.smartcache.InvalidationFailedException
 import io.github.edgar2701.smartcache.L2Op
 import io.github.edgar2701.smartcache.SmartCaches
 import io.github.edgar2701.smartcache.internal.CacheRuntime
@@ -47,6 +48,28 @@ class KotlinExamplesTest {
             assertEquals(User(42, "Ada"), saved)
             assertEquals(1, saves)
             assertThrows<IllegalStateException> { runBlocking { saveUser(users, 42) { error("the source failed") } } }
+        }
+    }
+
+    /** The exception of a `write` inside the block says nothing of the block: it was cut short. */
+    @Test
+    fun `write inside the block that Valkey refuses is not taken for a completed block`() {
+        val store = InMemoryL2Store().apply { failAll(L2Op.DELETE, InMemoryL2Store.rejected()) }
+        SmartCaches(CacheRuntime(logger = CapturingLogger()), store, "my-app").use { caches ->
+            val users = caches.cache<Long, User>("users", source = { null }) { ttl = 10.minutes }
+            val others = caches.cache<Long, User>("others", source = { null }) { ttl = 10.minutes }
+            var finished = false
+
+            assertThrows<InvalidationFailedException> {
+                runBlocking {
+                    saveUser(users, 42) {
+                        others.write(1) { }
+                        finished = true
+                        User(42, "Ada")
+                    }
+                }
+            }
+            assertEquals(false, finished)
         }
     }
 

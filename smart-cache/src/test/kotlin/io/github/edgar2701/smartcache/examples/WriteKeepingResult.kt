@@ -11,9 +11,15 @@ suspend fun saveUser(
     save: suspend () -> User,
 ): User {
     var saved: User? = null
+    var completed = false
     try {
-        users.write(id) { saved = save() }
+        users.write(id) {
+            saved = save()
+            completed = true
+        }
     } catch (failure: InvalidationFailedException) {
+        // It can also come from a write made inside save(), which cut the block short: nothing to keep then.
+        if (!completed) throw failure
         // The source is written: do not call save() again. Valkey may keep the old value until ttl.
         System.getLogger("app").log(System.Logger.Level.WARNING, failure.message)
     }

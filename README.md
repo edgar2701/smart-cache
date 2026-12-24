@@ -326,6 +326,8 @@ A change made **without** `write` or `invalidate` (another application, the exte
 
 In `remote` and `tiered`, if your block completed and Valkey then **refuses** to delete a key (permissions or data), `write` throws `InvalidationFailedException`. **Your source is already written**: do not run the write again as if it had failed. The exception does not carry the result of the block, so keep it inside the block. Valkey can keep the old value until `ttl`.
 
+A `write` made **inside** your block, on another cache, throws the same exception and cuts your block short. So treat it as "my source is written" only if your block got to its end, as the examples check.
+
 If the block itself fails or is cancelled, you get its own error, with the refusal as a suppressed exception. A Valkey that does not answer is not a refusal: `write` returns normally and the key is deleted later (see [When Valkey fails](#when-valkey-fails)). `local` never throws this.
 
 <!-- example: WriteKeepingResult.kt -->
@@ -340,9 +342,15 @@ suspend fun saveUser(
     save: suspend () -> User,
 ): User {
     var saved: User? = null
+    var completed = false
     try {
-        users.write(id) { saved = save() }
+        users.write(id) {
+            saved = save()
+            completed = true
+        }
     } catch (failure: InvalidationFailedException) {
+        // It can also come from a write made inside save(), which cut the block short: nothing to keep then.
+        if (!completed) throw failure
         // The source is written: do not call save() again. Valkey may keep the old value until ttl.
         System.getLogger("app").log(System.Logger.Level.WARNING, failure.message)
     }
@@ -359,6 +367,7 @@ import io.github.edgar2701.smartcache.SmartCacheAsync;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -367,14 +376,21 @@ public final class WriteKeepingResult {
     public static CompletableFuture<String> saveName(
             SmartCacheAsync<Long, String> names, long id, Supplier<String> save, Executor io) {
         AtomicReference<String> saved = new AtomicReference<>();
+        AtomicBoolean completed = new AtomicBoolean();
         return names.write(
                         id,
-                        () -> CompletableFuture.runAsync(() -> saved.set(save.get()), io)
+                        () -> CompletableFuture.runAsync(
+                                        () -> {
+                                            saved.set(save.get());
+                                            completed.set(true);
+                                        },
+                                        io)
                                 .thenApply(done -> saved.get()))
                 .exceptionally(failure -> {
                     // The failure can come wrapped in a CompletionException.
                     Throwable cause = failure instanceof CompletionException ? failure.getCause() : failure;
-                    if (cause instanceof InvalidationFailedException) {
+                    // A write made inside save can throw it too, and cuts the block short: nothing to keep then.
+                    if (cause instanceof InvalidationFailedException && completed.get()) {
                         // The source is written: do not call save again. Valkey may keep the old value until ttl.
                         System.getLogger("app").log(System.Logger.Level.WARNING, cause.getMessage());
                         return saved.get();

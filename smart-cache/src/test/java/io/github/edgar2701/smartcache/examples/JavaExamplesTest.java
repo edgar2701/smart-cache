@@ -2,9 +2,11 @@
 package io.github.edgar2701.smartcache.examples;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.github.edgar2701.smartcache.CacheOptions;
+import io.github.edgar2701.smartcache.InvalidationFailedException;
 import io.github.edgar2701.smartcache.JavaFixtures;
 import io.github.edgar2701.smartcache.SmartCacheAsync;
 import io.github.edgar2701.smartcache.SmartCachesAsync;
@@ -67,6 +69,35 @@ final class JavaExamplesTest {
                     },
                     io);
             assertThrows(CompletionException.class, failed::join);
+        }
+    }
+
+    /** The exception of a `write` inside the block says nothing of the block: it was cut short. */
+    @Test
+    void writeInsideTheBlockThatValkeyRefusesIsNotTakenForACompletedBlock() {
+        try (SmartCachesAsync caches = JavaFixtures.remote(JavaFixtures.newStoreRefusingDeletes())) {
+            SmartCacheAsync<Long, String> names = caches.cache(
+                    "names", Long.class, String.class, id -> CompletableFuture.completedFuture("name"),
+                    CacheOptions.ttl(Duration.ofMinutes(10)));
+            SmartCacheAsync<Long, String> others = caches.cache(
+                    "others", Long.class, String.class, id -> CompletableFuture.completedFuture("name"),
+                    CacheOptions.ttl(Duration.ofMinutes(10)));
+
+            CompletableFuture<String> outer = WriteKeepingResult.saveName(
+                    names,
+                    42,
+                    () -> {
+                        others.write(1L, () -> CompletableFuture.completedFuture("saved")).join();
+                        return "Ada";
+                    },
+                    io);
+
+            CompletionException failure = assertThrows(CompletionException.class, outer::join);
+            Throwable cause = failure;
+            while (cause instanceof CompletionException) {
+                cause = cause.getCause();
+            }
+            assertInstanceOf(InvalidationFailedException.class, cause);
         }
     }
 
