@@ -15,6 +15,7 @@ In Valkey, values are stored as protobuf; you write no codec.
 The first version is **0.1.0**. Whether you can already download it is shown by its [page on Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701/smart-cache): until that page lists 0.1.0, it is not published and the coordinates below do not resolve. Before version 1.0 the API can still change. See [CHANGELOG.md](CHANGELOG.md) for what each version contains; the design is in [PLAN.md](PLAN.md) (in Spanish).
 
 - Java 11 or later.
+- To compile Kotlin code against it, Kotlin 2.2 or later; an older compiler cannot read the library. Java projects need no Kotlin plugin.
 - Valkey, for `remote` and `tiered`. The tests run against Valkey 9.2.1 with GLIDE 2.6.0.
 - The GLIDE JAR (about 44 MB, with a native library) is a dependency even if you only use `local`.
 
@@ -26,7 +27,7 @@ The library is one artifact, from Maven Central (`mavenCentral()` in your reposi
 ```kotlin
 // build.gradle.kts
 plugins {
-    // Only if your own classes are @Serializable.
+    // Only if your own classes are @Serializable. Use the version of your Kotlin, 2.2 or later.
     kotlin("plugin.serialization") version "2.3.21"
 }
 
