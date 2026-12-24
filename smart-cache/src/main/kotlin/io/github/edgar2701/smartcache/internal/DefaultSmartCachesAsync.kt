@@ -21,6 +21,7 @@ import java.util.concurrent.CompletionException
 import java.util.concurrent.CompletionStage
 import java.util.function.Function
 import java.util.function.Supplier
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.reflect.KClass
@@ -119,7 +120,7 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
      */
     @OptIn(DelicateCoroutinesApi::class)
     private fun orderOf(operation: suspend () -> Unit): CompletableFuture<Void?> =
-        futureOf(CoroutineStart.ATOMIC) {
+        futureOf(CoroutineStart.ATOMIC, OrderHandover()) {
             operation()
             null
         }
@@ -138,18 +139,20 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
      * Runs [operation] and completes the future with its result or its exception, as it is. Cancelling the future cancels
      * the coroutine, which is the caller's wait: the load of a `get` is not part of it, and a `write` invalidates in its
      * `NonCancellable` step. With the default [start], a future cancelled before the coroutine starts runs nothing.
+     * With a [handover], a failure that the future refuses, because it was cancelled, is logged.
      */
     private fun <T> futureOf(
         start: CoroutineStart = CoroutineStart.DEFAULT,
+        handover: OrderHandover? = null,
         operation: suspend () -> T,
     ): CompletableFuture<T> {
         val future = CompletableFuture<T>()
         val job =
-            scope.launch(start = start) {
+            scope.launch(handover ?: EmptyCoroutineContext, start) {
                 try {
                     future.complete(operation())
                 } catch (failure: Throwable) {
-                    future.completeExceptionally(failure)
+                    if (!future.completeExceptionally(failure)) handover?.unclaimed?.invoke()
                 }
             }
         future.whenComplete { _, _ -> if (future.isCancelled) job.cancel() }

@@ -13,6 +13,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -26,6 +28,17 @@ internal object OutageLimits {
 
     /** The most pending keys an instance keeps (§3.2). */
     const val PENDING_LIMIT = 100_000
+}
+
+/**
+ * In the context of an `invalidate` or `put` whose caller learns the outcome from something that can refuse it, the
+ * future of Java: the cancellation can arrive at any moment until the outcome is handed over, so [OutageMode.apart]
+ * cannot decide here whether to log a failure. It leaves that in [unclaimed], for whoever finds the outcome refused.
+ */
+internal class OrderHandover : AbstractCoroutineContextElement(Key) {
+    var unclaimed: (() -> Unit)? = null
+
+    companion object Key : CoroutineContext.Key<OrderHandover>
 }
 
 /** How often `close()` looks whether what was under way reached Valkey. */
@@ -173,15 +186,34 @@ internal class OutageMode(
                     uncount(cache, encoded)
                 }
             }
+        val handover = currentCoroutineContext()[OrderHandover]
         try {
             order.await()
         } catch (cancelled: CancellationException) {
             if (!currentCoroutineContext().isActive) order.invokeOnCompletion { reportAbandoned(it, result) }
             throw cancelled
+        } catch (failure: Throwable) {
+            handOver(handover) { reportAbandoned(failure, null) }
+            throw failure
         }
-        // An order that was already over does not suspend `await`, which then does not see the cancellation.
-        if (!currentCoroutineContext().isActive) reportAbandoned(null, result)
+        handOver(handover) { reportAbandoned(null, result) }
+        checkpoints.afterOrder(encoded)
         return result
+    }
+
+    /**
+     * Leaves [report] to whoever hands the outcome to the caller ([OrderHandover]), or else runs it now if the caller is
+     * cancelled: an order that was already over does not suspend `await`, which then does not see the cancellation.
+     */
+    private suspend fun handOver(
+        handover: OrderHandover?,
+        report: () -> Unit,
+    ) {
+        if (handover != null) {
+            handover.unclaimed = report
+        } else if (!currentCoroutineContext().isActive) {
+            report()
+        }
     }
 
     /** Logs the failure of an order that nobody waits for: [thrown], or else [failure]; a cancellation is not one. */

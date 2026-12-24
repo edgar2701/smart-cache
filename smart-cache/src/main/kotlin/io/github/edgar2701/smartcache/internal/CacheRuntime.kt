@@ -104,6 +104,11 @@ internal class Checkpoints(
      * noting the key as pending under the lock.
      */
     val beforeNotePending: suspend (key: String) -> Unit = {},
+    /**
+     * In `put` and `invalidate` of `remote` and `tiered`, and in `write`'s invalidation, when the order is over and its
+     * outcome is about to be handed to the caller. Not `suspend`: a test cancels the caller here.
+     */
+    val afterOrder: (key: String) -> Unit = {},
     /** In the recovery of the outage mode (§3.2), right before each step. */
     val beforeRecoveryStep: suspend (step: RecoveryStep) -> Unit = {},
 ) {
