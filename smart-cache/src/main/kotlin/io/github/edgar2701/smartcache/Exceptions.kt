@@ -10,6 +10,8 @@ package io.github.edgar2701.smartcache
  * inside the source, or a source that cancels its own load) arrives as a `SmartCacheException` whose `cause` is that
  * exception, so that the caller does not take it for a cancellation of its own. A cancellation of the caller itself
  * is never wrapped, and neither is anything the `write` block throws, since that block runs in the caller's coroutine.
+ *
+ * Its subclasses are [LoadTimeoutException] and [InvalidationFailedException].
  */
 public open class SmartCacheException
     @JvmOverloads
@@ -20,5 +22,17 @@ public open class SmartCacheException
 
 /** A load from the source of truth did not finish within `loadTimeout`. */
 public class LoadTimeoutException(
+    message: String,
+) : SmartCacheException(message)
+
+/**
+ * Thrown by `write` and `writeAll` of `remote` and `tiered` when the block completed but Valkey refused to delete a key
+ * (permissions or data). **The source of truth has already been written**: do not run the write again as if it had
+ * failed. Valkey can keep the old value of the key until `ttl`; `invalidate` tries to delete it again.
+ *
+ * It does not carry the result of the block: keep it inside the block if you need it. When the block itself fails or is
+ * cancelled, its own error reaches the caller, with the failure of the invalidation as a suppressed exception.
+ */
+public class InvalidationFailedException(
     message: String,
 ) : SmartCacheException(message)

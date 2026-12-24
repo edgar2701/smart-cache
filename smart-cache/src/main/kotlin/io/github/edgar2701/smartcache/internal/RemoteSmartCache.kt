@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.internal
 
+import io.github.edgar2701.smartcache.InvalidationFailedException
 import io.github.edgar2701.smartcache.LoadTimeoutException
 import io.github.edgar2701.smartcache.SmartCache
 import io.github.edgar2701.smartcache.SmartCacheException
@@ -33,7 +34,8 @@ import kotlin.time.Duration
  * **Valkey refuses an order** (data or permissions, not [L2StoreException.unavailable]): it is a failure of that
  * operation and of nothing else. A load logs it and goes on with the source; it keeps the loaded value in L1 only if
  * L2 has it (a value read from L2, or a SET that wrote). `put`, `invalidate` and `write` throw [SmartCacheException]
- * after trying, and in `tiered` the notice is published all the same.
+ * after trying ([InvalidationFailedException] from a `write` whose block completed), and in `tiered` the notice is
+ * published all the same.
  *
  * Nothing that reaches a log or an exception holds a key, a value or a password: of a failure only the class name
  * is kept, and the original is never attached.
@@ -115,8 +117,19 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                 invalidateAll(encoded)?.let { if (it !== failure) failure.addSuppressed(it) }
                 throw failure
             }
-        invalidateAll(encoded)?.let { throw it }
+        invalidateAll(encoded)?.let { throw afterCompletedBlock(it) }
         return result
+    }
+
+    /**
+     * The failure of the invalidation once the block of `write` completed: a refusal of Valkey becomes an
+     * [InvalidationFailedException], with the same suppressed failures; anything else (an `Error`) stays as it is.
+     */
+    private fun afterCompletedBlock(failure: Throwable): Throwable {
+        if (failure !is SmartCacheException) return failure
+        val completed = InvalidationFailedException("The write block completed, but invalidating failed. ${failure.message}")
+        failure.suppressed.forEach(completed::addSuppressed)
+        return completed
     }
 
     override suspend fun invalidate(key: K) {
