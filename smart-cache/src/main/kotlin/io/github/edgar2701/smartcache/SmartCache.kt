@@ -37,10 +37,11 @@ public interface SmartCache<K : Any, V : Any> {
      * The change must be committed inside [block]. Inside a transaction that is still open, invalidate after the
      * commit with [invalidate].
      *
-     * In `remote` and `tiered` modes, throws [SmartCacheException] when Valkey refuses to delete a key (data or
-     * permissions; a Valkey that does not answer is not an error). [block] has already run by then, so the change is in
-     * the source of truth: do not run it again. Valkey may keep the old value until its `ttl`. Every key is tried even
-     * if one fails. If [block] failed too, its error is thrown and this one is added to it as suppressed.
+     * In `remote` and `tiered` modes, throws [InvalidationFailedException] when [block] completed and Valkey refuses to
+     * delete a key (data or permissions; a Valkey that does not answer is not an error). The change is in the source of
+     * truth: do not run [block] again. Valkey may keep the old value until its `ttl`. The exception does not carry the
+     * result of [block]: keep it inside the block if you need it. Every key is tried even if one fails. If [block]
+     * failed, its error is thrown and a [SmartCacheException] of the refusal is added to it as suppressed.
      *
      * Cancelling the caller does not stop the invalidation: it happens, and `write` returns after it.
      */

@@ -7,5 +7,5 @@ fun aclUserOnCluster(): ValkeyConfig =
     ValkeyConfig
         .host("valkey.internal") // any node of the cluster
         // The ACL user and its password; for the default user, use withPassword.
-        .withCredentials("my-app", System.getenv("VALKEY_PASSWORD"))
+        .withCredentials("my-app", requireNotNull(System.getenv("VALKEY_PASSWORD")) { "VALKEY_PASSWORD is not set" })
         .withCluster(true) // leave it out for a single server

@@ -5,8 +5,9 @@
 # real Valkey in Docker. It runs twice: reading the Gradle module metadata, and reading only the POM, as Maven does.
 #
 # Usage:
-#   release/consumer-check/run.sh <version> <repository>
-#     <repository>  "central" (Maven Central) or the directory of a local Maven repository.
+#   release/consumer-check/run.sh <version> <repository> [<kotlin-version>]
+#     <repository>      "central" (Maven Central) or the directory of a local Maven repository.
+#     <kotlin-version>  compiler of the Kotlin application; by default, the one of the build of the library.
 #
 # Before publication:
 #   ./gradlew :smart-cache:publishAllPublicationsToReleaseStagingRepository
@@ -20,9 +21,10 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-[ "$#" -eq 2 ] || { echo "Usage: $0 <version> <central|repository-directory>" >&2; exit 2; }
+[ "$#" -eq 2 ] || [ "$#" -eq 3 ] || { echo "Usage: $0 <version> <central|repository-directory> [<kotlin-version>]" >&2; exit 2; }
 VERSION="$1"
 REPOSITORY="$2"
+KOTLIN="${3:-}"
 if [ "$REPOSITORY" != central ]; then
   REPOSITORY="$(cd "$REPOSITORY" && pwd)"
 fi
@@ -51,10 +53,11 @@ done
 [ -n "$ready" ] || { echo "Valkey did not start" >&2; exit 1; }
 
 for pom_only in false true; do
-  echo "== smart-cache $VERSION from $REPOSITORY, only the POM: $pom_only"
+  echo "== smart-cache $VERSION from $REPOSITORY, only the POM: $pom_only, Kotlin: ${KOTLIN:-of the build}"
   GRADLE_USER_HOME="$GRADLE_HOME" "$ROOT/gradlew" --project-dir "$HERE" --no-daemon --console=plain \
     --no-build-cache --refresh-dependencies \
     "-Pconsumer.version=$VERSION" "-Pconsumer.repository=$REPOSITORY" "-Pconsumer.pomOnly=$pom_only" \
+    ${KOTLIN:+"-Pconsumer.kotlin=$KOTLIN"} \
     clean :kotlin-app:run :java-app:run
 done
 echo "Consumer check: OK"

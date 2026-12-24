@@ -14,7 +14,7 @@ Una librería de caché para Kotlin y Java con una sola API y tres modos:
 
 Los valores se guardan en Valkey como protobuf. Quien usa la librería no escribe ningún códec.
 
-**Fuera de la primera versión:** degradación del canal, detección de huecos y latidos, cortacircuitos configurable (§3.2 usa una regla fija), compresión, métricas, contadores y eventos, *lock* distribuido, precarga, otros formatos (JSON, Jackson), perfiles, caché de ausencias, `invalidateAll`, TTL por entrada, límite por peso, archivo de configuración, BOM y testkit publicado. Una idea nueva se anota en un issue; no entra en este plan.
+**Fuera de la primera versión:** degradación del canal, detección de huecos y latidos, cortacircuitos configurable (§3.2 usa una regla fija), compresión, métricas, contadores y eventos, *lock* distribuido, precarga, otros formatos (JSON, Jackson), perfiles, caché de ausencias, `invalidateAll`, TTL por entrada, límite por peso, elección de la base de datos de Valkey (se usa la 0), archivo de configuración, BOM y testkit publicado. Una idea nueva se anota en un issue; no entra en este plan.
 
 **Límite de tráfico: lo pone el gateway**, no la librería (decidido por el mantenedor, 2026-12-21). La carga única por clave protege la fuente de lecturas simultáneas del mismo dato en una instancia. No la protege de muchas claves inexistentes: como `null` no se guarda, cada petición llega a la fuente.
 
@@ -60,14 +60,14 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 - **`put`:** opcional, para quien ya tiene el valor nuevo completo. Escribe solo en la caché, nunca en la fuente, y también avisa.
 - **`null` de la fuente:** se devuelve y no se guarda; el siguiente `get` vuelve a consultarla.
 - **Claves:** `String`, `Int`, `Long` y `UUID` se escriben con `toString()`. Cualquier otro tipo exige una función `key` al crear la caché; sin ella, se rechaza (decisión H). Una clave vacía, o con un *surrogate* UTF-16 suelto (media pareja; en UTF-8 sería `?` y dos claves compartirían entrada), lanza `IllegalArgumentException` en todos los modos y operaciones, antes de tocar la fuente, la memoria, Valkey o el canal; `write` no ejecuta el bloque. Una pareja válida (un emoji) se admite. El mensaje no lleva la clave.
-- **Cierre:** `close()` espera como mucho 5 s a que los cambios ya pedidos lleguen a Valkey (§3.2) y se puede repetir. Después, cualquier operación lanza `IllegalStateException`, y `write` no ejecuta la escritura.
-- **Errores propios:** `SmartCacheException` y su subclase `LoadTimeoutException`. Los de la fuente y los de `write` llegan sin envolver, salvo una `CancellationException` de la fuente que no venga de `close()` ni de `loadTimeout` (un `withTimeout` dentro de ella o una fuente que cancela su propia carga): llega como `SmartCacheException` con la original como causa (§3.1). La de `write` no se envuelve, porque el bloque corre en la corrutina de quien llama. La cancelación de quien llama tampoco se envuelve.
+- **Cierre:** `close()` espera como mucho 5 s a que los cambios ya pedidos lleguen a Valkey (§3.2), en `tiered` además como mucho 0,5 s a retirar su suscripción, y se puede repetir. Después, cualquier operación lanza `IllegalStateException`, y `write` no ejecuta la escritura.
+- **Errores propios:** `SmartCacheException` y sus subclases `LoadTimeoutException` e `InvalidationFailedException` (§3.1). Los de la fuente y los de `write` llegan sin envolver, salvo una `CancellationException` de la fuente que no venga de `close()` ni de `loadTimeout` (un `withTimeout` dentro de ella o una fuente que cancela su propia carga): llega como `SmartCacheException` con la original como causa (§3.1). La de `write` no se envuelve, porque el bloque corre en la corrutina de quien llama. La cancelación de quien llama tampoco se envuelve.
 - **Nombres de caché y `prefix`:** `[A-Za-z0-9_.-]{1,64}`, solo ASCII (forman las claves de Valkey, el canal y los avisos; un *surrogate* no pasa). Un nombre repetido se rechaza. El mensaje no lleva el valor.
 - **`ValkeyConfig`:** se crea con `ValkeyConfig.host(host)` y es inmutable: cada `with...` devuelve otra instancia. Valores por defecto: `port` = 6379, sin usuario ni contraseña, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. El usuario solo se fija junto con la contraseña (`withCredentials`), así que no existe "usuario sin contraseña"; `withPassword` después cambia solo la contraseña y conserva el usuario. `withPassword(null)` es "sin contraseña" (una variable de entorno sin definir se puede pasar tal cual); con usuario fijado lanza `IllegalArgumentException`. Un valor inválido lanza `IllegalArgumentException` en la llamada que lo fija. `toString()` no muestra la contraseña. `requestTimeout` debe ser > 0; por encima de `Integer.MAX_VALUE` ms (unos 24,8 días, lo más que admite GLIDE) se recorta a ese valor, para que ninguna orden espere a Valkey sin límite.
 - **Arranque:** `remote` y `tiered` bloquean hasta que Valkey responde (y confirma la suscripción, en `tiered`) o hasta comprobar que no responde. Si no responde, arrancan en modo caído (§3.2), con un aviso `WARNING` en el log que dice qué revisar (*host*, puerto, TLS y permisos ACL), sin contraseña ni usuario. Una contraseña errónea, o ninguna cuando el servidor la pide (`NOAUTH`), lanza `SmartCacheException` con solo el nombre de la clase del error. Cómo se distingue (GLIDE 2.6.0 da el mismo tipo de error al conectar en los dos casos; medido con Valkey 9.2.1):
-  - *Standalone:* el cliente conecta de forma perezosa y la primera orden es un `PING`. Un `TimeoutException` es "no responde"; un `RequestException`, "rechaza". Un *host*, un puerto o un TLS erróneos parecen Valkey caído: arrancan en modo caído y el aviso del log lo indica.
+  - *Standalone:* el cliente conecta de forma perezosa y la primera orden es un `PING`. Un `TimeoutException` es "no responde"; un `RequestException`, "rechaza". Un *host*, un puerto o un TLS erróneos parecen Valkey caído: arrancan en modo caído y el aviso del log lo indica. El cliente lleva un `connectionTimeout` de `requestTimeout` + 1 s (por defecto GLIDE abandona cada intento a los 2 s con `RequestException`), así que un servidor que acepta TCP y no responde es "no responde" y el arranque lo espera hasta `requestTimeout`. Si la conexión falla, GLIDE abandona tras unos segundos con `RequestException`: por eso el `PING` y la suscripción que fallan así prueban además la dirección por TCP, como en cluster; si no contesta, es "no responde". Con un `requestTimeout` de más de unos 5 s, algo que acepta TCP y luego cierra o contesta otra cosa (un proxy delante de un servidor caído) lanza (medido: con 5 s arranca en modo caído; con 30 s lanza a los 5 o 6 s).
   - *Cluster:* antes de crear el cliente se prueba por TCP cada dirección a la que resuelve `host`, en `port`, con `requestTimeout` como límite cada una. Si ninguna contesta, arranca en modo caído sin cliente, y el cliente se crea en la recuperación. Si alguna contesta y el cliente no conecta, lanza `SmartCacheException`. Por eso, en cluster, un TLS erróneo lanza en vez de arrancar caído, y un nodo que acepta TCP pero tarda más de 30 s en responder (arrancando o saturado) también lanza.
-- **Permisos de Valkey (ACL), medidos con Valkey 9.2.1 y GLIDE 2.6.0:** el usuario necesita `PING` e `INFO` (GLIDE ejecuta `INFO` al conectar), y `GET`, `SET` y `DEL` sobre las claves `prefix:*`. En `tiered`, además, `PUBLISH` y `SUBSCRIBE` sobre el canal `prefix:inv`. En cluster, además, `CLUSTER SLOTS`, concedido en cada nodo; sin él, el arranque lanza `SmartCacheException` (medido en la tarea 8; lo fija `ReadmeAclTest`).
+- **Permisos de Valkey (ACL), medidos con Valkey 9.2.1 y GLIDE 2.6.0** (el `ACL SETUSER` del README incluye `UNSUBSCRIBE`, que solo usa el cierre de `tiered`: sin él todo funciona, pero cada `close()` deja una línea `ERROR` de GLIDE y tarda unos 0,5 s más): el usuario necesita `PING` e `INFO` (GLIDE ejecuta `INFO` al conectar), y `GET`, `SET` y `DEL` sobre las claves `prefix:*`. En `tiered`, además, `PUBLISH`, `SUBSCRIBE` y `UNSUBSCRIBE` sobre el canal `prefix:inv`. En cluster, además, `CLUSTER SLOTS`, concedido en cada nodo; sin él, el arranque lanza `SmartCacheException` (medido en la tarea 8; lo fija `ReadmeAclTest`).
   - Sin `INFO` o sin `PING`, el arranque lanza `SmartCacheException`. Un usuario con solo `GET`, `SET`, `DEL`, `PUBLISH`, `SUBSCRIBE` y `PING` no basta, porque le falta `INFO`.
   - Sin acceso a las claves, arranca, pero cada orden falla como "Valkey rechaza la orden" (§3.1).
   - En `tiered`, sin `SUBSCRIBE` o sin acceso al canal, Valkey no confirma la suscripción y GLIDE da `TimeoutException`: la instancia se queda en modo caído, con el aviso del log, mientras no cambien los permisos. Sin `PUBLISH` en el canal, los avisos fallan y se registran (§3.1).
@@ -113,6 +113,10 @@ public interface SmartCache<K : Any, V : Any> {
     public suspend fun invalidate(key: K)
     public suspend fun put(key: K, value: V)
 }
+
+public open class SmartCacheException(message: String, cause: Throwable? = null) : RuntimeException
+public class LoadTimeoutException(message: String) : SmartCacheException
+public class InvalidationFailedException(message: String) : SmartCacheException   // sin resultado, claves ni valores
 
 public class CacheOptionsBuilder {                               // kotlin.time.Duration
     public var ttl: Duration?; public var localTtl: Duration?; public var outageTtl: Duration?
@@ -192,7 +196,7 @@ aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 | Fallo | Resultado |
 |---|---|
 | Valkey no responde en cualquier operación | Modo caído (§3.2). La operación termina sin error |
-| Valkey rechaza la orden (permisos o datos: `RequestException` de GLIDE en *standalone*, o en cluster con alguna semilla que contesta por TCP) | No es modo caído; se registra con el nombre de la clase. En una carga, se usa la fuente y L1 no guarda el valor si L2 no lo tiene; en `put`, `invalidate` y `write`, `SmartCacheException` después de intentarlo, y en `tiered` se publica el aviso igualmente; salvo el rechazo de GLIDE por su límite de peticiones, que no llegó a enviarse y se trata como falta de respuesta (§3.2) |
+| Valkey rechaza la orden (permisos o datos: `RequestException` de GLIDE en *standalone*, o en cluster con alguna semilla que contesta por TCP) | No es modo caído; se registra con el nombre de la clase. En una carga, se usa la fuente y L1 no guarda el valor si L2 no lo tiene; en `put`, `invalidate` y `write`, `SmartCacheException` después de intentarlo, y en `tiered` se publica el aviso igualmente; salvo el rechazo de GLIDE por su límite de peticiones, que no llegó a enviarse y se trata como falta de respuesta (§3.2). En `write` y `writeAll`, si el bloque terminó bien, es `InvalidationFailedException`: la fuente ya está escrita; si el bloque falló o se canceló, llega su error, con la `SmartCacheException` como *suppressed*. `local` no la lanza |
 | No se puede publicar el aviso | Aviso en el log; la operación termina bien |
 | El valor no se puede codificar | Tras una carga: se devuelve sin guardarlo, con aviso en el log. En `put`: `SmartCacheException` |
 | Bytes ilegibles en L2 | Se trata como ausente y se sobrescribe |
@@ -215,7 +219,9 @@ El error se clasifica por su tipo en GLIDE, nunca por su mensaje. `TimeoutExcept
 
 **Una orden dada no se cancela.** Desde que `put`, `invalidate` o `write` piden su `DEL`, `SET` o aviso, se envía aunque quien llama se cancele (`withTimeout`, `cancel` de un futuro de Java). En la fachada Java, cancelar el futuro de `put` o `invalidate`, también antes de que la operación haya empezado, no la detiene: se ejecuta en un hilo de la librería. En `put` e `invalidate`, quien llama recibe su `CancellationException` en el acto; lo que sigue (borrar de memoria, avisar, anotar la clave como pendiente si no hay respuesta) ocurre cuando la orden termina. Una orden que falla cuando quien la pidió ya no espera se registra con un `WARNING` con los nombres de las clases. Un `put` cuyo `SET` no tiene respuesta, cancelado o no, solo deja su valor en L1 si nadie cambió la marca de su clave mientras tanto; como cada marca agrupa varias claves (256 por caché), un cambio de otra clave del mismo grupo también lo impide. Un aviso que no sale porque la instancia entra en modo caído deja su clave pendiente, sin línea de log por clave.
 
-**`close()`.** Antes de cerrar el cliente espera, como mucho 5 s y bloqueando el hilo, a que lo ya pedido llegue a Valkey. No siempre basta, tampoco con Valkey sano: las escrituras en espera de una clave muy escrita van de una en una y pueden no salir todas. Las que no salen terminan sin error. Cuenta todas las claves de un `write` desde que empieza a invalidar: sus `DEL` se piden todos a la vez, sin esperar la respuesta de uno para pedir el siguiente. Si no basta, o quedan claves pendientes de una caída, registra un solo `WARNING` con el número de claves (sin ellas; cuenta claves y no órdenes, así que puede ser mucho menor que lo que no se envió): Valkey puede conservar sus valores viejos hasta `ttl`. Un cambio que llega después (el bloque de un `write` que termina tras `close()`) no se envía y se avisa una vez, si `close()` no avisó ya. La excepción es un `invalidate` o `put` de la fachada Java cuyo futuro se canceló y que no había empezado cuando se llamó a `close()`: no envía ni registra nada. Cerrar no activa el modo caído.
+**`close()` en `tiered`.** Antes de cerrar el cliente retira la suscripción (`unsubscribeLazy`, sin turno en el limitador) y, si no está en modo caído, espera como mucho 0,5 s a que GLIDE diga que ya no está suscrito. Sin eso, GLIDE 2.6.0 intenta resuscribir con el cliente ya destruido y escribe un `ERROR` en la salida estándar en cada cierre. No usa el `unsubscribe` bloqueante: sin el permiso `UNSUBSCRIBE` escribiría una línea por reintento. Si el plazo se agota sin confirmación, queda una línea `DEBUG`.
+
+**`close()`.** Antes de cerrar el cliente espera, como mucho 5 s y bloqueando el hilo, a que lo ya pedido llegue a Valkey. No siempre basta, tampoco con Valkey sano: las escrituras en espera de una clave muy escrita van de una en una y pueden no salir todas. Las que no salen terminan sin error. Cuenta todas las claves de un `write` desde que empieza a invalidar: sus `DEL` se piden todos a la vez, sin esperar la respuesta de uno para pedir el siguiente. Si no basta, o quedan claves pendientes de una caída, registra un solo `WARNING` con el número de claves (sin ellas; cuenta claves y no órdenes, así que puede ser mucho menor que lo que no se envió): Valkey puede conservar sus valores viejos hasta `ttl`. Un cambio que llega después (el bloque de un `write` que termina tras `close()`) no se envía y se avisa una vez, si `close()` no avisó ya. Un aviso a las demás instancias que no se puede publicar después de `close()` se registra también, una vez, si `close()` no avisó ya. La excepción es un `invalidate` o `put` de la fachada Java cuyo futuro se canceló y que no había empezado cuando se llamó a `close()`: no envía ni registra nada. Cerrar no activa el modo caído.
 
 | Operación | `tiered` | `remote` |
 |---|---|---|
@@ -320,6 +326,8 @@ Tamaño nominal: S = 0,5 días-persona, M = 1, L = 2,5.
 | 8 | README y ejemplos | 6, 7 | S |
 | 9 | Publicación 0.1.0 | 6.1, 8 | L |
 | 9.1 | Límite de peticiones en vuelo de GLIDE | 9 | M |
+| 9.2 | Correcciones antes de publicar 0.1.0 | 9.1 | M |
+| 9.3 | Documentación del repositorio en inglés | 9.2 | M |
 
 Se ejecutan en orden, de una en una. El detalle y los criterios de cada una están en §7.
 
@@ -327,7 +335,7 @@ Total nominal: 14 días-persona. Con el factor 1,7 del plan anterior, unos 24; a
 
 **Camino corto:** tras la tarea 2 ya hay una caché en memoria utilizable; tras la 6, los tres modos completos.
 
-Las pruebas con Valkey real usan Docker y son dos tareas de Gradle aparte: `valkeyTest` (§7, tarea 4) y `functionalTest`, con dos instancias completas (§7, tarea 6.1). Sin Docker fallan, no se omiten. La versión 0.1.0 no se publica sin las dos en verde, ni antes de terminar la tarea 9.1. Las de tiempo usan `runTest` y un `Ticker` derivado de su planificador.
+Las pruebas con Valkey real usan Docker y son dos tareas de Gradle aparte: `valkeyTest` (§7, tarea 4) y `functionalTest`, con dos instancias completas (§7, tarea 6.1). Sin Docker fallan, no se omiten. La versión 0.1.0 no se publica sin las dos en verde, ni antes de terminar las tareas 9.1 y 9.2. Las de tiempo usan `runTest` y un `Ticker` derivado de su planificador.
 
 ### 5.1 Datos ya medidos que ahorran trabajo
 
@@ -674,7 +682,6 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - **Pendiente, sin resolver:** en la primera ejecución de `valkeyTest` de esta tarea, el cluster de `ReadmeAclTest` no quedó sano en 90 s (nodo del puerto 38133); la siguiente pasó. No se guardaron los otros puertos ni los logs de los nodos. Dos puertos separados 10 000 (uno es el puerto de bus del otro) reproducen el síntoma, y la ayuda de las pruebas ya no los elige, pero es una causa posible demostrada, no la causa probada de aquel fallo. 60 arranques con puertos al azar no lo repitieron. Si reaparece, el mensaje de la prueba trae los puertos y los logs de los nodos.
 - **Menores abiertos:**
   - Posible mejora después de 0.1.0, sin cambio de API: un `DEL` que espera comparte el envío de otro `DEL` de la misma clave que ya esté esperando.
-  - `close()` tiene una ventana estrecha en la que un aviso perdido no deja rastro: el que falla cuando `close()` ya ha contado las claves no se registra.
   - La cola de espera no tiene límite de tamaño.
   - La marca de una carga no se vuelve a leer tras esperar turno, y su `SET NX` no se retiene por clave (lo cubre §3.3).
 
@@ -685,3 +692,72 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Se rechaza `ttl = Duration.INFINITE`.
 
 **Terminada cuando** pasan `./gradlew build`, `./gradlew valkeyTest` y `./gradlew functionalTest`. La versión que se publica es un commit que ya la incluye.
+
+### Task 9.2: Correcciones antes de publicar 0.1.0
+
+**Objetivo:** corregir lo que salió al integrar la librería en otro proyecto y los menores de las revisiones que afectan a quien la usa. Es requisito para publicar 0.1.0. El *bundle* ya validado en Central se descarta (*Drop*) y se repite `docs/publicacion.md` desde el paso 7.
+
+**Ampliación de Edgar (antes de publicar):** A) sección del README sobre llamadas desde código bloqueante (punto 5) y ejemplo de `write` que captura la excepción (punto 7); B) lista *Before production* y cómo probar una caché `tiered`, con un ejemplo verificado; C) README reordenado, con inicio rápido primero y clústeres, permisos y comparativa en `docs/cluster.md`, `docs/permissions.md` y `docs/comparison.md`, con `ReadmeTest` sobre todas; D) `InvalidationFailedException`, sin `result`.
+
+**Resultado.** Los puntos 1 a 4 se reprodujeron y están corregidos; A a D, hechos. Del punto 1, la causa era la hipótesis: al soltar el cliente, GLIDE vacía las suscripciones actuales, conserva la deseada e intenta resuscribir. Sin el permiso `UNSUBSCRIBE` queda una línea `ERROR` por cierre (documentado).
+
+**Ronda 2 (Edgar):** corregido el arranque *standalone* con `requestTimeout` ≥ 3 s y Valkey rechazando la conexión, que lanzaba en vez de arrancar en modo caído (§2); `UNSUBSCRIBE` pasa a estar en el `ACL SETUSER` de ejemplo; los ejemplos de `write` solo capturan la excepción si su bloque terminó; y un `write` de Java cuyo *future* ya se completó (`orTimeout`) registra los borrados rechazados.
+
+**Encontrado al hacerla, sin corregir:**
+- Quien espera con `runBlocking` en todos los hilos de `Dispatchers.Default` deja las cargas sin arrancar, y `loadTimeout` no salta: la llamada no termina. El README lo advierte.
+
+**Revisores:** el de la tarea, `cache-consistency-reviewer`, `ecc:silent-failure-hunter` y `ecc:security-reviewer`.
+
+**Código.** Cada punto se reproduce primero con una prueba que falla; si no se reproduce, se anota aquí y no se cambia nada.
+
+1. **`ERROR` de GLIDE en cada cierre de `tiered`**, con Valkey sano: `Failed to subscribe Exact channels: Internal client has been dropped`, en la salida estándar. Se reproduce con `SmartCaches.tiered(config, prefix).use { Thread.sleep(1000) }`. Causa sin investigar; hipótesis: `GlideConnection.close()` cierra el cliente con la suscripción activa. Si no se puede evitar sin cambiar el registro de GLIDE de la aplicación, se documenta en el README.
+2. **`ValkeyConfig.withRequestTimeout` con una duración negativa enorme** lanza `ArithmeticException` en vez de `IllegalArgumentException`: `requestTimeoutMillis` se calcula antes del `require`.
+3. **Getters `internal` de `ValkeyConfig`, contraseña incluida**, visibles desde Java con su nombre alterado. Ocultarlos con `@get:JvmSynthetic`, sin cambiar la API pública, y probarlo desde Java.
+4. **Fallos sin registro en un *future* cancelado** (`internal/OutageMode.kt`): una orden de `invalidate` o `put` que termina de inmediato con un `Error` de la JVM no deja log, y tampoco la cancelación que llega entre la comprobación y la entrega del resultado. No se conoce un caso real con GLIDE.
+
+**Documentación** (en inglés, en `README.md`)
+
+5. Quien llama no debe esperar bloqueado (`runBlocking`, `join()`) en los hilos que usa la fuente: con 100 llamadas en `Dispatchers.IO`, 64 fallaron con `LoadTimeoutException`; desde Java, igual con el *executor* de la fuente. Dar a la fuente sus propios hilos (`Dispatchers.IO.limitedParallelism(n)` o un *executor* propio).
+6. Cómo llevar los avisos a SLF4J: `org.slf4j:slf4j-jdk-platform-logging`, dependencia de quien usa la librería, no de ella.
+7. Ejemplo de `write` cuando Valkey rechaza el borrado: guardar el resultado dentro del bloque, porque `write` lanza aunque el bloque haya terminado.
+8. Siempre se usa la base de datos 0 de Valkey.
+9. En Kotlin, el bloque de `write` corre en la corrutina de quien llama.
+10. En los ejemplos con usuario ACL, `System.getenv("VALKEY_PASSWORD")` sin definir da un `NullPointerException` poco claro: mostrar el error de configuración de forma explícita.
+
+**Publicación**
+
+- Si se publica otro día, cambiar la fecha de 0.1.0 en `CHANGELOG.md`, y anotar en él lo que cambie para quien usa la librería.
+- La etiqueta `v0.1.0` va sobre el commit de `main` desde el que se construya el *bundle* nuevo.
+
+**Ronda 3 (Edgar: los menores conocidos entran en 0.1.0):** `TwoInstancesExample` falla con `IllegalStateException`, también dentro de un `launch`, y carga en las dos instancias; los ejemplos de `write` registran la excepción; `close()` deja una línea `DEBUG` si no se confirma la retirada; un aviso perdido después de `close()` se registra; la KDoc de `ValkeyConfig` dice que no se serialice; el job `valkey` del CI ejecuta el proyecto externo con Kotlin 2.2 (2.2.0 pasa y 2.1.0 no compila, medido); el README dice qué opciones rechaza cada modo. No cambia qué opciones acepta cada modo, y siguen sin decidir el límite de la cola de espera y unir los `DEL` repetidos (Task 9.1).
+
+**Última corrección:** el arranque *standalone* con Valkey colgado y `requestTimeout` de 2 s o más lanzaba a los 2 s en vez de arrancar en modo caído; corregido con el `connectionTimeout` del cliente (§2). Desde ahí, solo un Critical o una pérdida de datos frena la 0.1.0.
+
+**Queda para después de 0.1.0** (0.1.1, sin corregir):
+
+- Un `SUBSCRIBE` en curso al cerrar puede dejar la línea `ERROR` de GLIDE.
+- `release/consumer-check` se ejecuta sin verificación de dependencias.
+- La KDoc de `write` no advierte del `write` anidado.
+- `TwoInstancesExample` puede pasar sin probar los avisos si al usuario le falta `SET`.
+- La KDoc que dice que un TLS erróneo arranca en modo caído no vale con plazos largos.
+- La comprobación TCP puede alargar el arranque *standalone*.
+- La KDoc de `tiered` no menciona `UNSUBSCRIBE`.
+- Las dos pruebas de `BlockingCaller` exigen un solo fallo en vez de todos.
+- `assertFailsTheCheck` acepta cualquier `IllegalStateException` que no sea una cancelación.
+
+**Terminada cuando** pasan los comandos de `CLAUDE.md` y el proyecto externo (`release/consumer-check/run.sh`), y el README cubre los puntos 5 a 10.
+
+Añadido tras la última revisión, también para después de 0.1.0:
+
+- Con `requestTimeout` menor de 1 s, el plazo de conexión *standalone* queda por debajo de los 2 s de GLIDE; no debería bajar de 2 000 ms. Con plazos largos, una reconexión puede tardar más y alargar el modo caído (§3.3 habla de unos 5 s).
+- `CHANGELOG.md` no recoge en *Known issues* la línea `ERROR` de un `SUBSCRIBE` en curso al cerrar.
+
+### Task 9.3: Documentación del repositorio en inglés
+
+**Objetivo:** que lo versionado esté en inglés. Empieza cuando el PR de la tarea 9.2 esté fusionado y termina antes de construir el *bundle* (decidido por el mantenedor, 2026-12-24).
+
+**Alcance:** solo traducir, y cambiar en `CLAUDE.md` la regla del idioma. No se cambian reglas, decisiones ni código, y no se reescribe el historial. Los resúmenes al mantenedor siguen en español.
+
+**Archivos** (lista sacada por búsqueda automática; hay que repasarla): `PLAN.md`, `CLAUDE.md`, `.claude/agents/cache-consistency-reviewer.md`, `docs/publicacion.md`, `docs/adr/*.md` (contenido y nombres), y los comentarios y mensajes de `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.github/CODEOWNERS`, `.gitignore`, `gradle.properties`, `gradle/libs.versions.toml`, `docs/plan/allowed-doc-hosts.txt`, `build-logic/` y `scripts/`.
+
+**Terminada cuando** pasan los comandos de `CLAUDE.md`, los enlaces siguen resolviendo y las comprobaciones que leen esos documentos siguen exigiendo lo mismo.

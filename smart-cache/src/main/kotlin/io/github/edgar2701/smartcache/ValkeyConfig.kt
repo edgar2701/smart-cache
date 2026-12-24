@@ -17,30 +17,37 @@ import java.time.Duration
  *
  * It is a plain class and not a `data class` on purpose: the generated `toString`, `copy` and `componentN` of a data
  * class would expose the password. [toString] shows `password=***` when one is set and nothing else about it.
+ *
+ * Do not serialize or dump the object itself: the password is kept in a field, and whatever reads fields by reflection,
+ * as some serializers, debuggers and logging tools do, reads it. Keep the settings you read it from instead.
  */
 public class ValkeyConfig private constructor(
-    internal val host: String,
-    internal val port: Int,
-    internal val username: String?,
-    internal val password: String?,
-    internal val tls: Boolean,
-    internal val cluster: Boolean,
-    internal val requestTimeout: Duration,
+    @get:JvmSynthetic internal val host: String,
+    @get:JvmSynthetic internal val port: Int,
+    @get:JvmSynthetic internal val username: String?,
+    @get:JvmSynthetic internal val password: String?,
+    @get:JvmSynthetic internal val tls: Boolean,
+    @get:JvmSynthetic internal val cluster: Boolean,
+    @get:JvmSynthetic internal val requestTimeout: Duration,
 ) {
-    /** [requestTimeout] in milliseconds, at least 1 and at most `Int.MAX_VALUE`: never unbounded, never an overflow. */
-    internal val requestTimeoutMillis: Int =
-        if (requestTimeout > Duration.ofMillis(Int.MAX_VALUE.toLong())) {
-            Int.MAX_VALUE
-        } else {
-            requestTimeout.toMillis().coerceAtLeast(1).toInt()
-        }
-
     init {
         require(host.isNotBlank()) { "host must not be blank" }
         require(username == null || password != null) { "username needs a password" }
         require(port in 1..65535) { "port must be between 1 and 65535" }
         require(!requestTimeout.isZero && !requestTimeout.isNegative) { "requestTimeout must be greater than zero" }
     }
+
+    /**
+     * [requestTimeout] in milliseconds, at least 1 and at most `Int.MAX_VALUE`: never unbounded, never an overflow.
+     * Declared after the checks: it cannot convert every negative value.
+     */
+    @get:JvmSynthetic
+    internal val requestTimeoutMillis: Int =
+        if (requestTimeout > Duration.ofMillis(Int.MAX_VALUE.toLong())) {
+            Int.MAX_VALUE
+        } else {
+            requestTimeout.toMillis().coerceAtLeast(1).toInt()
+        }
 
     /** A copy with the port set, 1 to 65535. */
     public fun withPort(port: Int): ValkeyConfig = copy(port = port)
@@ -74,7 +81,10 @@ public class ValkeyConfig private constructor(
     /**
      * A copy with how long a command may take before it fails. Greater than zero; a value above `Integer.MAX_VALUE`
      * milliseconds (about 24.8 days) is capped to that, the most the Valkey client accepts. It also bounds the wait of
-     * each operation when Valkey does not answer, before the outage mode starts.
+     * each operation when Valkey does not answer, before the outage mode starts, and the wait of [SmartCaches.remote] and
+     * [SmartCaches.tiered] for a server that accepts the connection and does not answer. With a timeout of more than about
+     * 5 s, something that accepts the connection and then closes it, such as a proxy in front of a server that is down,
+     * can make them throw instead of starting in outage mode.
      */
     public fun withRequestTimeout(requestTimeout: Duration): ValkeyConfig = copy(requestTimeout = requestTimeout)
 

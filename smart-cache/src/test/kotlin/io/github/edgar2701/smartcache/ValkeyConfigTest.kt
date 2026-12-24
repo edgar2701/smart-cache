@@ -168,6 +168,15 @@ class ValkeyConfigTest {
     }
 
     @Test
+    fun `a negative requestTimeout too large for milliseconds is rejected as any other`() {
+        val huge = Duration.ofSeconds(Long.MIN_VALUE)
+
+        val error = assertThrows<IllegalArgumentException> { ValkeyConfig.host("h").withRequestTimeout(huge) }
+
+        assertEquals("requestTimeout must be greater than zero", error.message)
+    }
+
+    @Test
     fun `a bad setting is never reported with the password`() {
         val config = ValkeyConfig.host("h").withPassword(CREDENTIAL)
 

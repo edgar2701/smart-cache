@@ -32,6 +32,29 @@ final class JavaApiSurfaceTest {
         }
     }
 
+    /** The settings are `internal`: their getters, the password among them, must not be callable from Java. */
+    @Test
+    void valkeyConfigShowsJavaNoGetter() {
+        List<String> visible = new ArrayList<>();
+        for (Method method : ValkeyConfig.class.getDeclaredMethods()) {
+            if (Modifier.isPublic(method.getModifiers()) && !method.isSynthetic()) {
+                visible.add(method.getName());
+            }
+        }
+        visible.sort(null);
+        assertEquals(
+                List.of(
+                        "host",
+                        "toString",
+                        "withCluster",
+                        "withCredentials",
+                        "withPassword",
+                        "withPort",
+                        "withRequestTimeout",
+                        "withTls"),
+                visible);
+    }
+
     @Test
     void createCacheIsNotVisibleFromJava() {
         for (Method method : SmartCaches.class.getDeclaredMethods()) {
