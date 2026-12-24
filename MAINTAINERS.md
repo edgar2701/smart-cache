@@ -11,7 +11,7 @@ smart-cache currently has a single maintainer. See the review policy below.
 ## Review policy
 
 - The `main` branch requires a pull request. No approvals are required, and nobody has a bypass.
-- The maintainer merges their own pull requests after the `ci` check passes and, once it is a required check, the `DCO` check too (see [CONTRIBUTING.md](CONTRIBUTING.md#status-of-the-dco-check)). Each merge is confirmed at the time it happens.
+- The maintainer merges their own pull requests after the `ci` and `DCO` checks pass (see [CONTRIBUTING.md](CONTRIBUTING.md#status-of-the-dco-check)). Each merge is confirmed at the time it happens.
 - Pull requests are squash-merged into `develop`. `main` receives a single pull request from `develop` at release time.
 - No external review is performed on the maintainer's code (PLAN.md, section 3.4). This is documented in [SECURITY.md](SECURITY.md).
 
