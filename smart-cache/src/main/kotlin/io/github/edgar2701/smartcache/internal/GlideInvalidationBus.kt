@@ -7,6 +7,7 @@ import glide.api.models.configuration.BaseSubscriptionConfiguration
 import io.github.edgar2701.smartcache.ValkeyConfig
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CompletableFuture
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -35,6 +36,9 @@ internal class GlideInvalidationBus internal constructor(
     /** Set before the first `SUBSCRIBE`: GLIDE keeps wanting the channel also when that one fails. */
     @Volatile private var requested = false
 
+    /** GLIDE's future of the last `SUBSCRIBE`: it can still be in flight when [close] runs. */
+    @Volatile private var lastSubscribe: CompletableFuture<*>? = null
+
     override fun listen(listener: (String) -> Unit) {
         receiver.listener = listener
     }
@@ -55,7 +59,9 @@ internal class GlideInvalidationBus internal constructor(
         requested = true
         try {
             withTimeout(timeoutMillis.toLong().milliseconds + SUBSCRIBE_MARGIN) {
-                connection.noAnswerWithoutSeed { connection.call { it.subscribe(setOf(channel), timeoutMillis) } }
+                connection.noAnswerWithoutSeed {
+                    connection.call { client -> client.subscribe(setOf(channel), timeoutMillis).also { lastSubscribe = it } }
+                }
             }
         } catch (expired: TimeoutCancellationException) {
             throw L2StoreException("TimeoutException", unavailable = true)
@@ -65,7 +71,7 @@ internal class GlideInvalidationBus internal constructor(
 
     override suspend fun close() {
         receiver.listener = null
-        if (requested) connection.unsubscribe(channel)
+        if (requested) connection.unsubscribe(channel, lastSubscribe)
     }
 
     /**

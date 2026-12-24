@@ -47,6 +47,8 @@ internal class GlideConnection internal constructor(
     initial: BaseClient?,
     /** Every request of the client goes through it. */
     val limiter: RequestLimiter = RequestLimiter(),
+    /** Where the instance logs. */
+    private val logger: System.Logger = System.getLogger(CacheRuntime.LOGGER_NAME),
     /** Creates the cluster client on recovery; tests replace it. */
     private val connector: () -> BaseClient = { GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver) },
 ) {
@@ -142,17 +144,39 @@ internal class GlideConnection internal constructor(
      * GLIDE is told once to stop wanting the channel; then, with Valkey answering, this waits until GLIDE says it is not
      * subscribed any more. GLIDE's blocking `unsubscribe` is not used: a user without the `UNSUBSCRIBE` permission (which
      * the library does not require) would get an `ERROR` line per attempt. It takes no turn and does not wait in line,
-     * blocks for about [UNSUBSCRIBE_WAIT_MILLIS] at most and never throws: a failure only leaves a line of GLIDE.
+     * blocks for about [UNSUBSCRIBE_WAIT_MILLIS] at most and never throws: what it could not do is logged at `DEBUG`.
+     *
+     * [subscribing] is the last `SUBSCRIBE`, which is waited for first: confirmed after the client is dropped, GLIDE
+     * would find a subscription it no longer wants and fail to withdraw it, with that same `ERROR`.
      */
-    fun unsubscribe(channel: String) {
+    fun unsubscribe(
+        channel: String,
+        subscribing: CompletableFuture<*>?,
+    ) {
         val current = client ?: return
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(UNSUBSCRIBE_WAIT_MILLIS)
 
         fun <T> CompletableFuture<T>.within(): T = get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
         try {
+            if (subscribing != null && !limiter.gate.isDown) {
+                try {
+                    subscribing.within()
+                } catch (interrupted: InterruptedException) {
+                    throw interrupted
+                } catch (_: Exception) {
+                    // It failed or is taking too long: the channel is withdrawn all the same.
+                }
+            }
             current.unsubscribeLazy(setOf(channel)).within()
             if (limiter.gate.isDown) return
-            while (System.nanoTime() < deadline && channel in subscribedChannels(current).within()) {
+            while (channel in subscribedChannels(current).within()) {
+                if (deadline - System.nanoTime() <= TimeUnit.MILLISECONDS.toNanos(2 * UNSUBSCRIBE_POLL_MILLIS)) {
+                    logger.log(
+                        System.Logger.Level.DEBUG,
+                        "Valkey did not confirm the unsubscription within $UNSUBSCRIBE_WAIT_MILLIS ms: closing all the same",
+                    )
+                    return
+                }
                 Thread.sleep(UNSUBSCRIBE_POLL_MILLIS)
             }
         } catch (interrupted: InterruptedException) {
@@ -181,8 +205,6 @@ internal class GlideConnection internal constructor(
         private const val UNSUBSCRIBE_WAIT_MILLIS = 500L
         private const val UNSUBSCRIBE_POLL_MILLIS = 5L
 
-        private val logger = System.getLogger(CacheRuntime.LOGGER_NAME)
-
         /**
          * Opens the connection of an instance and checks that Valkey answers: `PING`, and in `tiered` ([receiver]) the
          * subscription to [channel] too. Returns the connection and, when Valkey did not answer, the failure to start
@@ -204,7 +226,7 @@ internal class GlideConnection internal constructor(
                 } else {
                     GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver)
                 }
-            val connection = GlideConnection(config, receiver, seeds, client)
+            val connection = GlideConnection(config, receiver, seeds, client, logger = logger)
             val store = GlideL2Store(connection)
             val bus = channel?.let { GlideInvalidationBus(connection, it) }
             if (client == null) return Opened(store, bus, L2StoreException("ConnectException", unavailable = true))

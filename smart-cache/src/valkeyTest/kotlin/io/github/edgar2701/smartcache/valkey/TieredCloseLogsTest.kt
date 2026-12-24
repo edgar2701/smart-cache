@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.valkey
 
+import glide.api.GlideClient
 import io.github.edgar2701.smartcache.SmartCaches
 import io.github.edgar2701.smartcache.ValkeyConfig
+import io.github.edgar2701.smartcache.internal.GlideConnection
+import io.github.edgar2701.smartcache.internal.GlideInvalidationBus
+import io.github.edgar2701.smartcache.internal.GlideL2Store
+import io.github.edgar2701.smartcache.internal.SeedCheck
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -67,6 +75,43 @@ internal object TieredCloseWithoutValkeyProbe {
     }
 }
 
+/**
+ * What the child JVM of [TieredCloseLogsTest] runs for a `SUBSCRIBE` that is still in flight when the instance closes, as
+ * the one of the probe of the outage mode can be: subscribe without waiting for it, and close at once.
+ */
+internal object SubscribeInFlightCloseProbe {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val config =
+            ValkeyConfig
+                .host("127.0.0.1")
+                .withPort(args[0].toInt())
+                .withTls(false)
+        repeat(24) { round ->
+            val receiver = GlideInvalidationBus.Receiver(System.getLogger("probe"))
+            val client = GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver)
+            val connection = GlideConnection(config, receiver, SeedCheck.of(config), client)
+            val bus = GlideInvalidationBus(connection, "app:inv")
+            runBlocking {
+                // Without a connection yet; with one; and with a Valkey that holds the commands for a while, less and
+                // more than close() waits.
+                if (round % 4 != 0) connection.ping()
+                if (round % 4 >= 2) {
+                    val millis = if (round % 4 == 2) "200" else "900"
+                    connection.call { (it as GlideClient).customCommand(arrayOf("CLIENT", "PAUSE", millis, "ALL")) }
+                }
+                val subscribing = launch(start = CoroutineStart.UNDISPATCHED) { runCatching { bus.subscribe() } }
+                delay((round / 4).toLong()) // different moments of the request
+                subscribing.cancel() // as close() cancels the probe before it closes the bus
+                bus.close()
+                connection.close()
+            }
+        }
+        Thread.sleep(2_000)
+        println("PROBE-END")
+    }
+}
+
 /** Closing `tiered` with a healthy Valkey writes nothing to the output of the process at GLIDE's default log level. */
 class TieredCloseLogsTest {
     @Test
@@ -94,9 +139,29 @@ class TieredCloseLogsTest {
             val password = valkey.createUser()
             val text = closes(valkey.port, cluster = false, "app", password)
 
+            assertFalse(password in text, "the output holds the password")
             val errors = text.lineSequence().filter { "ERROR" in it }.toList()
             assertEquals(3, errors.size, "one line for each of the three closes:\n${text.takeLast(4000)}")
             assertTrue(errors.all { "Failed to unsubscribe" in it }, text.takeLast(4000))
+        }
+    }
+
+    @Test
+    fun `an unsubscription that Valkey does not confirm in time is left in a DEBUG line`() {
+        StandaloneValkey.start().use { valkey ->
+            val password = valkey.createUser()
+            val logger = LinesLogger()
+            val config = valkey.config().withCredentials("app", password)
+            val connection = GlideInvalidationBus.connect(config, "app:inv", logger)
+            try {
+                runBlocking { connection.bus.close() }
+            } finally {
+                runBlocking { connection.store.close() }
+            }
+
+            val line = logger.lines.single { it.startsWith("DEBUG") }
+            assertTrue("did not confirm the unsubscription" in line, line)
+            assertFalse(password in line || "app:inv" in line, "the line holds a secret or a name: $line")
         }
     }
 
@@ -138,6 +203,52 @@ class TieredCloseLogsTest {
     @Test
     fun `closing tiered is bounded in outage mode, stopped Valkey`() {
         closesWithoutValkey(enterOutage = true) { it.stop() }
+    }
+
+    @Test
+    fun `closing while a SUBSCRIBE is in flight writes no error`() {
+        StandaloneValkey.start().use { valkey ->
+            val text = run(SubscribeInFlightCloseProbe::class.java.name, "${valkey.port}")
+            assertFalse("ERROR" in text, "closing wrote an error:\n${text.takeLast(4000)}")
+        }
+    }
+
+    @Test
+    fun `closing an instance that started in outage mode writes no error`() {
+        closesAfterStartingDown(recover = false)
+    }
+
+    @Test
+    fun `closing an instance that started in outage mode and recovered writes no error`() {
+        closesAfterStartingDown(recover = true)
+    }
+
+    private fun closesAfterStartingDown(recover: Boolean) {
+        StandaloneValkey.start().use { valkey ->
+            valkey.pause()
+            val output = File.createTempFile("smartcache-close", ".log")
+            try {
+                val process = probe(TieredCloseWithoutValkeyProbe::class.java.name, output, "${valkey.port}", "false")
+                try {
+                    awaitCondition("the probe to be ready:\n${output.readText()}") { "PROBE-READY" in output.readText() }
+                    if (recover) {
+                        valkey.unpause()
+                        // The probe of the outage mode runs every 5 s, and subscribes before it ends the outage.
+                        awaitCondition("the subscription of the recovery") { valkey.cli("PUBSUB", "CHANNELS").contains("app:inv") }
+                    }
+                    process.outputStream.bufferedWriter().use { it.write("go\n") }
+                    assertTrue(process.waitFor(60, TimeUnit.SECONDS), "close() did not end:\n${output.readText()}")
+                } finally {
+                    process.destroyForcibly()
+                }
+                val text = output.readText()
+                assertTrue("PROBE-END" in text, "the probe did not reach its end:\n${text.takeLast(4000)}")
+                assertTrue("starting in outage mode" in text, "it did not start in outage mode:\n${text.takeLast(4000)}")
+                assertFalse("ERROR" in text, "closing wrote an error:\n${text.takeLast(4000)}")
+            } finally {
+                output.delete()
+            }
+        }
     }
 
     private fun closesWithoutValkey(
@@ -196,16 +307,25 @@ class TieredCloseLogsTest {
         cluster: Boolean,
         vararg credentials: String,
     ): String {
+        val text = run(TieredCloseProbe::class.java.name, "$port", "$cluster", *credentials)
+        println(text.lineSequence().filter { "PROBE-MILLIS" in it }.joinToString())
+        return text
+    }
+
+    /** What the child JVM of [main] wrote, checked to have ended well. */
+    private fun run(
+        main: String,
+        vararg args: String,
+    ): String {
         val output = File.createTempFile("smartcache-close", ".log")
         try {
-            val process = probe(TieredCloseProbe::class.java.name, output, "$port", "$cluster", *credentials)
+            val process = probe(main, output, *args)
             val finished = process.waitFor(120, TimeUnit.SECONDS)
             if (!finished) process.destroyForcibly()
             val text = output.readText()
             assertTrue(finished, "the probe JVM did not finish:\n${text.takeLast(2000)}")
             assertEquals(0, process.exitValue(), "the probe JVM failed:\n${text.takeLast(2000)}")
             assertTrue("PROBE-END" in text, "the probe did not reach its end:\n${text.takeLast(2000)}")
-            println(text.lineSequence().filter { "PROBE-MILLIS" in it }.joinToString())
             return text
         } finally {
             output.delete()
