@@ -4,9 +4,15 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: "/"
+    target-branch: develop
     schedule:
       interval: weekly
   - package-ecosystem: gradle
     directory: "/"
+    target-branch: develop
     schedule:
       interval: weekly
+    # JUnit no sube de versión mayor: Jupiter, Platform y el BOM.
+    ignore:
+      - dependency-name: "org.junit*"
+        update-types: ["version-update:semver-major"]
