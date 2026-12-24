@@ -4,12 +4,15 @@ package io.github.edgar2701.smartcache.examples
 import io.github.edgar2701.smartcache.CapturingLogger
 import io.github.edgar2701.smartcache.InMemoryBusHub
 import io.github.edgar2701.smartcache.InMemoryL2Store
+import io.github.edgar2701.smartcache.L2Op
 import io.github.edgar2701.smartcache.SmartCaches
 import io.github.edgar2701.smartcache.internal.CacheRuntime
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Runs the Kotlin examples of the README. `remote` and `tiered` run over an in-memory L2 and bus, with the real clock;
@@ -29,6 +32,21 @@ class KotlinExamplesTest {
         override fun save(user: User) {
             saves.incrementAndGet()
             data[user.id] = user
+        }
+    }
+
+    @Test
+    fun `write keeps the result of the block when Valkey refuses the delete`() {
+        val store = InMemoryL2Store().apply { failAll(L2Op.DELETE, InMemoryL2Store.rejected()) }
+        var saves = 0
+        SmartCaches(CacheRuntime(logger = CapturingLogger()), store, "my-app").use { caches ->
+            val users = caches.cache<Long, User>("users", source = { null }) { ttl = 10.minutes }
+
+            val saved = runBlocking { saveUser(users, 42) { User(42, "Ada").also { saves++ } } }
+
+            assertEquals(User(42, "Ada"), saved)
+            assertEquals(1, saves)
+            assertThrows<IllegalStateException> { runBlocking { saveUser(users, 42) { error("the source failed") } } }
         }
     }
 

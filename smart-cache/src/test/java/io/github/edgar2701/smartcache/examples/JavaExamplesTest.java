@@ -2,9 +2,15 @@
 package io.github.edgar2701.smartcache.examples;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import io.github.edgar2701.smartcache.CacheOptions;
 import io.github.edgar2701.smartcache.JavaFixtures;
+import io.github.edgar2701.smartcache.SmartCacheAsync;
 import io.github.edgar2701.smartcache.SmartCachesAsync;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -36,6 +42,32 @@ final class JavaExamplesTest {
     private void verify() {
         assertEquals(2, finds.get(), "the first get and the one after write");
         assertEquals(1, deletes.get());
+    }
+
+    @Test
+    void writeKeepsTheResultOfTheBlockWhenValkeyRefusesTheDelete() {
+        AtomicInteger saves = new AtomicInteger();
+        try (SmartCachesAsync caches = JavaFixtures.remote(JavaFixtures.newStoreRefusingDeletes())) {
+            SmartCacheAsync<Long, String> names = caches.cache(
+                    "names",
+                    Long.class,
+                    String.class,
+                    id -> CompletableFuture.completedFuture("name"),
+                    CacheOptions.ttl(Duration.ofMinutes(10)));
+
+            String saved = WriteKeepingResult.saveName(names, 42, () -> "Ada" + saves.incrementAndGet(), io).join();
+
+            assertEquals("Ada1", saved);
+            assertEquals(1, saves.get());
+            CompletableFuture<String> failed = WriteKeepingResult.saveName(
+                    names,
+                    42,
+                    () -> {
+                        throw new IllegalStateException("the source failed");
+                    },
+                    io);
+            assertThrows(CompletionException.class, failed::join);
+        }
     }
 
     @Test
