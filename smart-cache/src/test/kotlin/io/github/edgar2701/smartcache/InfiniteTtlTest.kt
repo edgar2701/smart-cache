@@ -10,7 +10,7 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
-/** Task 9.1: `ttl` must be finite in every mode, because Valkey cannot store an entry for ever with an expiry. */
+/** `ttl` must be finite in every mode, because Valkey cannot store an entry for ever with an expiry. */
 class InfiniteTtlTest {
     private fun rejectsInfiniteTtl(caches: SmartCaches) {
         for (ttl in listOf(Duration.INFINITE, Long.MAX_VALUE.milliseconds, Long.MAX_VALUE.days)) {

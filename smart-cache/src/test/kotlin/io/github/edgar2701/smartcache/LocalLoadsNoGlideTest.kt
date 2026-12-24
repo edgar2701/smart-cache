@@ -39,7 +39,7 @@ internal object LocalLoadProbe {
     }
 }
 
-/** Brief, "Pruebas": creating a `local` cache does not load the class `BaseClient`. */
+/** Creating a `local` cache does not load the class `BaseClient`. */
 class LocalLoadsNoGlideTest {
     private fun classesLoadedBy(mode: String): List<String> {
         val java = File(System.getProperty("java.home"), "bin/java").path

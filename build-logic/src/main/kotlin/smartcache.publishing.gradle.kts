@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Publication of the module (PLAN §7, task 9): coordinates, sources and documentation jars, POM, signatures and the
+// Publication of the module: coordinates, sources and documentation jars, POM, signatures and the
 // bundle that is uploaded by hand to the Central Portal. The only repository is a local directory under build/: no task
 // can upload anything.
 

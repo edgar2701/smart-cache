@@ -226,7 +226,7 @@ internal class GlideL2Store internal constructor(
         val CONNECT_TIMEOUT: java.time.Duration = java.time.Duration.ofSeconds(30)
 
         /**
-         * The GLIDE configuration for [config]: a cluster client if `cluster`, TLS unless `tls = false`, the limit of
+         * The GLIDE configuration for [config]: a cluster client if `cluster`, TLS unless `tls` is false, the limit of
          * requests in flight ([RequestLimiter]), and a lazy
          * connection in standalone (see [GlideConnection]). With [onMessage] the client gets a subscription
          * configuration with that callback and no channel yet: [GlideInvalidationBus] subscribes afterwards and waits

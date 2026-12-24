@@ -17,7 +17,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** Brief, "Pruebas": §3.2 in `remote`, with and without `outageTtl` (decision F). */
+/** §3.2 in `remote`, with and without `outageTtl` (decision F). */
 class OutageRemoteTest {
     private fun TestScope.step(duration: Duration) {
         advanceTimeBy(duration)

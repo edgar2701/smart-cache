@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * Evidence for PLAN task 5: with GLIDE 2.6.0 ONE client (RESP3) is subscribed, gets the messages through its callback
+ * Evidence for how `tiered` uses the client: with GLIDE 2.6.0 ONE client (RESP3) is subscribed, gets the messages through its callback
  * (no polling) and still runs ordinary commands, and `connect` returns only once the subscription is active.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

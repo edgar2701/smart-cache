@@ -21,7 +21,7 @@ Los valores se guardan en Valkey como protobuf. Quien usa la librería no escrib
 ## 2. API
 
 ```kotlin
-val caches = SmartCaches.tiered(ValkeyConfig(host = "valkey.internal", password = secret), prefix = "my-app")
+val caches = SmartCaches.tiered(ValkeyConfig.host("valkey.internal").withPassword(secret), prefix = "my-app")
 // SmartCaches.local()   ·   SmartCaches.remote(config, prefix)
 
 val users = caches.cache<Long, User>("users", source = { id -> repository.find(id) }) { ttl = 10.minutes }
@@ -63,7 +63,7 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 - **Cierre:** `close()` espera como mucho 5 s a que los cambios ya pedidos lleguen a Valkey (§3.2) y se puede repetir. Después, cualquier operación lanza `IllegalStateException`, y `write` no ejecuta la escritura.
 - **Errores propios:** `SmartCacheException` y su subclase `LoadTimeoutException`. Los de la fuente y los de `write` llegan sin envolver, salvo una `CancellationException` de la fuente que no venga de `close()` ni de `loadTimeout` (un `withTimeout` dentro de ella o una fuente que cancela su propia carga): llega como `SmartCacheException` con la original como causa (§3.1). La de `write` no se envuelve, porque el bloque corre en la corrutina de quien llama. La cancelación de quien llama tampoco se envuelve.
 - **Nombres de caché y `prefix`:** `[A-Za-z0-9_.-]{1,64}`, solo ASCII (forman las claves de Valkey, el canal y los avisos; un *surrogate* no pasa). Un nombre repetido se rechaza. El mensaje no lleva el valor.
-- **`ValkeyConfig`:** `host`, `port` = 6379, `username`, `password`, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. `username` sin `password` lanza `IllegalArgumentException`. `toString()` no muestra la contraseña. `requestTimeout` debe ser > 0; por encima de `Integer.MAX_VALUE` ms (unos 24,8 días, lo más que admite GLIDE) se recorta a ese valor, para que ninguna orden espere a Valkey sin límite.
+- **`ValkeyConfig`:** se crea con `ValkeyConfig.host(host)` y es inmutable: cada `with...` devuelve otra instancia. Valores por defecto: `port` = 6379, sin usuario ni contraseña, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. El usuario solo se fija junto con la contraseña (`withCredentials`), así que no existe "usuario sin contraseña"; `withPassword` después cambia solo la contraseña y conserva el usuario. `withPassword(null)` es "sin contraseña" (una variable de entorno sin definir se puede pasar tal cual); con usuario fijado lanza `IllegalArgumentException`. Un valor inválido lanza `IllegalArgumentException` en la llamada que lo fija. `toString()` no muestra la contraseña. `requestTimeout` debe ser > 0; por encima de `Integer.MAX_VALUE` ms (unos 24,8 días, lo más que admite GLIDE) se recorta a ese valor, para que ninguna orden espere a Valkey sin límite.
 - **Arranque:** `remote` y `tiered` bloquean hasta que Valkey responde (y confirma la suscripción, en `tiered`) o hasta comprobar que no responde. Si no responde, arrancan en modo caído (§3.2), con un aviso `WARNING` en el log que dice qué revisar (*host*, puerto, TLS y permisos ACL), sin contraseña ni usuario. Una contraseña errónea, o ninguna cuando el servidor la pide (`NOAUTH`), lanza `SmartCacheException` con solo el nombre de la clase del error. Cómo se distingue (GLIDE 2.6.0 da el mismo tipo de error al conectar en los dos casos; medido con Valkey 9.2.1):
   - *Standalone:* el cliente conecta de forma perezosa y la primera orden es un `PING`. Un `TimeoutException` es "no responde"; un `RequestException`, "rechaza". Un *host*, un puerto o un TLS erróneos parecen Valkey caído: arrancan en modo caído y el aviso del log lo indica.
   - *Cluster:* antes de crear el cliente se prueba por TCP cada dirección a la que resuelve `host`, en `port`, con `requestTimeout` como límite cada una. Si ninguna contesta, arranca en modo caído sin cliente, y el cliente se crea en la recuperación. Si alguna contesta y el cliente no conecta, lanza `SmartCacheException`. Por eso, en cluster, un TLS erróneo lanza en vez de arrancar caído, y un nodo que acepta TCP pero tarda más de 30 s en responder (arrancando o saturado) también lanza.
@@ -119,10 +119,18 @@ public class CacheOptionsBuilder {                               // kotlin.time.
     public var maxEntries: Long; public var loadTimeout: Duration
 }
 
-public class ValkeyConfig @JvmOverloads constructor(             // java.time.Duration, para que sirva desde Java
-    host: String, port: Int = 6379, username: String? = null, password: String? = null,
-    tls: Boolean = true, cluster: Boolean = false, requestTimeout: java.time.Duration = 1 s,
-)
+public class ValkeyConfig {                                      // constructor privado; inmutable
+    public fun withPort(port: Int): ValkeyConfig
+    public fun withPassword(password: String?): ValkeyConfig
+    public fun withCredentials(username: String, password: String): ValkeyConfig
+    public fun withTls(tls: Boolean): ValkeyConfig
+    public fun withCluster(cluster: Boolean): ValkeyConfig
+    public fun withRequestTimeout(requestTimeout: java.time.Duration): ValkeyConfig
+
+    public companion object {                                    // con @JvmStatic
+        public fun host(host: String): ValkeyConfig
+    }
+}
 ```
 
 Para Java (tarea 7), con `CompletableFuture`:
@@ -475,7 +483,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 
 **Detalle**
 - Puerto: leer, escribir con TTL y con o sin `NX`, borrar y cerrar. Todo `suspend`.
-- *Standalone* y cluster según `cluster`. TLS activo salvo `tls = false`. El cliente se crea al llamar a `remote`.
+- *Standalone* y cluster según `cluster`. TLS activo salvo `withTls(false)`. El cliente se crea al llamar a `remote`.
 - Si Valkey no responde, al arrancar o en una operación: §3.2 (tarea 6). Si rechaza una orden: §3.1.
 - Un tipo no admitido por §2.1 se rechaza al crear la caché.
 - El códec de valores se construye una vez por caché, al crearla, no en cada operación.
@@ -485,7 +493,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Los contenedores llevan una etiqueta propia de la ejecución y se borran siempre, también si la prueba falla. No se toca ningún otro contenedor, imagen ni volumen.
 - CI: job `valkey` con JDK 21, que ejecuta `valkeyTest` con el Docker del *runner*. Se añade a `needs` del job `ci`.
 - En `ci.yml`, el job `ci` ejecutaba `./gradlew classes` antes de las pruebas de `build-logic` porque AT-M09 lee el bytecode compilado: una dependencia de orden que no se veía. Hecho: se quitó ese paso y la tarea `test` de `build-logic` compila el módulo antes (`compileModuleForBytecodeTest`).
-- `ValkeyConfig` solo expone el constructor y `toString()`; sus campos son `internal`. `username` sin `password` lanza `IllegalArgumentException`. `remote` espera hasta 30 s a conectar (un cliente que conecta después se cierra) y, si lanza, `SmartCacheException` lleva el nombre de la clase del error de GLIDE, nunca su mensaje. `outageTtl` se valida (> 0 y ≤ `ttl`). Una contraseña errónea lanza al arrancar (§2, "Arranque").
+- `ValkeyConfig` solo expone `host`, los `with...` y `toString()`; sus campos son `internal`. No se puede fijar un usuario sin contraseña. `remote` espera hasta 30 s a conectar (un cliente que conecta después se cierra) y, si lanza, `SmartCacheException` lleva el nombre de la clase del error de GLIDE, nunca su mensaje. `outageTtl` se valida (> 0 y ≤ `ttl`). Una contraseña errónea lanza al arrancar (§2, "Arranque").
 
 **Pruebas**
 - Con dobles: carga una vez y la segunda lectura sale de L2; `NX` que encuentra otro valor devuelve lo cargado y no lo pisa; bytes ilegibles se recargan y se sobrescriben; un valor que no se puede codificar se devuelve sin guardarse; formato exacto de la clave en Valkey.
@@ -613,7 +621,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Explicar en el README que renombrar una subclase de una clase `sealed`, o reordenar campos sin `@ProtoNumber`, cambia el formato guardado.
 - Avisar de que las cargas corren por defecto en `Dispatchers.Default`: una fuente que bloquea (JDBC, un cliente HTTP bloqueante) ocupa sus hilos. Hay que envolverla en `withContext(Dispatchers.IO)` o usar un cliente no bloqueante. `loadTimeout` libera la clave igualmente, porque su temporizador corre en un hilo propio.
 - Decir que el *logger* nativo de GLIDE escribe por la salida estándar y puede mostrar direcciones, y que quien usa la librería lo configura con `glide.api.logging.Logger`: la librería no lo cambia. La comprobación de que no se filtra la contraseña cubre el nivel de log por defecto de GLIDE; quien active su log de depuración o traza lo hace bajo su responsabilidad.
-- Avisar de que `tls = false` con contraseña envía la contraseña en claro.
+- Avisar de que `withTls(false)` con contraseña envía la contraseña en claro.
 - Con un primario de cluster caído, la instancia puede alternar entre modo normal y caído cada 5 s: vacía L1 en cada vuelta y escribe dos líneas de log por vuelta (§3.2).
 - Durante el reinicio normal de un cluster arrancado caído puede salir una vez el `WARNING` de «no es una caída, revisa credenciales y configuración», si una semilla acepta TCP antes de que el cluster esté listo. La instancia sigue reintentando.
 - Los permisos ACL que pide §2.

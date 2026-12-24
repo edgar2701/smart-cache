@@ -73,14 +73,19 @@ public abstract interface class io/github/edgar2701/smartcache/SmartCachesAsync 
 }
 
 public final class io/github/edgar2701/smartcache/ValkeyConfig {
-	public fun <init> (Ljava/lang/String;)V
-	public fun <init> (Ljava/lang/String;I)V
-	public fun <init> (Ljava/lang/String;ILjava/lang/String;)V
-	public fun <init> (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;)V
-	public fun <init> (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Z)V
-	public fun <init> (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;ZZ)V
-	public fun <init> (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;ZZLjava/time/Duration;)V
-	public synthetic fun <init> (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;ZZLjava/time/Duration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final field Companion Lio/github/edgar2701/smartcache/ValkeyConfig$Companion;
+	public synthetic fun <init> (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;ZZLjava/time/Duration;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun host (Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
 	public fun toString ()Ljava/lang/String;
+	public final fun withCluster (Z)Lio/github/edgar2701/smartcache/ValkeyConfig;
+	public final fun withCredentials (Ljava/lang/String;Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
+	public final fun withPassword (Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
+	public final fun withPort (I)Lio/github/edgar2701/smartcache/ValkeyConfig;
+	public final fun withRequestTimeout (Ljava/time/Duration;)Lio/github/edgar2701/smartcache/ValkeyConfig;
+	public final fun withTls (Z)Lio/github/edgar2701/smartcache/ValkeyConfig;
+}
+
+public final class io/github/edgar2701/smartcache/ValkeyConfig$Companion {
+	public final fun host (Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
 }
 

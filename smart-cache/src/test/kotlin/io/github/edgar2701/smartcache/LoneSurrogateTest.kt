@@ -11,7 +11,7 @@ import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * Decision of the maintainer (task 5, round 1): a key whose text holds a lone UTF-16 surrogate is rejected with
+ * A key whose text holds a lone UTF-16 surrogate is rejected with
  * [IllegalArgumentException] in every mode and operation, before anything touches the source, L1, L2 or the bus. Its
  * UTF-8 form would turn the surrogate into `?`, and two different keys would share one entry in Valkey.
  */
@@ -157,7 +157,7 @@ class LoneSurrogateTest {
     @Test
     fun `remote and tiered reject a prefix with a lone surrogate before connecting`() {
         // Nothing listens on port 1: an attempt to connect would fail with SmartCacheException, not this.
-        val config = ValkeyConfig("127.0.0.1", port = 1, tls = false)
+        val config = ValkeyConfig.host("127.0.0.1").withPort(1).withTls(false)
         for (prefix in listOf("app\uD800", "\uDC00app", "a\uD83D\uDE00p")) {
             val remote = assertThrows<IllegalArgumentException> { SmartCaches.remote(config, prefix) }
             val tiered = assertThrows<IllegalArgumentException> { SmartCaches.tiered(config, prefix) }

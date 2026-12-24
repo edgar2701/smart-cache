@@ -8,7 +8,7 @@ kotlin = "2.3.21"
 # kotlinx-coroutines-core-jvm y -test tienen la misma versión (ADR-009).
 kotlinx-coroutines = "1.11.0"
 
-# kotlinx-serialization-protobuf (PLAN §2.1, §6, Task 1).
+# kotlinx-serialization-protobuf (PLAN §2.1, §6).
 kotlinx-serialization = "1.11.0"
 
 # Caffeine, L1 de los tres modos (PLAN §1).

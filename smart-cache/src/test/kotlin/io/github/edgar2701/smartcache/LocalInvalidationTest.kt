@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.minutes
 
-/** Brief, "Pruebas": `invalidate` and `put` during a load, and `write`. */
+/** `invalidate` and `put` during a load, and `write`. */
 class LocalInvalidationTest {
     /** The four steps of §3's `get` after the mark, where a test can pause a load. */
     private enum class Step { AFTER_MARK, AFTER_SOURCE, BEFORE_STORE, AFTER_STORE }

@@ -17,7 +17,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Brief, "Pruebas" con Valkey real: write, read, `NX`, expiry and delete through the port that `remote` uses, on a
+ * With a real Valkey: write, read, `NX`, expiry and delete through the port that `remote` uses, on a
  * standalone server and on a cluster. Keys are unique per test: the server is shared by the class.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

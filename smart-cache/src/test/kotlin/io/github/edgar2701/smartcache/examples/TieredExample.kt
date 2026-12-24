@@ -10,7 +10,7 @@ import kotlin.time.Duration.Companion.seconds
 
 fun connectTiered(): SmartCaches =
     SmartCaches.tiered(
-        ValkeyConfig(host = "valkey.internal", password = System.getenv("VALKEY_PASSWORD")),
+        ValkeyConfig.host("valkey.internal").withPassword(System.getenv("VALKEY_PASSWORD")),
         prefix = "my-app",
     )
 

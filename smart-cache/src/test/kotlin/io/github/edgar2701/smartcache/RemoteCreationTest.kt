@@ -14,7 +14,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** Brief, "Pruebas": creation of `remote` caches (types, options, prefix), the codec built once, and `close()`. */
+/** Creation of `remote` caches (types, options, prefix), the codec built once, and `close()`. */
 class RemoteCreationTest {
     @Test
     fun `a value type that is not supported is rejected when the cache is created`() =
@@ -149,7 +149,7 @@ class RemoteCreationTest {
 
     @Test
     fun `remote rejects a prefix that does not match the pattern before connecting`() {
-        val config = ValkeyConfig("127.0.0.1", port = 1, tls = false)
+        val config = ValkeyConfig.host("127.0.0.1").withPort(1).withTls(false)
         for (prefix in listOf("", "a b", "a:b", "{app}", "x".repeat(65), "ñ")) {
             assertThrows<IllegalArgumentException>("prefix '$prefix'") { SmartCaches.remote(config, prefix) }
         }

@@ -78,7 +78,7 @@ fun main() =
     runBlocking {
         SmartCaches.local().use { oneInstance("local", it) }
 
-        val config = ValkeyConfig(host = "127.0.0.1", port = System.getenv("VALKEY_PORT").toInt(), tls = false)
+        val config = ValkeyConfig.host("127.0.0.1").withPort(System.getenv("VALKEY_PORT").toInt()).withTls(false)
         val remotePrefix = "consumer-kotlin-remote-${UUID.randomUUID()}"
         SmartCaches.remote(config, remotePrefix).use { first ->
             SmartCaches.remote(config, remotePrefix).use { second ->

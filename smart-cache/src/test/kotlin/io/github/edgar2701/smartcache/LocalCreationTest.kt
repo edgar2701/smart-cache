@@ -18,7 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** Brief, "Pruebas": keys, invalid options and names, and `close()`. */
+/** Keys, invalid options and names, and `close()`. */
 class LocalCreationTest {
     private data class TenantKey(
         val tenant: String,
@@ -287,7 +287,7 @@ class LocalCreationTest {
 
     @Test
     fun `SmartCacheException can be built with only a message`() {
-        // Task 7 repeats this from Java: the one-argument constructor has to exist in the bytecode.
+        // Java needs it too: the one-argument constructor has to exist in the bytecode.
         val constructor = SmartCacheException::class.java.getConstructor(String::class.java)
 
         assertEquals("message", constructor.newInstance("message").message)

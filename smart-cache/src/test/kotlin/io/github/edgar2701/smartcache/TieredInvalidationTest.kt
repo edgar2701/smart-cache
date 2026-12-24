@@ -16,7 +16,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Brief task 5, "Pruebas", con dobles: notices between two instances A and B over one L2 and one in-memory bus.
+ * With test doubles: notices between two instances A and B over one L2 and one in-memory bus.
  * Delivery in the bus is synchronous, so each assertion runs after the notice was handled.
  */
 class TieredInvalidationTest {

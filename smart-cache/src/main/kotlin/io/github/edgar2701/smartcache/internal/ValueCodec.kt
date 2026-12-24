@@ -27,7 +27,7 @@ import kotlin.reflect.KType
 /**
  * Converts values of one type to bytes and back, with no codec written by the user (PLAN §2.1).
  *
- * Task 4 connects it to L2; `local` mode never uses it. A value is never null: the cache does not store nulls.
+ * Only L2 uses it, so `local` mode never does. A value is never null: the cache does not store nulls.
  */
 internal interface ValueCodec<T> {
     /** Encodes [value]. A value that cannot be encoded throws; the message never holds the value. */
