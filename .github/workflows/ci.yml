@@ -60,6 +60,12 @@ jobs:
       # Dos procesos que usan la librería, Valkey real y una API falsa.
       - name: functionalTest
         run: ./gradlew functionalTest
+      # Un proyecto externo usa la librería publicada en un repositorio local, sin firmar, compilado con el Kotlin más
+      # antiguo que admite el README (2.2).
+      - name: proyecto externo con Kotlin 2.2
+        run: |
+          ./gradlew :smart-cache:publishAllPublicationsToReleaseStagingRepository
+          release/consumer-check/run.sh "$(sed -n 's/^smartcache.version=//p' gradle.properties)" build/release/repository 2.2.0
 
   codeql:
     name: codeql
