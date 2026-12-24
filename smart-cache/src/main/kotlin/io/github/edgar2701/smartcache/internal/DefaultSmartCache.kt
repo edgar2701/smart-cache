@@ -247,7 +247,7 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     }
 
     /**
-     * §3's `guardarEnL1(mark)`. Checking the mark and storing are one step under the lock of the mark, so the second check
+     * §3's `storeInL1(mark)`. Checking the mark and storing are one step under the lock of the mark, so the second check
      * of the algorithm, which exists because Caffeine cannot do both at once, is not needed.
      */
     private suspend fun storeInLocal(

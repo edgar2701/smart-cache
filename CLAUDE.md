@@ -1,34 +1,34 @@
-# smart-cache: reglas para agentes
+# smart-cache: rules for agents
 
-`PLAN.md` es la única fuente de verdad: alcance (§1), contrato (§2 y §3), decisiones (§4) y tareas (§5 y §7). Este archivo solo dice cómo trabajar.
+`PLAN.md` is the single source of truth: scope (§1), contract (§2 and §3), decisions (§4) and tasks (§5 and §7). This file only says how to work.
 
-## Alcance
+## Scope
 
-- Haz solo lo que pide la tarea. Lo que §1 deja fuera no se añade, aunque parezca útil.
-- Si el plan se contradice o le falta un dato, elige lo más simple que cumpla §2 y §3, corrige `PLAN.md` en la misma rama y dilo en el resumen. Si cambia el alcance, la API pública o una garantía de §3.3, para y pregunta a Edgar.
-- `PLAN.md` se edita en su sitio: sin versiones, sin documentos paralelos y sin secciones de cambios.
-- El código anterior se consulta con `git show 71f5797:<ruta>`. Es orientación, no contrato.
+- Do only what the task asks. What §1 leaves out is not added, even if it looks useful.
+- If the plan contradicts itself or lacks a datum, choose the simplest thing that satisfies §2 and §3, correct `PLAN.md` in the same branch and say so in the summary. If it changes the scope, the public API or a guarantee of §3.3, stop and ask Edgar.
+- `PLAN.md` is edited in place: no versions, no parallel documents and no change sections.
+- The previous code is consulted with `git show 71f5797:<path>`. It is guidance, not contract.
 
 ## Git
 
-- Una rama por tarea: `t-<número>/<nombre-corto>`. Nunca se trabaja en `main` ni en `develop`.
-- Commits locales sin preguntar, con `git commit -s`, en formato `tipo(ámbito): resumen [Task N]`. Sin líneas de atribución a herramientas ni nombres de modelos.
-- **Solo con permiso de Edgar, cada vez:** `push`, abrir o fusionar un PR, comentar o abrir un *issue* en GitHub y borrar ramas. Una autorización no vale para la siguiente.
-- **Solo Edgar:** publicar (en Maven Central o en otro repositorio), hacer público el repositorio y crear etiquetas. Ningún agente lo hace.
-- Los PR van a `develop`, con *squash*. La única excepción es el PR final `develop` → `main`, con permiso de Edgar (`docs/publicacion.md`).
-- Trabaja en este mismo directorio, sin *worktree*. De `.claude/` solo se versiona `agents/cache-consistency-reviewer.md`.
+- One branch per task: `t-<number>/<short-name>`. Never work on `main` or on `develop`.
+- Local commits without asking, with `git commit -s`, in the format `type(scope): summary [Task N]`. No tool attribution lines and no model names.
+- **Only with Edgar's permission, every time:** `push`, opening or merging a PR, commenting on or opening an *issue* on GitHub and deleting branches. One authorization does not cover the next one.
+- **Only Edgar:** publishing (to Maven Central or to another repository), making the repository public and creating tags. No agent does it.
+- PRs go to `develop`, with *squash*. The only exception is the final PR `develop` → `main`, with Edgar's permission (`docs/publishing.md`).
+- Work in this same directory, without a *worktree*. Of `.claude/`, only `agents/cache-consistency-reviewer.md` is versioned.
 
-## Ciclo de cada tarea
+## Cycle of each task
 
-1. **Escribir.** Un agente implementa: primero las pruebas y verlas fallar, después el código.
-2. **Revisar.** El revisor de la tarea y los especialistas de la tabla, en solo lectura y sin ver las conclusiones de los otros.
-3. **Corregir.** Los hallazgos Critical e Important (en ECC, CRITICAL y HIGH) vuelven a quien implementó, y se revisa de nuevo; los Minor (en ECC, MEDIUM y LOW) no abren rondas. Máximo 5 rondas; las dos últimas, con un agente nuevo y un modelo más capaz.
-4. **Aprobar.** Una tarea se aprueba sin hallazgos Critical ni Important (en ECC, CRITICAL y HIGH). Los Minor no abren rondas: en `PLAN.md` se anotan solo los que afecten a una tarea futura, dentro de esa tarea; el resto se menciona en el resumen. Queda aprobada cuando ningún revisor mantiene un hallazgo Critical o Important y pasan los comandos de abajo. Si tras 5 rondas queda alguno, la tarea **no** está aprobada: para y explícalo.
-5. **Parar.** Resume en español y corto: qué se hizo, pruebas y resultado, decisiones tomadas, hallazgos menores pendientes. No empieces la siguiente tarea hasta que Edgar lo diga.
+1. **Write.** An agent implements: first the tests, and watch them fail, then the code.
+2. **Review.** The task reviewer and the specialists in the table, read-only and without seeing each other's conclusions.
+3. **Fix.** Critical and Important findings (in ECC, CRITICAL and HIGH) go back to whoever implemented, and it is reviewed again; Minor ones (in ECC, MEDIUM and LOW) do not open rounds. At most 5 rounds; the last two, with a new agent and a more capable model.
+4. **Approve.** A task is approved without Critical or Important findings (in ECC, CRITICAL and HIGH). Minor ones do not open rounds: only those that affect a future task are noted in `PLAN.md`, inside that task; the rest are mentioned in the summary. It is approved when no reviewer holds a Critical or Important finding and the commands below pass. If after 5 rounds any remains, the task is **not** approved: stop and explain it.
+5. **Stop.** Summarize in Spanish and briefly: what was done, tests and result, decisions taken, pending minor findings. Do not start the next task until Edgar says so.
 
-| Tarea | Especialistas, además del revisor de la tarea |
+| Task | Specialists, besides the task reviewer |
 |---|---|
-| 1 | Ninguno |
+| 1 | None |
 | 2 | `cache-consistency-reviewer`, `ecc:kotlin-reviewer` |
 | 3 | `ecc:kotlin-reviewer` |
 | 4 | `cache-consistency-reviewer`, `ecc:security-reviewer` |
@@ -36,37 +36,37 @@
 | 6 | `cache-consistency-reviewer`, `ecc:silent-failure-hunter` |
 | 6.1 | `cache-consistency-reviewer`, `ecc:silent-failure-hunter` |
 | 7 | `cache-consistency-reviewer`, `ecc:java-reviewer` |
-| 8 | Ninguno |
+| 8 | None |
 | 9 | `ecc:security-reviewer` |
 | 9.1 | `cache-consistency-reviewer`, `ecc:silent-failure-hunter` |
 
-Si falla la compilación y no es evidente, `ecc:kotlin-build-resolver`. De `ecc:kotlin-reviewer` y `ecc:java-reviewer` se descartan los hallazgos sobre Android, Compose, Spring o Quarkus: esto es una librería JVM.
+If compilation fails and the reason is not obvious, `ecc:kotlin-build-resolver`. From `ecc:kotlin-reviewer` and `ecc:java-reviewer`, findings about Android, Compose, Spring or Quarkus are discarded: this is a JVM library.
 
-Modelos: Sonnet para implementar y revisar; Opus para `cache-consistency-reviewer`, para las rondas 4 y 5 y para implementar las tareas 5 y 6. Indica siempre el modelo al lanzar un agente. Un solo agente escribe a la vez.
+Models: Sonnet to implement and review; Opus for `cache-consistency-reviewer`, for rounds 4 and 5 and to implement tasks 5 and 6. Always state the model when launching an agent. Only one agent writes at a time.
 
-## Comandos
+## Commands
 
 ```bash
 ./gradlew spotlessApply
 ./gradlew build
-./gradlew updateKotlinAbi      # solo si cambió la API pública; revisa el diff del volcado
+./gradlew updateKotlinAbi      # only if the public API changed; review the diff of the dump
 ./gradlew checkKotlinAbi
-./gradlew valkeyTest           # requiere Docker en marcha; sin él falla, no se omite
-./gradlew functionalTest       # requiere Docker en marcha; sin él falla, no se omite
+./gradlew valkeyTest           # requires Docker running; without it, it fails, it is not skipped
+./gradlew functionalTest       # requires Docker running; without it, it fails, it is not skipped
 ./gradlew -p build-logic cleanTest test
 (for f in scripts/check-*.sh scripts/test/*.sh; do bash "$f" || exit 1; done)
 ```
 
-No declares que algo pasa sin haberlo ejecutado en ese estado del código. Una tarea `UP-TO-DATE` no prueba nada.
+Do not declare that something passes without having run it on that state of the code. An `UP-TO-DATE` task proves nothing.
 
-## Código y pruebas
+## Code and tests
 
-- Bytecode de Java 11, API explícita y cabecera `SPDX-License-Identifier: Apache-2.0` en cada fuente. KDoc, README y ejemplos en inglés; el plan y los ADR, en español.
-- Todo lo que no esté en §2 es `internal`. Ningún tipo de GLIDE, Caffeine o kotlinx.serialization aparece en la API pública.
-- Ni logs ni excepciones contienen claves, valores o contraseñas.
-- Una dependencia nueva que no esté en `PLAN.md` se consulta con Edgar.
-- Pruebas de tiempo con `runTest` y un `Ticker` derivado de su planificador. Sin `sleep`, sin `yield()` para sincronizar y sin repetir una prueba hasta que pase.
-- En `runTest`, un `async` hijo que falla hace fallar la prueba aunque se capture en `await()`: usa `runCatching` dentro del `async`.
-- No se debilita ni se borra una prueba para que pase el build.
-- No subas secretos, correos personales ni rutas locales.
-- Ningún agente abre, lee, copia ni modifica `~/.gradle/gradle.properties` ni claves GPG privadas (`~/.gnupg`). Las pruebas de firma usan una clave desechable en un `GNUPGHOME` temporal.
+- Java 11 bytecode, explicit API and the `SPDX-License-Identifier: Apache-2.0` header in each source. Everything versioned is written in English: code, KDoc, README, examples, the plan and the ADRs. Summaries to the maintainer are in Spanish.
+- Everything that is not in §2 is `internal`. No GLIDE, Caffeine or kotlinx.serialization type appears in the public API.
+- Neither logs nor exceptions contain keys, values or passwords.
+- A new dependency that is not in `PLAN.md` is consulted with Edgar.
+- Timing tests with `runTest` and a `Ticker` derived from its scheduler. No `sleep`, no `yield()` to synchronize and no repeating a test until it passes.
+- In `runTest`, a child `async` that fails makes the test fail even if it is caught in `await()`: use `runCatching` inside the `async`.
+- A test is not weakened or deleted so that the build passes.
+- Do not commit secrets, personal email addresses or local paths.
+- No agent opens, reads, copies or modifies `~/.gradle/gradle.properties` or private GPG keys (`~/.gnupg`). Signing tests use a throwaway key in a temporary `GNUPGHOME`.

@@ -194,7 +194,7 @@ internal class GlideConnection internal constructor(
         /**
          * Opens the connection of an instance and checks that Valkey answers: `PING`, and in `tiered` ([receiver]) the
          * subscription to [channel] too. Returns the connection and, when Valkey did not answer, the failure to start
-         * the outage mode with (PLAN §2 "Arranque").
+         * the outage mode with (PLAN §2 "Startup").
          *
          * @throws L2StoreException when Valkey refused the connection (a password or a permission) or, in cluster,
          * when a seed answers but the client cannot connect (for example, a wrong TLS setting).

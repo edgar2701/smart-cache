@@ -159,7 +159,7 @@ public class SmartCaches internal constructor(
     }
 
     /**
-     * §3's "aviso recibido", on a thread of the Valkey client: ignores its own notices, malformed ones and those of a
+     * §3's "notice received", on a thread of the Valkey client: ignores its own notices, malformed ones and those of a
      * cache it does not have; otherwise drops the key in that cache. It never throws and never logs the message.
      */
     private fun onNotice(payload: String) {
