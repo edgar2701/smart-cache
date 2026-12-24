@@ -21,7 +21,7 @@ suspend fun saveUser(
         // It can also come from a write made inside save(), which cut the block short: nothing to keep then.
         if (!completed) throw failure
         // The source is written: do not call save() again. Valkey may keep the old value until ttl.
-        System.getLogger("app").log(System.Logger.Level.WARNING, failure.message)
+        System.getLogger("app").log(System.Logger.Level.WARNING, "Saved, but not invalidated", failure)
     }
     return checkNotNull(saved)
 }

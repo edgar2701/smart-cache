@@ -31,7 +31,7 @@ public final class WriteKeepingResult {
                     // A write made inside save can throw it too, and cuts the block short: nothing to keep then.
                     if (cause instanceof InvalidationFailedException && completed.get()) {
                         // The source is written: do not call save again. Valkey may keep the old value until ttl.
-                        System.getLogger("app").log(System.Logger.Level.WARNING, cause.getMessage());
+                        System.getLogger("app").log(System.Logger.Level.WARNING, "Saved, but not invalidated", cause);
                         return saved.get();
                     }
                     throw new CompletionException(cause);

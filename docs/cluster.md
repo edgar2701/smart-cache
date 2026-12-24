@@ -6,9 +6,7 @@ Pass `withCluster(true)` to `ValkeyConfig`, with the address of any node: see th
 
 ## At startup
 
-`remote` and `tiered` block until Valkey answers or is found not to answer. On a cluster:
-
-- **Cluster:** the library first tries a TCP connection to the addresses of `host`. If none answers, it starts in outage mode. **If any accepts the connection and the client then fails to connect, for whatever reason, it throws.** Examples: a wrong TLS setting, a node that takes more than 30 s to answer, or a proxy or load balancer that accepts connections in front of a cluster that is down.
+`remote` and `tiered` block until Valkey answers or is found not to answer. On a cluster, the library first tries a TCP connection to the addresses of `host`. If none answers, it starts in outage mode. **If any accepts the connection and the client then fails to connect, for whatever reason, it throws.** Examples: a wrong TLS setting, a node that takes more than 30 s to answer, or a proxy or load balancer that accepts connections in front of a cluster that is down.
 
 ## While it runs
 

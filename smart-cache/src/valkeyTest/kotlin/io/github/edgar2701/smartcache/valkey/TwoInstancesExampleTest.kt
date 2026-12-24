@@ -3,12 +3,14 @@ package io.github.edgar2701.smartcache.valkey
 
 import io.github.edgar2701.smartcache.ValkeyConfig
 import io.github.edgar2701.smartcache.examples.checkTwoInstances
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CancellationException
 
 /** The check of a `tiered` cache that the README gives, against a real Valkey: it passes, and it can fail. */
 class TwoInstancesExampleTest {
@@ -46,18 +48,26 @@ class TwoInstancesExampleTest {
             )
             val config: ValkeyConfig = valkey.config().withCredentials("app", password)
 
-            assertThrows(TimeoutCancellationException::class.java) { runBlocking { checkTwoInstances(config, "check") } }
+            assertFailsTheCheck { runBlocking { checkTwoInstances(config, "check") } }
+            // Inside a launch too: a timeout is a cancellation, and there it would end that coroutine and nothing else.
+            assertFailsTheCheck { runBlocking { launch { checkTwoInstances(config, "check") } } }
         }
     }
 
     @Test
     fun `it fails when Valkey does not answer`() {
         StandaloneValkey.start().use { valkey ->
-            // The default of the library: above 2 s an unreachable server can throw at startup instead (PLAN, Task 9.2).
+            // A short requestTimeout only keeps this test short.
             val config = valkey.config(requestTimeout = Duration.ofSeconds(1))
             valkey.stop()
 
-            assertThrows(TimeoutCancellationException::class.java) { runBlocking { checkTwoInstances(config, "check") } }
+            assertFailsTheCheck { runBlocking { checkTwoInstances(config, "check") } }
         }
+    }
+
+    /** `CancellationException` is an `IllegalStateException` too, and it is what the check must not end with. */
+    private fun assertFailsTheCheck(run: () -> Unit) {
+        val failure = assertThrows(IllegalStateException::class.java) { run() }
+        assertFalse(failure is CancellationException, "a cancellation: ${failure.javaClass.name}")
     }
 }

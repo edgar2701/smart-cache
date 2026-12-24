@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.examples
 
+import io.github.edgar2701.smartcache.AppLog
 import io.github.edgar2701.smartcache.CapturingLogger
 import io.github.edgar2701.smartcache.InMemoryBusHub
 import io.github.edgar2701.smartcache.InMemoryL2Store
@@ -10,6 +11,7 @@ import io.github.edgar2701.smartcache.SmartCaches
 import io.github.edgar2701.smartcache.internal.CacheRuntime
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.atomic.AtomicInteger
@@ -43,9 +45,14 @@ class KotlinExamplesTest {
         SmartCaches(CacheRuntime(logger = CapturingLogger()), store, "my-app").use { caches ->
             val users = caches.cache<Long, User>("users", source = { null }) { ttl = 10.minutes }
 
-            val saved = runBlocking { saveUser(users, 42) { User(42, "Ada").also { saves++ } } }
+            val logged =
+                AppLog.during {
+                    val saved = runBlocking { saveUser(users, 42) { User(42, "Ada").also { saves++ } } }
+                    assertEquals(User(42, "Ada"), saved)
+                }
 
-            assertEquals(User(42, "Ada"), saved)
+            // The stack trace and the cause are what tell why Valkey refused: the message alone does not.
+            assertInstanceOf(InvalidationFailedException::class.java, logged.single().thrown)
             assertEquals(1, saves)
             assertThrows<IllegalStateException> { runBlocking { saveUser(users, 42) { error("the source failed") } } }
         }
