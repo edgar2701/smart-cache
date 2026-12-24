@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -118,6 +119,30 @@ internal class GlideConnection internal constructor(
         }
     }
 
+    /**
+     * Withdraws the subscription to [channel], before [close]. Without it GLIDE 2.6.0, once the client is dropped, tries
+     * to subscribe again and writes an `ERROR` to standard output. With Valkey answering it waits until Valkey confirms;
+     * in outage mode GLIDE is only told to stop wanting the channel. It takes no turn and does not wait in line, blocks
+     * for about [UNSUBSCRIBE_WAIT_MILLIS] at most and never throws: a failure only leaves that line of GLIDE.
+     */
+    fun unsubscribe(channel: String) {
+        val current = client ?: return
+        try {
+            val reply =
+                if (limiter.gate.isDown) {
+                    current.unsubscribeLazy(setOf(channel))
+                } else {
+                    current.unsubscribe(setOf(channel), UNSUBSCRIBE_WAIT_MILLIS)
+                }
+            reply.get(UNSUBSCRIBE_WAIT_MILLIS.toLong(), TimeUnit.MILLISECONDS)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (failure: Exception) {
+            // Its message could hold the channel; closing goes on either way.
+            logger.log(System.Logger.Level.DEBUG, "Unsubscribing before closing failed: ${failure.javaClass.simpleName}")
+        }
+    }
+
     fun close() {
         closed = true
         limiter.close()
@@ -125,6 +150,10 @@ internal class GlideConnection internal constructor(
     }
 
     companion object {
+        private const val UNSUBSCRIBE_WAIT_MILLIS = 1_000
+
+        private val logger = System.getLogger(CacheRuntime.LOGGER_NAME)
+
         /**
          * Opens the connection of an instance and checks that Valkey answers: `PING`, and in `tiered` ([receiver]) the
          * subscription to [channel] too. Returns the connection and, when Valkey did not answer, the failure to start

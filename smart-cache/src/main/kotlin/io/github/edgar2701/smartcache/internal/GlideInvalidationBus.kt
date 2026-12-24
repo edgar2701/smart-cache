@@ -21,7 +21,8 @@ import kotlin.time.Duration.Companion.milliseconds
  * [publish] goes through the same client, so GLIDE's `requestTimeout` bounds it. A failure keeps only the class name of
  * GLIDE's error ([L2StoreException.reason]): its message could hold the key.
  *
- * The client belongs to the store: [close] only stops the delivery, and closing the store closes the client.
+ * The client belongs to the store: [close] stops the delivery and withdraws the subscription
+ * ([GlideConnection.unsubscribe]), and closing the store closes the client.
  */
 internal class GlideInvalidationBus internal constructor(
     private val connection: GlideConnection,
@@ -30,6 +31,9 @@ internal class GlideInvalidationBus internal constructor(
     private val receiver: Receiver = checkNotNull(connection.receiver) { "a bus needs a connection with a receiver" }
 
     @Volatile private var subscribed = false
+
+    /** Set before the first `SUBSCRIBE`: GLIDE keeps wanting the channel also when that one fails. */
+    @Volatile private var requested = false
 
     override fun listen(listener: (String) -> Unit) {
         receiver.listener = listener
@@ -48,6 +52,7 @@ internal class GlideInvalidationBus internal constructor(
     override suspend fun subscribe() {
         if (subscribed) return
         val timeoutMillis = connection.requestTimeoutMillis
+        requested = true
         try {
             withTimeout(timeoutMillis.toLong().milliseconds + SUBSCRIBE_MARGIN) {
                 connection.call { it.subscribe(setOf(channel), timeoutMillis) }
@@ -60,6 +65,7 @@ internal class GlideInvalidationBus internal constructor(
 
     override suspend fun close() {
         receiver.listener = null
+        if (requested) connection.unsubscribe(channel)
     }
 
     /**
