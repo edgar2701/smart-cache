@@ -19,7 +19,7 @@ class GlideConfigurationTest {
 
     @Test
     fun `standalone by default, with TLS on, 1 s of request timeout and the address`() {
-        val configuration = GlideL2Store.configurationOf(ValkeyConfig("valkey.internal", port = 6390))
+        val configuration = GlideL2Store.configurationOf(ValkeyConfig.host("valkey.internal").withPort(6390))
 
         assertTrue(configuration is GlideClientConfiguration, "standalone: $configuration")
         assertTrue(configuration.isUseTLS)
@@ -34,14 +34,12 @@ class GlideConfigurationTest {
     fun `cluster, without TLS, with credentials and a request timeout`() {
         val configuration =
             GlideL2Store.configurationOf(
-                ValkeyConfig(
-                    "valkey.internal",
-                    username = "svc",
-                    password = CREDENTIAL,
-                    tls = false,
-                    cluster = true,
-                    requestTimeout = Duration.ofMillis(250),
-                ),
+                ValkeyConfig
+                    .host("valkey.internal")
+                    .withCredentials("svc", CREDENTIAL)
+                    .withTls(false)
+                    .withCluster(true)
+                    .withRequestTimeout(Duration.ofMillis(250)),
             )
 
         assertTrue(configuration is GlideClusterClientConfiguration, "cluster: $configuration")
@@ -54,20 +52,20 @@ class GlideConfigurationTest {
 
     @Test
     fun `standalone connects lazily, so that a first PING tells a down server from a refused password, and cluster does not`() {
-        assertTrue(GlideL2Store.configurationOf(ValkeyConfig("h")).isLazyConnect)
-        assertFalse(GlideL2Store.configurationOf(ValkeyConfig("h", cluster = true)).isLazyConnect)
+        assertTrue(GlideL2Store.configurationOf(ValkeyConfig.host("h")).isLazyConnect)
+        assertFalse(GlideL2Store.configurationOf(ValkeyConfig.host("h").withCluster(true)).isLazyConnect)
     }
 
     @Test
     fun `a huge requestTimeout is capped at Int MAX_VALUE milliseconds instead of overflowing`() {
-        val configuration = GlideL2Store.configurationOf(ValkeyConfig("h", requestTimeout = Duration.ofSeconds(Long.MAX_VALUE)))
+        val configuration = GlideL2Store.configurationOf(ValkeyConfig.host("h").withRequestTimeout(Duration.ofSeconds(Long.MAX_VALUE)))
 
         assertEquals(Int.MAX_VALUE, configuration.requestTimeout)
     }
 
     @Test
     fun `a password without a username gives credentials with the password only`() {
-        val configuration = GlideL2Store.configurationOf(ValkeyConfig("h", password = CREDENTIAL))
+        val configuration = GlideL2Store.configurationOf(ValkeyConfig.host("h").withPassword(CREDENTIAL))
 
         assertEquals(CREDENTIAL, configuration.credentials.password)
         assertEquals(null, configuration.credentials.username)

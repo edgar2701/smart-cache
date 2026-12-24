@@ -282,7 +282,13 @@ class RemoteModePasswordTest {
             val text = chain.joinToString("\n") { "${it.javaClass.name}: ${it.message}" + it.stackTrace.joinToString("\n", "\n") }
             assertFalse(text.contains(wrong), "the wrong password is in the exception")
             assertFalse(text.contains(right), "the right password is in the exception")
-            assertFalse(ValkeyConfig("h", password = wrong).toString().contains(wrong))
+            assertFalse(
+                ValkeyConfig
+                    .host("h")
+                    .withPassword(wrong)
+                    .toString()
+                    .contains(wrong),
+            )
 
             val caches = SmartCaches.remote(valkey.config(password = right), "app")
             try {
@@ -298,7 +304,12 @@ class RemoteModePasswordTest {
     fun `TLS is on unless tls is false so a TLS client against a plain server never connects and starts in outage mode`() {
         StandaloneValkey.start().use { valkey ->
             val plain = valkey.config()
-            val tlsConfig = ValkeyConfig("127.0.0.1", plain.port, tls = true, requestTimeout = java.time.Duration.ofSeconds(1))
+            val tlsConfig =
+                ValkeyConfig
+                    .host("127.0.0.1")
+                    .withPort(plain.port)
+                    .withTls(true)
+                    .withRequestTimeout(java.time.Duration.ofSeconds(1))
             val logger = LinesLogger()
 
             val caches =

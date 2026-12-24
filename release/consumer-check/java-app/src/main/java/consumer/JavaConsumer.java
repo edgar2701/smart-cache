@@ -73,7 +73,9 @@ public final class JavaConsumer {
         }
 
         ValkeyConfig config =
-                new ValkeyConfig("127.0.0.1", Integer.parseInt(System.getenv("VALKEY_PORT")), null, null, false);
+                ValkeyConfig.host("127.0.0.1")
+                        .withPort(Integer.parseInt(System.getenv("VALKEY_PORT")))
+                        .withTls(false);
 
         String remotePrefix = "consumer-java-remote-" + UUID.randomUUID();
         try (SmartCachesAsync first = SmartCaches.remote(config, remotePrefix).asAsync();

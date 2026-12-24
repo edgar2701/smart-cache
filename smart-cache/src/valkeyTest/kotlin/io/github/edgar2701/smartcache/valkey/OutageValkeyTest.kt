@@ -205,7 +205,13 @@ class OutageValkeyTest {
     @Test
     fun `a wrong TLS setting on a cluster throws, because a seed answers by TCP`() {
         ClusterValkey.start().use { cluster ->
-            val tls = ValkeyConfig("127.0.0.1", cluster.port, tls = true, cluster = true, requestTimeout = java.time.Duration.ofSeconds(1))
+            val tls =
+                ValkeyConfig
+                    .host("127.0.0.1")
+                    .withPort(cluster.port)
+                    .withTls(true)
+                    .withCluster(true)
+                    .withRequestTimeout(java.time.Duration.ofSeconds(1))
             assertThrows<SmartCacheException> { SmartCaches.remote(tls, "app") }
         }
     }
@@ -220,18 +226,16 @@ class OutageValkeyTest {
             val base = valkey.config()
 
             fun user(name: String) =
-                ValkeyConfig(
-                    "127.0.0.1",
-                    base.port,
-                    username = name,
-                    password = userCredential,
-                    tls = false,
-                    requestTimeout = java.time.Duration.ofSeconds(1),
-                )
+                ValkeyConfig
+                    .host("127.0.0.1")
+                    .withPort(base.port)
+                    .withCredentials(name, userCredential)
+                    .withTls(false)
+                    .withRequestTimeout(java.time.Duration.ofSeconds(1))
 
             assertThrows<SmartCacheException> { SmartCaches.remote(user("noinfo"), "app") }
             assertThrows<SmartCacheException> {
-                SmartCaches.remote(ValkeyConfig("127.0.0.1", base.port, tls = false), "app")
+                SmartCaches.remote(ValkeyConfig.host("127.0.0.1").withPort(base.port).withTls(false), "app")
             }
 
             val remote = SmartCaches.remote(user("nosub"), "app")

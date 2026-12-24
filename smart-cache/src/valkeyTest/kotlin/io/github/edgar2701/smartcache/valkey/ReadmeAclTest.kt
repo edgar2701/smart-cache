@@ -43,7 +43,12 @@ class ReadmeAclTest {
     private fun ValkeyFixture.userConfig(
         name: String,
         cluster: Boolean,
-    ) = ValkeyConfig("127.0.0.1", config().port, username = name, password = credential, tls = false, cluster = cluster)
+    ) = ValkeyConfig
+        .host("127.0.0.1")
+        .withPort(config().port)
+        .withCredentials(name, credential)
+        .withTls(false)
+        .withCluster(cluster)
 
     /** `put` and `invalidate` throw if Valkey refuses an order, and a refused subscription leaves the instance down. */
     private fun exercise(caches: SmartCaches) {

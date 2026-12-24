@@ -22,7 +22,12 @@ class RemoteConnectTest {
     private fun freePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
 
     private fun config(cluster: Boolean = false) =
-        ValkeyConfig("127.0.0.1", port = freePort(), password = CREDENTIAL, tls = false, cluster = cluster)
+        ValkeyConfig
+            .host("127.0.0.1")
+            .withPort(freePort())
+            .withPassword(CREDENTIAL)
+            .withTls(false)
+            .withCluster(cluster)
 
     private fun check(open: (CacheRuntime) -> SmartCaches) {
         val logger = CapturingLogger()

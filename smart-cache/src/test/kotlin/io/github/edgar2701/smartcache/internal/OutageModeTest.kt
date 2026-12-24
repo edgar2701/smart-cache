@@ -46,7 +46,7 @@ class OutageModeTest {
             val seeds =
                 SeedCheck({ listOf(InetSocketAddress.createUnresolved("seed", 1)) }, { true }, StandardTestDispatcher(testScheduler))
             val connection =
-                GlideConnection(ValkeyConfig("seed", cluster = true), null, seeds, null) {
+                GlideConnection(ValkeyConfig.host("seed").withCluster(true), null, seeds, null) {
                     throw L2StoreException("ClosingException", unavailable = false)
                 }
 
@@ -62,7 +62,7 @@ class OutageModeTest {
             val seeds =
                 SeedCheck({ listOf(InetSocketAddress.createUnresolved("seed", 1)) }, { false }, StandardTestDispatcher(testScheduler))
             val connection =
-                GlideConnection(ValkeyConfig("seed", cluster = true), null, seeds, null) {
+                GlideConnection(ValkeyConfig.host("seed").withCluster(true), null, seeds, null) {
                     created++
                     throw AssertionError("must not connect")
                 }

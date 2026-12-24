@@ -149,7 +149,7 @@ class RemoteCreationTest {
 
     @Test
     fun `remote rejects a prefix that does not match the pattern before connecting`() {
-        val config = ValkeyConfig("127.0.0.1", port = 1, tls = false)
+        val config = ValkeyConfig.host("127.0.0.1").withPort(1).withTls(false)
         for (prefix in listOf("", "a b", "a:b", "{app}", "x".repeat(65), "ñ")) {
             assertThrows<IllegalArgumentException>("prefix '$prefix'") { SmartCaches.remote(config, prefix) }
         }

@@ -22,7 +22,15 @@ internal object WrongPasswordProbe {
         val (host, port, password) = args
         println("PROBE-START")
         try {
-            SmartCaches.remote(ValkeyConfig(host, port.toInt(), password = password, tls = false), "app").close()
+            SmartCaches
+                .remote(
+                    ValkeyConfig
+                        .host(host)
+                        .withPort(port.toInt())
+                        .withPassword(password)
+                        .withTls(false),
+                    "app",
+                ).close()
             println("PROBE-UNEXPECTED-CONNECTED")
         } catch (failure: SmartCacheException) {
             println("PROBE-CONNECT-FAILED")

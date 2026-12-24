@@ -4,60 +4,104 @@ package io.github.edgar2701.smartcache
 import java.time.Duration
 
 /**
- * How to reach Valkey, for [SmartCaches.remote] and [SmartCaches.tiered].
+ * How to reach Valkey, for [SmartCaches.remote] and [SmartCaches.tiered]. Immutable: each `with...` returns a new
+ * instance. Start with [host]; what is not set keeps its default: port 6379, no username, no password, TLS on, a single
+ * server and a request timeout of 1 s.
+ *
+ * ```java
+ * ValkeyConfig.host("valkey.internal").withPassword(password)
+ * ```
+ *
+ * A username is only set together with a password, with [withCredentials]. An invalid value is rejected, with
+ * `IllegalArgumentException`, by the call that sets it.
  *
  * It is a plain class and not a `data class` on purpose: the generated `toString`, `copy` and `componentN` of a data
- * class would expose [password]. [toString] shows `password=***` when one is set and nothing else about it.
- *
- * TLS is on unless you pass `tls = false`; do that only for a server on a trusted local network.
- *
- * @param host the host name or address. Not blank.
- * @param port 1 to 65535.
- * @param username for servers with ACL users; `null` for the default user. It needs a [password]: a username without one
- * is rejected with [IllegalArgumentException].
- * @param password the password, or `null`. It is never logged, never part of an exception and never part of [toString].
- * @param tls whether to connect over TLS.
- * @param cluster `true` for a Valkey Cluster: [host] and [port] are the address of any node, the rest is discovered.
- * @param requestTimeout how long a command may take before it fails. Greater than zero; a value above
- * `Integer.MAX_VALUE` milliseconds (about 24.8 days) is capped to that, the most the Valkey client accepts. It also bounds
- * the wait of each operation when Valkey does not answer, before the outage mode starts.
+ * class would expose the password. [toString] shows `password=***` when one is set and nothing else about it.
  */
-public class ValkeyConfig
-    @JvmOverloads
-    constructor(
-        host: String,
-        port: Int = 6379,
-        username: String? = null,
-        password: String? = null,
-        tls: Boolean = true,
-        cluster: Boolean = false,
-        requestTimeout: Duration = Duration.ofSeconds(1),
-    ) {
-        internal val host: String = host
-        internal val port: Int = port
-        internal val username: String? = username
-        internal val password: String? = password
-        internal val tls: Boolean = tls
-        internal val cluster: Boolean = cluster
-        internal val requestTimeout: Duration = requestTimeout
-
-        /** [requestTimeout] in milliseconds, at least 1 and at most `Int.MAX_VALUE`: never unbounded, never an overflow. */
-        internal val requestTimeoutMillis: Int =
-            if (requestTimeout > Duration.ofMillis(Int.MAX_VALUE.toLong())) {
-                Int.MAX_VALUE
-            } else {
-                requestTimeout.toMillis().coerceAtLeast(1).toInt()
-            }
-
-        init {
-            require(host.isNotBlank()) { "host must not be blank" }
-            require(username == null || password != null) { "username needs a password" }
-            require(port in 1..65535) { "port must be between 1 and 65535" }
-            require(!requestTimeout.isZero && !requestTimeout.isNegative) { "requestTimeout must be greater than zero" }
+public class ValkeyConfig private constructor(
+    internal val host: String,
+    internal val port: Int,
+    internal val username: String?,
+    internal val password: String?,
+    internal val tls: Boolean,
+    internal val cluster: Boolean,
+    internal val requestTimeout: Duration,
+) {
+    /** [requestTimeout] in milliseconds, at least 1 and at most `Int.MAX_VALUE`: never unbounded, never an overflow. */
+    internal val requestTimeoutMillis: Int =
+        if (requestTimeout > Duration.ofMillis(Int.MAX_VALUE.toLong())) {
+            Int.MAX_VALUE
+        } else {
+            requestTimeout.toMillis().coerceAtLeast(1).toInt()
         }
 
-        /** The settings, with the password as `***`. */
-        override fun toString(): String =
-            "ValkeyConfig(host=$host, port=$port, username=$username, password=${if (password != null) "***" else "null"}, " +
-                "tls=$tls, cluster=$cluster, requestTimeout=$requestTimeout)"
+    init {
+        require(host.isNotBlank()) { "host must not be blank" }
+        require(port in 1..65535) { "port must be between 1 and 65535" }
+        require(!requestTimeout.isZero && !requestTimeout.isNegative) { "requestTimeout must be greater than zero" }
     }
+
+    /** A copy with the port set, 1 to 65535. */
+    public fun withPort(port: Int): ValkeyConfig = copy(port = port)
+
+    /**
+     * A copy with the password set. It does not touch the username: after [withCredentials] it replaces the password of
+     * that user; otherwise it is the password of the default user. The password is never logged, never part of an
+     * exception and never part of [toString].
+     */
+    public fun withPassword(password: String): ValkeyConfig = copy(password = password)
+
+    /** A copy with the username and password of an ACL user. Both replace whatever was set before. */
+    public fun withCredentials(
+        username: String,
+        password: String,
+    ): ValkeyConfig = copy(username = username, password = password)
+
+    /**
+     * A copy that connects over TLS or not. It is on by default; turn it off only for a server on a trusted local
+     * network.
+     */
+    public fun withTls(tls: Boolean): ValkeyConfig = copy(tls = tls)
+
+    /**
+     * A copy for a Valkey Cluster (`true`) or a single server. In a cluster, the host and port are the address of any
+     * node; the rest is discovered.
+     */
+    public fun withCluster(cluster: Boolean): ValkeyConfig = copy(cluster = cluster)
+
+    /**
+     * A copy with how long a command may take before it fails. Greater than zero; a value above `Integer.MAX_VALUE`
+     * milliseconds (about 24.8 days) is capped to that, the most the Valkey client accepts. It also bounds the wait of
+     * each operation when Valkey does not answer, before the outage mode starts.
+     */
+    public fun withRequestTimeout(requestTimeout: Duration): ValkeyConfig = copy(requestTimeout = requestTimeout)
+
+    private fun copy(
+        port: Int = this.port,
+        username: String? = this.username,
+        password: String? = this.password,
+        tls: Boolean = this.tls,
+        cluster: Boolean = this.cluster,
+        requestTimeout: Duration = this.requestTimeout,
+    ): ValkeyConfig = ValkeyConfig(host, port, username, password, tls, cluster, requestTimeout)
+
+    /** The settings, with the password as `***`. */
+    override fun toString(): String =
+        "ValkeyConfig(host=$host, port=$port, username=$username, password=${if (password != null) "***" else "null"}, " +
+            "tls=$tls, cluster=$cluster, requestTimeout=$requestTimeout)"
+
+    public companion object {
+        /** A configuration for the server at [host], a name or an address, not blank, with the defaults. */
+        @JvmStatic
+        public fun host(host: String): ValkeyConfig =
+            ValkeyConfig(
+                host = host,
+                port = 6379,
+                username = null,
+                password = null,
+                tls = true,
+                cluster = false,
+                requestTimeout = Duration.ofSeconds(1),
+            )
+    }
+}
