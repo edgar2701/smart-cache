@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache.internal
+
+import com.github.benmanes.caffeine.cache.Ticker
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import java.util.concurrent.Executor
+import java.util.concurrent.ForkJoinPool
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * What a [io.github.edgar2701.smartcache.SmartCaches] needs from its surroundings. Tests replace all of it:
+ * the [ticker] and the [dispatcher] come from `runTest`'s scheduler, the [executor] of Caffeine runs inline so that
+ * eviction is observable, and [checkpoints] let a test stop a load at each step of the algorithm.
+ *
+ * [logger] receives the warnings of the library; it never gets keys, values or passwords.
+ *
+ * [timerDispatcher] runs the `loadTimeout` deadlines. It must not be the [dispatcher] of the loads: a source that blocks
+ * its thread can occupy every thread of that one, and the deadline that releases its waiters would never run. When
+ * it is not given, the runtime creates one daemon thread, shared by all the caches of the `SmartCaches`, and owns it
+ * until [shutdownTimer].
+ */
+internal class CacheRuntime(
+    val ticker: Ticker = Ticker.systemTicker(),
+    val dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    val executor: Executor = ForkJoinPool.commonPool(),
+    val checkpoints: Checkpoints = Checkpoints.NONE,
+    timerDispatcher: CoroutineDispatcher? = null,
+    val logger: System.Logger = System.getLogger(LOGGER_NAME),
+    /** The most that `close()` waits, in real time, to send what is under way to Valkey. */
+    val closeWait: Duration = 5.seconds,
+) {
+    private val timerThreadRef = AtomicReference<Thread?>()
+    private val ownedTimer: ScheduledThreadPoolExecutor? = if (timerDispatcher == null) newTimerThread(timerThreadRef) else null
+
+    val timerDispatcher: CoroutineDispatcher =
+        timerDispatcher ?: ownedTimer!!.asCoroutineDispatcher()
+
+    /** Tasks waiting in the owned timer's queue, cancelled ones included. Used by tests; 0 for an injected timer. */
+    fun timerQueueSize(): Int = ownedTimer?.queue?.size ?: 0
+
+    /** Test probe: the `smart-cache-timer` thread of this runtime, once it exists. */
+    fun timerThread(): Thread? = timerThreadRef.get()
+
+    /** Stops the timer thread if this runtime created it. Call it after the caches are closed. */
+    fun shutdownTimer() {
+        ownedTimer?.shutdownNow()
+    }
+
+    internal companion object {
+        const val LOGGER_NAME = "io.github.edgar2701.smartcache"
+
+        fun newTimerThread(created: AtomicReference<Thread?>): ScheduledThreadPoolExecutor =
+            ScheduledThreadPoolExecutor(1) { task ->
+                Thread(task, "smart-cache-timer").apply {
+                    isDaemon = true
+                    created.set(this)
+                }
+            }.apply {
+                // A load that finishes cancels its timer: the cancelled task must leave the queue at once and not stay
+                // there, holding the flight, until its deadline. It has to be a ScheduledThreadPoolExecutor itself:
+                // kotlinx.coroutines does not set this policy on the wrapper that `Executors` returns.
+                removeOnCancelPolicy = true
+                executeExistingDelayedTasksAfterShutdownPolicy = false
+            }
+    }
+}
+
+/** Test hooks at the steps of `get` and `invalidate`. All of them do nothing by default. */
+internal class Checkpoints(
+    /** In `get`, when it joins a load already in flight, before waiting for it. Not called by the `get` that starts it. */
+    val afterJoin: (key: String) -> Unit = {},
+    /** In the load, right after reading the mark. */
+    val afterMark: suspend (key: String) -> Unit = {},
+    /** In the load, right after the source returned a value. */
+    val afterSource: suspend (key: String) -> Unit = {},
+    /**
+     * In `local`, in `guardarEnL1`, after the first mark check and before storing. In `remote` and `tiered`, after the
+     * mark check of a load and before its SET in L2.
+     */
+    val beforeStore: suspend (key: String) -> Unit = {},
+    /** In `tiered`, in `guardarEnL1`, after the first mark check and before the lock. */
+    val beforeLocalStore: suspend (key: String) -> Unit = {},
+    /**
+     * In `local` and `tiered`, in `guardarEnL1`, after storing and after the lock of the mark is released. In `remote`,
+     * which has no L1, after the SET of a load.
+     */
+    val afterStore: suspend (key: String) -> Unit = {},
+    /**
+     * In `guardarEnL1`, inside the lock of the mark, after the check and before the store. Not `suspend`: nothing may
+     * suspend while the lock is held. A test blocks here with a latch to hold the lock from a real thread.
+     */
+    val insideStore: (key: String) -> Unit = {},
+    /** In `invalidate`, before `drop`. A test can make it throw to simulate a failing invalidation. */
+    val beforeInvalidate: suspend (key: String) -> Unit = {},
+    /** In the load of `remote` and `tiered`, right after its SET in L2 returned (written or not), in both modes. */
+    val afterL2Set: suspend (key: String) -> Unit = {},
+    /**
+     * In `put` and `invalidate` during an outage, after reading that the instance is down (without the lock) and before
+     * noting the key as pending under the lock.
+     */
+    val beforeNotePending: suspend (key: String) -> Unit = {},
+    /** In the recovery of the outage mode (§3.2), right before each step. */
+    val beforeRecoveryStep: suspend (step: RecoveryStep) -> Unit = {},
+) {
+    companion object {
+        val NONE = Checkpoints()
+    }
+}

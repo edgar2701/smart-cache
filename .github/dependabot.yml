@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Actualizaciones de dependencias: acciones de GitHub y Gradle.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+  - package-ecosystem: gradle
+    directory: "/"
+    schedule:
+      interval: weekly

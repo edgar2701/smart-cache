@@ -10,4 +10,19 @@ build/
 .env
 .env.*
 local.properties
-spikes/build/
+
+# Caché del compilador de Kotlin (sesiones y errores), local de cada máquina
+.kotlin/
+
+# CodeGraph: índice local de la máquina, no se versiona
+.codegraph/
+
+# Claude Code: configuración y artefactos locales, no se versionan,
+# salvo el revisor de consistencia que CLAUDE.md usa
+.claude/*
+!.claude/agents/
+.claude/agents/*
+!.claude/agents/cache-consistency-reviewer.md
+
+# Copias locales de referencias externas (artículos, documentación de terceros), no se versionan
+docs/referencias/

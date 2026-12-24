@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache.internal
+
+import glide.api.BaseClient
+import glide.api.GlideClient
+import glide.api.GlideClusterClient
+import glide.api.models.GlideString
+import glide.api.models.GlideString.gs
+import glide.api.models.commands.SetOptions
+import glide.api.models.configuration.BaseClientConfiguration
+import glide.api.models.configuration.BaseSubscriptionConfiguration
+import glide.api.models.configuration.ClusterSubscriptionConfiguration
+import glide.api.models.configuration.GlideClientConfiguration
+import glide.api.models.configuration.GlideClusterClientConfiguration
+import glide.api.models.configuration.NodeAddress
+import glide.api.models.configuration.ServerCredentials
+import glide.api.models.configuration.StandaloneSubscriptionConfiguration
+import io.github.edgar2701.smartcache.ValkeyConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeoutException
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
+
+/**
+ * The one GLIDE client of a `remote` or `tiered` instance, shared by its [GlideL2Store] and its [GlideInvalidationBus].
+ *
+ * A standalone client connects lazily: it is created at once, also with Valkey down, and the first command tells a
+ * server that does not answer (`TimeoutException`) from a refused password (`RequestException`). A cluster client
+ * connects at creation, so it exists only once a seed answered by TCP ([SeedCheck]); when the cluster was down at
+ * startup there is no client, and [ensureClient] creates it when the probe of the outage mode finds a seed.
+ *
+ * Every failure keeps only the simple class name of GLIDE's error ([L2StoreException.reason]), classified by type
+ * ([classifyGlideError]): GLIDE messages can hold keys, values or the password.
+ */
+internal class GlideConnection internal constructor(
+    private val config: ValkeyConfig,
+    /** The subscription callback, only in `tiered`. */
+    val receiver: GlideInvalidationBus.Receiver?,
+    private val seeds: SeedCheck,
+    initial: BaseClient?,
+    /** Every request of the client goes through it. */
+    val limiter: RequestLimiter = RequestLimiter(),
+    /** Creates the cluster client on recovery; tests replace it. */
+    private val connector: () -> BaseClient = { GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver) },
+) {
+    @Volatile private var client: BaseClient? = initial
+
+    @Volatile private var closed = false
+    private val creating = Mutex()
+
+    val cluster: Boolean get() = config.cluster
+
+    val requestTimeoutMillis: Int get() = config.requestTimeoutMillis
+
+    /**
+     * Runs [request] on the client, in its turn ([RequestLimiter]), and classifies its failure; without a client, Valkey
+     * has not answered yet. Cancelling the caller ends its wait, not the request, which is sent all the same.
+     */
+    suspend fun <T> call(
+        writes: String? = null,
+        request: (BaseClient) -> CompletableFuture<T>,
+    ): T {
+        val current = client ?: throw L2StoreException("ConnectionException", unavailable = true)
+        val reply =
+            try {
+                limiter.send(writes) { request(current) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (notSent: L2StoreException) {
+                throw notSent
+            } catch (failure: Exception) {
+                // GLIDE can also fail before it returns a future, for example on a closed client.
+                throw classifyGlideError(failure, cluster, seeds::anyAnswers)
+            }
+        return try {
+            awaitGlide(reply, cluster, seeds::anyAnswers)
+        } catch (failure: L2StoreException) {
+            // What GLIDE says of a request that `close()` cut short is not a refusal of Valkey.
+            if (closed) throw L2StoreException(failure.reason, unavailable = true)
+            throw failure
+        }
+    }
+
+    /** Sends `PING`. */
+    suspend fun ping() {
+        call { current ->
+            when (current) {
+                is GlideClusterClient -> current.ping()
+                is GlideClient -> current.ping()
+                else -> throw IllegalStateException("unknown client")
+            }
+        }
+    }
+
+    /**
+     * Creates the cluster client that could not be created at startup, once a seed answers by TCP. Throws an
+     * unavailable [L2StoreException] while no seed answers, and the refusal of [connector] (never turned into
+     * "unavailable") when a seed answers but the client cannot connect: the probe logs it and keeps trying.
+     */
+    suspend fun ensureClient() {
+        if (client != null) return
+        creating.withLock {
+            if (client != null || closed) return
+            if (!seeds.anyAnswers()) throw L2StoreException("ConnectException", unavailable = true)
+            // A refusal stays a refusal (a wrong password or TLS setting): the probe logs it and keeps trying.
+            val created = withContext(Dispatchers.IO) { connector() }
+            if (closed) {
+                created.close()
+                return
+            }
+            client = created
+        }
+    }
+
+    fun close() {
+        closed = true
+        limiter.close()
+        client?.close()
+    }
+
+    companion object {
+        /**
+         * Opens the connection of an instance and checks that Valkey answers: `PING`, and in `tiered` ([receiver]) the
+         * subscription to [channel] too. Returns the connection and, when Valkey did not answer, the failure to start
+         * the outage mode with (PLAN §2 "Arranque").
+         *
+         * @throws L2StoreException when Valkey refused the connection (a password or a permission) or, in cluster,
+         * when a seed answers but the client cannot connect (for example, a wrong TLS setting).
+         */
+        fun open(
+            config: ValkeyConfig,
+            channel: String?,
+            logger: System.Logger,
+        ): Opened {
+            val receiver = channel?.let { GlideInvalidationBus.Receiver(logger) }
+            val seeds = SeedCheck.of(config)
+            val client =
+                if (config.cluster && !runBlocking { seeds.anyAnswers() }) {
+                    null
+                } else {
+                    GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver)
+                }
+            val connection = GlideConnection(config, receiver, seeds, client)
+            val store = GlideL2Store(connection)
+            val bus = channel?.let { GlideInvalidationBus(connection, it) }
+            if (client == null) return Opened(store, bus, L2StoreException("ConnectException", unavailable = true))
+            val down =
+                try {
+                    runBlocking {
+                        store.probe()
+                        bus?.subscribe()
+                    }
+                    null
+                } catch (failure: L2StoreException) {
+                    if (!failure.unavailable) {
+                        connection.close()
+                        throw failure
+                    }
+                    failure
+                }
+            return Opened(store, bus, down)
+        }
+    }
+
+    /** What [open] returns. [down] is set when Valkey did not answer: the instance starts in outage mode. */
+    class Opened(
+        val store: GlideL2Store,
+        val bus: GlideInvalidationBus?,
+        val down: L2StoreException?,
+    )
+}
+
+/** [L2Store] over the client of a [GlideConnection], standalone or cluster. */
+internal class GlideL2Store internal constructor(
+    internal val connection: GlideConnection,
+) : L2Store {
+    override suspend fun get(key: String): ByteArray? = connection.call { it.get(gs(key)) }?.bytes
+
+    override suspend fun set(
+        key: String,
+        value: ByteArray,
+        ttl: Duration,
+        onlyIfAbsent: Boolean,
+    ): Boolean {
+        val options =
+            SetOptions
+                .builder()
+                .expiry(SetOptions.Expiry.Milliseconds(ttl.inWholeMilliseconds.coerceAtLeast(1)))
+                .apply { if (onlyIfAbsent) conditionalSetOnlyIfNotExist() }
+                .build()
+        // `SET ... NX PX` answers OK when it wrote and null when the key already held a value (§5.1).
+        // A SET NX writes nothing over a value: it need not wait behind the writes of its key (§3.3 covers it).
+        val writes = key.takeUnless { onlyIfAbsent }
+        return connection.call(writes) { it.set(gs(key), gs(value), options) } != null
+    }
+
+    override suspend fun delete(key: String) {
+        connection.call(key) { it.del(arrayOf<GlideString>(gs(key))) }
+    }
+
+    override fun follow(gate: OutageGate) {
+        connection.limiter.gate = gate
+    }
+
+    /** Creates the cluster client if it could not be created yet, then `PING`. */
+    override suspend fun probe() {
+        connection.ensureClient()
+        connection.ping()
+    }
+
+    override suspend fun close() {
+        try {
+            connection.close()
+        } catch (failure: Exception) {
+            throw L2StoreException(failure.javaClass.simpleName, unavailable = false)
+        }
+    }
+
+    companion object {
+        val CONNECT_TIMEOUT: java.time.Duration = java.time.Duration.ofSeconds(30)
+
+        /**
+         * The GLIDE configuration for [config]: a cluster client if `cluster`, TLS unless `tls = false`, the limit of
+         * requests in flight ([RequestLimiter]), and a lazy
+         * connection in standalone (see [GlideConnection]). With [onMessage] the client gets a subscription
+         * configuration with that callback and no channel yet: [GlideInvalidationBus] subscribes afterwards and waits
+         * for the confirmation.
+         */
+        fun configurationOf(
+            config: ValkeyConfig,
+            onMessage: BaseSubscriptionConfiguration.MessageCallback? = null,
+        ): BaseClientConfiguration {
+            val address =
+                NodeAddress
+                    .builder()
+                    .host(config.host)
+                    .port(config.port)
+                    .build()
+            val credentials =
+                config.password?.let { password ->
+                    ServerCredentials
+                        .builder()
+                        .password(password)
+                        .apply { config.username?.let { username(it) } }
+                        .build()
+                }
+            return if (config.cluster) {
+                GlideClusterClientConfiguration
+                    .builder()
+                    .address(address)
+                    .useTLS(config.tls)
+                    .requestTimeout(config.requestTimeoutMillis)
+                    .inflightRequestsLimit(RequestLimiter.GLIDE_LIMIT)
+                    .credentials(credentials)
+                    .apply {
+                        onMessage?.let { subscriptionConfiguration(ClusterSubscriptionConfiguration.builder().callback(it).build()) }
+                    }.build()
+            } else {
+                GlideClientConfiguration
+                    .builder()
+                    .address(address)
+                    .useTLS(config.tls)
+                    .requestTimeout(config.requestTimeoutMillis)
+                    .inflightRequestsLimit(RequestLimiter.GLIDE_LIMIT)
+                    .credentials(credentials)
+                    .lazyConnect(true)
+                    .apply {
+                        onMessage?.let { subscriptionConfiguration(StandaloneSubscriptionConfiguration.builder().callback(it).build()) }
+                    }.build()
+            }
+        }
+
+        /**
+         * A store whose Valkey answered, for the tests against a real server: unlike `remote`, it throws when Valkey
+         * does not answer instead of starting in outage mode.
+         *
+         * @throws L2StoreException when it cannot connect; it holds the simple class name of the error and nothing else.
+         */
+        fun connect(config: ValkeyConfig): GlideL2Store {
+            val opened = GlideConnection.open(config, null, System.getLogger(CacheRuntime.LOGGER_NAME))
+            opened.down?.let { down ->
+                opened.store.connection.close()
+                throw down
+            }
+            return opened.store
+        }
+
+        /**
+         * Creates the bare client, with the callback [onMessage] when it is given, and waits up to [connectTimeout]
+         * (a standalone client is lazy and returns at once). A client that connects after the deadline is closed.
+         *
+         * @throws L2StoreException, never unavailable, when it cannot be created.
+         */
+        fun connectClient(
+            config: ValkeyConfig,
+            connectTimeout: java.time.Duration,
+            onMessage: BaseSubscriptionConfiguration.MessageCallback?,
+        ): BaseClient {
+            val future: CompletableFuture<out BaseClient> =
+                try {
+                    when (val configuration = configurationOf(config, onMessage)) {
+                        is GlideClusterClientConfiguration -> GlideClusterClient.createClient(configuration)
+                        else -> GlideClient.createClient(configuration as GlideClientConfiguration)
+                    }
+                } catch (failure: Exception) {
+                    throw L2StoreException(failure.javaClass.simpleName, unavailable = false)
+                } catch (failure: LinkageError) {
+                    // The native library did not load on this platform.
+                    throw L2StoreException(failure.javaClass.simpleName, unavailable = false)
+                }
+            return try {
+                awaitOrCloseLate(future, connectTimeout, { late -> late.close() })
+            } catch (failure: ExecutionException) {
+                throw L2StoreException((failure.cause ?: failure).javaClass.simpleName, unavailable = false)
+            } catch (failure: TimeoutException) {
+                throw L2StoreException(failure.javaClass.simpleName, unavailable = false)
+            } catch (interrupted: InterruptedException) {
+                throw L2StoreException(interrupted.javaClass.simpleName, unavailable = false)
+            }
+        }
+    }
+}
