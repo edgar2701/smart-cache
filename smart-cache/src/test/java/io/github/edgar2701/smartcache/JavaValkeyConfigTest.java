@@ -33,10 +33,20 @@ class JavaValkeyConfigTest {
     }
 
     @Test
-    void nullIsRejected() {
+    void aNullPasswordMeansNoPasswordUnlessThereIsAUsername() {
+        ValkeyConfig none = ValkeyConfig.host("h").withPassword(CREDENTIAL).withPassword(null);
+        ValkeyConfig user = ValkeyConfig.host("h").withCredentials("svc", CREDENTIAL);
+
+        assertEquals(ValkeyConfig.host("h").toString(), none.toString());
+        IllegalArgumentException error =
+                assertThrows(IllegalArgumentException.class, () -> user.withPassword(null));
+        assertEquals("username needs a password", error.getMessage());
+    }
+
+    @Test
+    void credentialsDoNotTakeNull() {
         ValkeyConfig config = ValkeyConfig.host("h");
 
-        assertThrows(NullPointerException.class, () -> config.withPassword(null));
         assertThrows(NullPointerException.class, () -> config.withCredentials("svc", null));
         assertThrows(NullPointerException.class, () -> config.withCredentials(null, CREDENTIAL));
     }

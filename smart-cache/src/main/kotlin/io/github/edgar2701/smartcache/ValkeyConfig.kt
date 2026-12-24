@@ -37,6 +37,7 @@ public class ValkeyConfig private constructor(
 
     init {
         require(host.isNotBlank()) { "host must not be blank" }
+        require(username == null || password != null) { "username needs a password" }
         require(port in 1..65535) { "port must be between 1 and 65535" }
         require(!requestTimeout.isZero && !requestTimeout.isNegative) { "requestTimeout must be greater than zero" }
     }
@@ -45,11 +46,12 @@ public class ValkeyConfig private constructor(
     public fun withPort(port: Int): ValkeyConfig = copy(port = port)
 
     /**
-     * A copy with the password set. It does not touch the username: after [withCredentials] it replaces the password of
-     * that user; otherwise it is the password of the default user. The password is never logged, never part of an
-     * exception and never part of [toString].
+     * A copy with the password set, or without one if it is `null`, so that an unset environment variable can be passed
+     * as it is. It does not touch the username: after [withCredentials] it replaces the password of that user, and `null`
+     * is then rejected with `IllegalArgumentException`; otherwise it is the password of the default user. The password
+     * is never logged, never part of an exception and never part of [toString].
      */
-    public fun withPassword(password: String): ValkeyConfig = copy(password = password)
+    public fun withPassword(password: String?): ValkeyConfig = copy(password = password)
 
     /** A copy with the username and password of an ACL user. Both replace whatever was set before. */
     public fun withCredentials(

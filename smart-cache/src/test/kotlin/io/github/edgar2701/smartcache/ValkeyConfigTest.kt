@@ -86,6 +86,27 @@ class ValkeyConfigTest {
     }
 
     @Test
+    fun `withPassword with null means no password`() {
+        val unset: String? = null
+
+        val config = ValkeyConfig.host("h").withPassword(CREDENTIAL).withPassword(unset)
+
+        assertNull(config.password)
+        assertNull(config.username)
+        assertNull(ValkeyConfig.host("h").withPassword(null).password)
+    }
+
+    @Test
+    fun `withPassword with null on a username is rejected without values in the message`() {
+        val config = ValkeyConfig.host("h").withCredentials("svc-account", CREDENTIAL)
+
+        val error = assertThrows<IllegalArgumentException> { config.withPassword(null) }
+
+        assertEquals("username needs a password", error.message)
+        assertEquals(CREDENTIAL, config.password)
+    }
+
+    @Test
     fun `withPassword after withCredentials changes the password and keeps the username`() {
         val first = ValkeyConfig.host("h").withCredentials("svc", CREDENTIAL)
 
