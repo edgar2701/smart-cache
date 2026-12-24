@@ -368,7 +368,15 @@ internal class StandaloneValkey private constructor(
     override fun config(
         password: String?,
         requestTimeout: java.time.Duration,
-    ): ValkeyConfig = ValkeyConfig("127.0.0.1", port, password = password ?: this.password, tls = false, requestTimeout = requestTimeout)
+    ): ValkeyConfig {
+        val config =
+            ValkeyConfig
+                .host("127.0.0.1")
+                .withPort(port)
+                .withTls(false)
+                .withRequestTimeout(requestTimeout)
+        return (password ?: this.password)?.let { config.withPassword(it) } ?: config
+    }
 
     /** Stops the server (a clean shutdown that keeps the data). */
     fun stop() {
@@ -537,8 +545,16 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
     override fun config(
         password: String?,
         requestTimeout: java.time.Duration,
-    ): ValkeyConfig =
-        ValkeyConfig("127.0.0.1", ports.first(), password = password, tls = false, cluster = true, requestTimeout = requestTimeout)
+    ): ValkeyConfig {
+        val config =
+            ValkeyConfig
+                .host("127.0.0.1")
+                .withPort(ports.first())
+                .withTls(false)
+                .withCluster(true)
+                .withRequestTimeout(requestTimeout)
+        return password?.let { config.withPassword(it) } ?: config
+    }
 
     override fun close() {
         Docker.remove(listOf(container), listOf(volume))

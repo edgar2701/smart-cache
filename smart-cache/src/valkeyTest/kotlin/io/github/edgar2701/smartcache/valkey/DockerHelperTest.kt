@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * The Docker helper itself (brief, `valkeyTest`): a server stops and starts again with the same data, on the same
- * port or on another free one (task 6.1 needs it), and every container and volume of the run is removed.
+ * The Docker helper itself: a server stops and starts again with the same data, on the same
+ * port or on another free one (the outage tests need it), and every container and volume of the run is removed.
  */
 class DockerHelperTest {
     @Test

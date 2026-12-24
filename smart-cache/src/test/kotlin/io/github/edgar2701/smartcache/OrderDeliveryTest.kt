@@ -28,7 +28,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** An order that was not sent because the instance was in outage mode while it waited for its turn (task 9.1). */
+/** An order that was not sent because the instance was in outage mode while it waited for its turn. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class OrderDeliveryTest {
     private fun refused() = L2StoreException("OutageMode", unavailable = true, refusedByOutage = true)

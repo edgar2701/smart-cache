@@ -18,7 +18,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** Brief task 5: options of `tiered`, its factory, `originId`, `close()`, and the store closed when building fails. */
+/** Options of `tiered`, its factory, `originId`, `close()`, and the store closed when building fails. */
 class TieredCreationTest {
     private inline fun assertRejected(
         option: String,
@@ -114,7 +114,7 @@ class TieredCreationTest {
 
     @Test
     fun `tiered rejects a prefix that does not match the pattern before connecting`() {
-        val config = ValkeyConfig("127.0.0.1", port = 1, tls = false)
+        val config = ValkeyConfig.host("127.0.0.1").withPort(1).withTls(false)
         for (prefix in listOf("", "a b", "a:b", "{app}", "x".repeat(65))) {
             assertThrows<IllegalArgumentException>("prefix '$prefix'") { SmartCaches.tiered(config, prefix) }
         }
@@ -125,7 +125,12 @@ class TieredCreationTest {
         val password = CREDENTIAL
         // Bound to 127.0.0.1: see RemoteConnectTest.freePort.
         val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
-        val config = ValkeyConfig("127.0.0.1", port = port, password = password, tls = false)
+        val config =
+            ValkeyConfig
+                .host("127.0.0.1")
+                .withPort(port)
+                .withPassword(password)
+                .withTls(false)
         val logger = CapturingLogger()
 
         val caches = SmartCaches.connectTiered(config, "app", CacheRuntime(logger = logger))

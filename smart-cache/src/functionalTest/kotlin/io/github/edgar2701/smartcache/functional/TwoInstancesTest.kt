@@ -15,7 +15,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * The library as a service uses it (PLAN §7, task 6.1): two processes, A and B, a real Valkey and an external API. Every
+ * The library as a service uses it: two processes, A and B, a real Valkey and an external API. Every
  * test has its own server, processes and keys. What the memory of an instance holds is seen from outside, by whether a
  * read reaches Valkey or the API.
  */

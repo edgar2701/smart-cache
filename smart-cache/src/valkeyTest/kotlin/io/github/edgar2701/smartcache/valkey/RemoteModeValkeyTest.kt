@@ -31,7 +31,7 @@ data class Item(
 )
 
 /**
- * Brief, "Pruebas" con Valkey real: two instances of `remote` share the data, on a standalone server and on a cluster.
+ * With a real Valkey: two instances of `remote` share the data, on a standalone server and on a cluster.
  * Each test uses its own prefix, so the tests do not see each other's keys.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -269,7 +269,7 @@ class ClusterRemoteModeTest : RemoteModeContract() {
     override fun startFixture(): ValkeyFixture = ClusterValkey.start()
 }
 
-/** Brief, "Pruebas": the password is nowhere (the exception, its causes) when the server refuses it, nor when it is right. */
+/** The password is nowhere (the exception, its causes) when the server refuses it, nor when it is right. */
 class RemoteModePasswordTest {
     @Test
     fun `a wrong password throws SmartCacheException without the password anywhere, and the right one works`() {
@@ -282,7 +282,13 @@ class RemoteModePasswordTest {
             val text = chain.joinToString("\n") { "${it.javaClass.name}: ${it.message}" + it.stackTrace.joinToString("\n", "\n") }
             assertFalse(text.contains(wrong), "the wrong password is in the exception")
             assertFalse(text.contains(right), "the right password is in the exception")
-            assertFalse(ValkeyConfig("h", password = wrong).toString().contains(wrong))
+            assertFalse(
+                ValkeyConfig
+                    .host("h")
+                    .withPassword(wrong)
+                    .toString()
+                    .contains(wrong),
+            )
 
             val caches = SmartCaches.remote(valkey.config(password = right), "app")
             try {
@@ -298,7 +304,12 @@ class RemoteModePasswordTest {
     fun `TLS is on unless tls is false so a TLS client against a plain server never connects and starts in outage mode`() {
         StandaloneValkey.start().use { valkey ->
             val plain = valkey.config()
-            val tlsConfig = ValkeyConfig("127.0.0.1", plain.port, tls = true, requestTimeout = java.time.Duration.ofSeconds(1))
+            val tlsConfig =
+                ValkeyConfig
+                    .host("127.0.0.1")
+                    .withPort(plain.port)
+                    .withTls(true)
+                    .withRequestTimeout(java.time.Duration.ofSeconds(1))
             val logger = LinesLogger()
 
             val caches =

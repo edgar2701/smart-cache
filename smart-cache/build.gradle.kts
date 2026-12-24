@@ -68,7 +68,7 @@ tasks.named<Test>("test") {
 
 tasks.named("check") { dependsOn(testWithoutProtobuf) }
 
-// valkeyTest: the tests against a real Valkey, standalone and cluster, in Docker (PLAN §5, task 4). Its own source set
+// valkeyTest: the tests against a real Valkey, standalone and cluster, in Docker. Its own source set
 // (src/valkeyTest), outside `check`: a machine without Docker still builds, and `valkeyTest` fails there instead of
 // skipping. It sees the internals of main (the store behind `remote`) through the association.
 val valkeyTestCompilation =
@@ -92,8 +92,8 @@ val valkeyTest by tasks.registering(Test::class) {
     }
 }
 
-// functionalTest: two Java processes that use the library, a real Valkey in Docker and a fake HTTP API (PLAN §7, task
-// 6.1). Outside `check`, like valkeyTest, whose Docker helper it uses through the association.
+// functionalTest: two Java processes that use the library, a real Valkey in Docker and a fake HTTP API.
+// Outside `check`, like valkeyTest, whose Docker helper it uses through the association.
 val functionalTestCompilation =
     kotlin.target.compilations.create("functionalTest") {
         associateWith(valkeyTestCompilation)

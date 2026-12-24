@@ -15,7 +15,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Brief task 5, "Pruebas" con Valkey real, standalone and cluster: two `tiered` instances see each other's changes
+ * With a real Valkey, standalone and cluster: two `tiered` instances see each other's changes
  * through pub/sub, and keep doing so after `CLIENT KILL TYPE pubsub`. Notices arrive on GLIDE's thread, so the tests
  * wait for their effect with bounded polls.
  */

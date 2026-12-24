@@ -15,6 +15,7 @@ In Valkey, values are stored as protobuf; you write no codec.
 The first version is **0.1.0**. Whether you can already download it is shown by its [page on Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701/smart-cache): until that page lists 0.1.0, it is not published and the coordinates below do not resolve. Before version 1.0 the API can still change. See [CHANGELOG.md](CHANGELOG.md) for what each version contains; the design is in [PLAN.md](PLAN.md) (in Spanish).
 
 - Java 11 or later.
+- To compile Kotlin code against it, Kotlin 2.2 or later; an older compiler cannot read the library. Java projects need no Kotlin plugin.
 - Valkey, for `remote` and `tiered`. The tests run against Valkey 9.2.1 with GLIDE 2.6.0.
 - The GLIDE JAR (about 44 MB, with a native library) is a dependency even if you only use `local`.
 
@@ -26,7 +27,7 @@ The library is one artifact, from Maven Central (`mavenCentral()` in your reposi
 ```kotlin
 // build.gradle.kts
 plugins {
-    // Only if your own classes are @Serializable.
+    // Only if your own classes are @Serializable. Use the version of your Kotlin, 2.2 or later.
     kotlin("plugin.serialization") version "2.3.21"
 }
 
@@ -115,7 +116,7 @@ import kotlin.time.Duration.Companion.seconds
 
 fun connectRemote(): SmartCaches =
     SmartCaches.remote(
-        ValkeyConfig(host = "valkey.internal", password = System.getenv("VALKEY_PASSWORD")),
+        ValkeyConfig.host("valkey.internal").withPassword(System.getenv("VALKEY_PASSWORD")),
         prefix = "my-app",
     )
 
@@ -152,7 +153,7 @@ import kotlin.time.Duration.Companion.seconds
 
 fun connectTiered(): SmartCaches =
     SmartCaches.tiered(
-        ValkeyConfig(host = "valkey.internal", password = System.getenv("VALKEY_PASSWORD")),
+        ValkeyConfig.host("valkey.internal").withPassword(System.getenv("VALKEY_PASSWORD")),
         prefix = "my-app",
     )
 
@@ -232,8 +233,7 @@ import java.util.function.LongFunction;
 
 public final class RemoteExample {
     public static SmartCachesAsync connect() {
-        ValkeyConfig config =
-                new ValkeyConfig("valkey.internal", 6379, null, System.getenv("VALKEY_PASSWORD"));
+        ValkeyConfig config = ValkeyConfig.host("valkey.internal").withPassword(System.getenv("VALKEY_PASSWORD"));
         return SmartCaches.remote(config, "my-app").asAsync();
     }
 
@@ -270,8 +270,7 @@ import java.util.function.LongFunction;
 
 public final class TieredExample {
     public static SmartCachesAsync connect() {
-        ValkeyConfig config =
-                new ValkeyConfig("valkey.internal", 6379, null, System.getenv("VALKEY_PASSWORD"));
+        ValkeyConfig config = ValkeyConfig.host("valkey.internal").withPassword(System.getenv("VALKEY_PASSWORD"));
         return SmartCaches.tiered(config, "my-app").asAsync();
     }
 
@@ -310,7 +309,7 @@ public final class TieredExample {
 | `localTtl` | the smaller of `ttl` and 1 minute | `tiered` only. Lifetime in memory |
 | `outageTtl` | `localTtl` in `tiered`; unset in `remote` | Lifetime in memory of what is stored while Valkey is down. Not in `local` |
 | `maxEntries` | 10 000 | Entries in memory, per cache |
-| `loadTimeout` | 30 s | Maximum time of one call to the source. It does not cover Valkey, where `ValkeyConfig.requestTimeout` (1 s) bounds each request, not the wait for its turn |
+| `loadTimeout` | 30 s | Maximum time of one call to the source. It does not cover Valkey, where the request timeout of `ValkeyConfig` (`withRequestTimeout`, 1 s) bounds each request, not the wait for its turn |
 
 Java sets the same ones with `CacheOptions.ttl(...).withLocalTtl(...)` and so on.
 
@@ -408,7 +407,7 @@ It is always bounded, but the windows are real:
 
 ## Security and logging
 
-- TLS is on by default. **`tls = false` with a password sends the password in clear text**: use it only on a trusted local network.
+- TLS is on by default. **`withTls(false)` with a password sends the password in clear text**: use it only on a trusted local network.
 - The library logs through `System.Logger` (name `io.github.edgar2701.smartcache`). Its logs and exceptions never hold keys, values or passwords. Some lines are written on GLIDE's threads: the handler behind your `System.Logger` **must not block**, or it delays the requests to Valkey.
 - GLIDE has its own **native logger, which writes to standard output and can show addresses**. The library does not change it; you configure it with `glide.api.logging.Logger` (to call it, add `io.valkey:valkey-glide:2.6.0`, the version this library uses, to your compile dependencies). The check that the password does not leak covers GLIDE's default log level: if you turn on its debug or trace log, that is your responsibility.
 
@@ -444,19 +443,18 @@ Without `PING` or `INFO` (or, on a cluster, `CLUSTER SLOTS`), startup throws. Wi
 
 ### Connecting with an ACL user or to a cluster
 
-Pass `username` to authenticate as the ACL user (without it you are the `default` user, and these permissions do not apply to you), and `cluster = true` for a Valkey Cluster.
+Start with `ValkeyConfig.host(...)`; each `with...` returns a new configuration. Use `withCredentials(username, password)` to authenticate as the ACL user (without it you are the `default` user, and these permissions do not apply to you), and `withCluster(true)` for a Valkey Cluster.
 
 <!-- example: ClusterConfig.kt -->
 ```kotlin
 import io.github.edgar2701.smartcache.ValkeyConfig
 
 fun aclUserOnCluster(): ValkeyConfig =
-    ValkeyConfig(
-        host = "valkey.internal", // any node of the cluster
-        username = "my-app", // the ACL user; leave it out for the default user
-        password = System.getenv("VALKEY_PASSWORD"), // required with a username
-        cluster = true, // leave it out for a single server
-    )
+    ValkeyConfig
+        .host("valkey.internal") // any node of the cluster
+        // The ACL user and its password; for the default user, use withPassword.
+        .withCredentials("my-app", System.getenv("VALKEY_PASSWORD"))
+        .withCluster(true) // leave it out for a single server
 ```
 
 <!-- example: ClusterConfig.java -->
@@ -465,13 +463,10 @@ import io.github.edgar2701.smartcache.ValkeyConfig;
 
 public final class ClusterConfig {
     public static ValkeyConfig aclUserOnCluster() {
-        return new ValkeyConfig(
-                "valkey.internal", // any node of the cluster
-                6379,
-                "my-app", // username: the ACL user; null for the default user
-                System.getenv("VALKEY_PASSWORD"), // password: required with a username
-                true, // tls
-                true); // cluster: false for a single server
+        return ValkeyConfig.host("valkey.internal") // any node of the cluster
+                // The ACL user and its password; for the default user, use withPassword.
+                .withCredentials("my-app", System.getenv("VALKEY_PASSWORD"))
+                .withCluster(true); // leave it out for a single server
     }
 }
 ```

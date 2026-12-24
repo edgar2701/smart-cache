@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
 import kotlin.time.Duration.Companion.seconds
 
-/** Fix round 1: the rules of [OutageMode] on their own, and the recovery of a cluster client that cannot connect. */
+/** The rules of [OutageMode] on their own, and the recovery of a cluster client that cannot connect. */
 class OutageModeTest {
     @Test
     fun `notePending refuses once the recovery switched to normal mode, and keeps nothing`() =
@@ -46,7 +46,7 @@ class OutageModeTest {
             val seeds =
                 SeedCheck({ listOf(InetSocketAddress.createUnresolved("seed", 1)) }, { true }, StandardTestDispatcher(testScheduler))
             val connection =
-                GlideConnection(ValkeyConfig("seed", cluster = true), null, seeds, null) {
+                GlideConnection(ValkeyConfig.host("seed").withCluster(true), null, seeds, null) {
                     throw L2StoreException("ClosingException", unavailable = false)
                 }
 
@@ -62,7 +62,7 @@ class OutageModeTest {
             val seeds =
                 SeedCheck({ listOf(InetSocketAddress.createUnresolved("seed", 1)) }, { false }, StandardTestDispatcher(testScheduler))
             val connection =
-                GlideConnection(ValkeyConfig("seed", cluster = true), null, seeds, null) {
+                GlideConnection(ValkeyConfig.host("seed").withCluster(true), null, seeds, null) {
                     created++
                     throw AssertionError("must not connect")
                 }

@@ -19,7 +19,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** Brief task 5, "Pruebas", con dobles: §3's `get` in `tiered` (L1, then L2, then the source) step by step. */
+/** With test doubles: §3's `get` in `tiered` (L1, then L2, then the source) step by step. */
 class TieredLoadTest {
     private fun TestScope.advance(duration: Duration) {
         advanceTimeBy(duration)
@@ -319,7 +319,7 @@ class TieredLoadTest {
         }
 
     /**
-     * PLAN, task 5 note: with unreadable bytes in L2 the load stores without NX. A `put` of the same instance that runs
+     * With unreadable bytes in L2 the load stores without NX. A `put` of the same instance that runs
      * after the load checked its mark and before it sent its SET is overwritten in L2. This pins that known window;
      * L1 still never keeps the loaded value, because the `put` changed the mark.
      */

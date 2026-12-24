@@ -20,7 +20,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** Brief, "Pruebas" con dobles y tiempo virtual: §3.2 in `tiered`. */
+/** With test doubles and virtual time: §3.2 in `tiered`. */
 class OutageTieredTest {
     /** One L2 and one channel; the channel writes `PUBLISH` and `SUBSCRIBE` into the same log as the L2 calls. */
     private class Env {
@@ -455,7 +455,7 @@ class OutageTieredTest {
             caches.close()
         }
 
-    // Fix round 1, H1: a probe that fails for any reason other than "Valkey does not answer" is logged, and the probe
+    // A probe that fails for any reason other than "Valkey does not answer" is logged, and the probe
     // never dies. Every test of this round closes in `use`: an instance left open keeps its probe looping in virtual time.
 
     @Test
@@ -544,7 +544,7 @@ class OutageTieredTest {
             }
         }
 
-    // Fix round 1, I1: the marks are bumped before the memory is emptied.
+    // The marks are bumped before the memory is emptied.
 
     @ParameterizedTest
     @EnumSource(RecoveryStep::class)
@@ -581,7 +581,7 @@ class OutageTieredTest {
         }
     }
 
-    // Fix round 1, I2: a put or an invalidate that read "down", and then finds the recovery finished, goes to Valkey.
+    // A put or an invalidate that read "down", and then finds the recovery finished, goes to Valkey.
 
     private suspend fun TestScope.recoveredBetweenCheckAndNote(
         operation: suspend (SmartCache<Long, UserDto>) -> Unit,

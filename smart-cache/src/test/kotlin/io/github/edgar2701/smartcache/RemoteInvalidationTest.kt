@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.minutes
 
-/** Brief, "Pruebas", con dobles: `put`, `invalidate` and `write` in `remote` (§3: drop, L2, drop) and their failures. */
+/** With test doubles: `put`, `invalidate` and `write` in `remote` (§3: drop, L2, drop) and their failures. */
 class RemoteInvalidationTest {
     private val secretFailure = IllegalStateException("password=hunter2 key=app:users:1 value=VALUE-SECRET")
 
@@ -216,7 +216,7 @@ class RemoteInvalidationTest {
         }
 
     /**
-     * PLAN, task 5 note: the known window. A load over unreadable bytes stores without NX; a `put` of the same instance
+     * The known window. A load over unreadable bytes stores without NX; a `put` of the same instance
      * that runs after the load checked its mark and before it sent its SET is overwritten in L2 (§3.3 does not cover it).
      */
     @Test

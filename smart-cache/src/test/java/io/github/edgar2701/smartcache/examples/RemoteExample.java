@@ -14,8 +14,7 @@ import java.util.function.LongFunction;
 
 public final class RemoteExample {
     public static SmartCachesAsync connect() {
-        ValkeyConfig config =
-                new ValkeyConfig("valkey.internal", 6379, null, System.getenv("VALKEY_PASSWORD"));
+        ValkeyConfig config = ValkeyConfig.host("valkey.internal").withPassword(System.getenv("VALKEY_PASSWORD"));
         return SmartCaches.remote(config, "my-app").asAsync();
     }
 

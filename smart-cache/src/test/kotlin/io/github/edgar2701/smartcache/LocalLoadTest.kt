@@ -35,7 +35,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** Brief, "Pruebas": loads, single flight, `null` and errors, `loadTimeout`, waiter cancellation, `ttl`, `maxEntries`. */
+/** Loads, single flight, `null` and errors, `loadTimeout`, waiter cancellation, `ttl`, `maxEntries`. */
 class LocalLoadTest {
     @Test
     fun `get without data asks the source and the next get does not`() =

@@ -52,7 +52,11 @@ internal object InstanceApp {
         val source = ApiClient(id, api)
         val caches =
             SmartCaches.tiered(
-                ValkeyConfig("127.0.0.1", valkeyPort.toInt(), tls = false, requestTimeout = java.time.Duration.ofSeconds(1)),
+                ValkeyConfig
+                    .host("127.0.0.1")
+                    .withPort(valkeyPort.toInt())
+                    .withTls(false)
+                    .withRequestTimeout(java.time.Duration.ofSeconds(1)),
                 prefix,
             )
         val byPath =
