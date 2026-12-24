@@ -19,28 +19,32 @@ import java.time.Duration
  * class would expose the password. [toString] shows `password=***` when one is set and nothing else about it.
  */
 public class ValkeyConfig private constructor(
-    internal val host: String,
-    internal val port: Int,
-    internal val username: String?,
-    internal val password: String?,
-    internal val tls: Boolean,
-    internal val cluster: Boolean,
-    internal val requestTimeout: Duration,
+    @get:JvmSynthetic internal val host: String,
+    @get:JvmSynthetic internal val port: Int,
+    @get:JvmSynthetic internal val username: String?,
+    @get:JvmSynthetic internal val password: String?,
+    @get:JvmSynthetic internal val tls: Boolean,
+    @get:JvmSynthetic internal val cluster: Boolean,
+    @get:JvmSynthetic internal val requestTimeout: Duration,
 ) {
-    /** [requestTimeout] in milliseconds, at least 1 and at most `Int.MAX_VALUE`: never unbounded, never an overflow. */
-    internal val requestTimeoutMillis: Int =
-        if (requestTimeout > Duration.ofMillis(Int.MAX_VALUE.toLong())) {
-            Int.MAX_VALUE
-        } else {
-            requestTimeout.toMillis().coerceAtLeast(1).toInt()
-        }
-
     init {
         require(host.isNotBlank()) { "host must not be blank" }
         require(username == null || password != null) { "username needs a password" }
         require(port in 1..65535) { "port must be between 1 and 65535" }
         require(!requestTimeout.isZero && !requestTimeout.isNegative) { "requestTimeout must be greater than zero" }
     }
+
+    /**
+     * [requestTimeout] in milliseconds, at least 1 and at most `Int.MAX_VALUE`: never unbounded, never an overflow.
+     * Declared after the checks: it cannot convert every negative value.
+     */
+    @get:JvmSynthetic
+    internal val requestTimeoutMillis: Int =
+        if (requestTimeout > Duration.ofMillis(Int.MAX_VALUE.toLong())) {
+            Int.MAX_VALUE
+        } else {
+            requestTimeout.toMillis().coerceAtLeast(1).toInt()
+        }
 
     /** A copy with the port set, 1 to 65535. */
     public fun withPort(port: Int): ValkeyConfig = copy(port = port)
