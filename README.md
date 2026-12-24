@@ -344,6 +344,8 @@ Instances running the old and the new code share the same keys, for example duri
 
 - Number every field with `@ProtoNumber`, give new fields a default value, and do not reuse the number of a removed field.
 - **Without `@ProtoNumber`, reordering fields changes the stored format**, and two fields of the same type are read swapped, with no error.
+- **An enum without `@ProtoNumber` on its constants is stored by the position of the constant.** If you insert a constant in the middle, stored data reads as another constant, with no error. Number every constant.
+- **Make stored classes `final`, or `sealed` with `final` subclasses.** A subclass of an `open` `@Serializable` class, stored where the `open` class is declared (as the value or as a property), comes back from Valkey as the `open` class: its own fields are lost, with no error. A `sealed` class or interface keeps its subclasses.
 - **Renaming a subclass of a `sealed` class, or moving it to another package, changes the stored format**, because its name is stored. Set `@SerialName` from the start to keep it fixed.
 - Bytes that cannot be decoded count as absent: the value is loaded again and overwritten.
 - For an incompatible change, use a new cache name. While old and new instances run together, a `write` on one name does not invalidate the other, so either can serve old data until `ttl` (plus `localTtl` in `tiered`).
