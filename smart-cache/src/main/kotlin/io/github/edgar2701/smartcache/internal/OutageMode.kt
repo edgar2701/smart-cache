@@ -184,7 +184,8 @@ internal class OutageMode(
         return result
     }
 
-    private fun reportAbandoned(
+    /** Logs the failure of an order that nobody waits for: [thrown], or else [failure]; a cancellation is not one. */
+    fun reportAbandoned(
         thrown: Throwable?,
         failure: SmartCacheException?,
     ) {

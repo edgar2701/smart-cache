@@ -6,10 +6,12 @@ import io.github.edgar2701.smartcache.SmartCache
 import io.github.edgar2701.smartcache.SmartCacheException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
@@ -294,11 +296,13 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     /**
      * Invalidates every key even if one fails; returns the first failure, with the rest suppressed. Every `DEL` is
      * ordered, and every key counted for close(), before the thread of the caller is needed again: none waits for the
-     * answer of another.
+     * answer of another. If the caller was cancelled, nobody waits for the failures: each one is also logged.
      */
-    private suspend fun invalidateAll(encoded: List<String>): Throwable? =
+    private suspend fun invalidateAll(encoded: List<String>): Throwable? {
+        // Read here: inside NonCancellable the job is always active, so `apart` does not see the cancellation either.
+        val caller = currentCoroutineContext()[Job]
         // Caller's dispatcher kept: invalidation completes and `write` returns its result; a new dispatcher would not.
-        withContext(NonCancellable) {
+        return withContext(NonCancellable) {
             encoded.forEach { outage.count(name, it) }
             val failures =
                 coroutineScope {
@@ -310,7 +314,12 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                         }.awaitAll()
                 }
             var failure: Throwable? = null
+            val abandoned = caller?.isActive == false
             for (error in failures.filterNotNull()) {
+                if (abandoned) {
+                    val refusal = error as? SmartCacheException
+                    outage.reportAbandoned(error.takeIf { refusal == null }, refusal)
+                }
                 val first = failure
                 if (first == null) {
                     failure = error
@@ -320,6 +329,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
             }
             failure
         }
+    }
 
     /**
      * §3's `get` after the single flight: read L2; on a miss ask the source and store with `SET NX`; in `tiered`, keep
