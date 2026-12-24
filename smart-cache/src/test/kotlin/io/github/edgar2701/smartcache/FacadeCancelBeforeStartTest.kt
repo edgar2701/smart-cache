@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -17,6 +18,7 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.function.Supplier
 
 /** A future of `invalidate` or `put` cancelled at once still orders its change (PLAN §3.2). */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -155,7 +157,67 @@ class FacadeCancelBeforeStartTest {
         }
     }
 
+    @Test
+    fun `a refused invalidate cancelled before it starts logs one warning`() =
+        runTest { refusedAfterCancel(L2Op.DELETE) { it.invalidate(SECRET_KEY) } }
+
+    @Test
+    fun `a refused put cancelled before it starts logs one warning`() =
+        runTest { refusedAfterCancel(L2Op.SET) { it.put(SECRET_KEY, SECRET_VALUE) } }
+
+    /** The store refuses at once: the order is over before anyone awaits it. */
+    private fun TestScope.refusedAfterCancel(
+        op: L2Op,
+        order: (SmartCacheAsync<String, String>) -> CompletableFuture<Void?>,
+    ) {
+        val store = InMemoryL2Store()
+        store.failAll(op, InMemoryL2Store.rejected())
+        val logger = CapturingLogger()
+        facade(remoteCaches(store, logger = logger)).use { caches ->
+            val cache = caches.stringCache()
+
+            // While the caller waits, the failure is its own and is not logged.
+            val awaited = order(cache)
+            runCurrent()
+            assertTrue(awaited.isCompletedExceptionally)
+            assertEquals(emptyList<String>(), logger.messages)
+
+            order(cache).cancelAtOnce()
+            runCurrent()
+
+            val warning = logger.messages.single()
+            assertTrue(warning.startsWith("WARNING "), warning)
+            assertTrue("RequestException" in warning, warning)
+            assertFalse(SECRET_KEY in logger.text() || SECRET_VALUE in logger.text(), warning)
+        }
+    }
+
+    @Test
+    fun `a write cancelled before it starts never calls its block`() =
+        runTest {
+            val store = InMemoryL2Store()
+            facade(remoteCaches(store)).use { caches ->
+                val cache = caches.stringCache()
+                var calls = 0
+                val block =
+                    Supplier {
+                        calls++
+                        CompletableFuture.completedFuture("saved")
+                    }
+
+                cache.write("k", block).cancelAtOnce()
+                cache.writeAll(listOf("k"), block).cancelAtOnce()
+                runCurrent()
+
+                assertEquals(0, calls)
+                assertEquals(emptyList<String>(), store.events.toList())
+            }
+        }
+
     private companion object {
+        const val SECRET_KEY = "key-4711"
+        const val SECRET_VALUE = "value-4711"
+
         const val GUARD_SECONDS = 10L
     }
 }

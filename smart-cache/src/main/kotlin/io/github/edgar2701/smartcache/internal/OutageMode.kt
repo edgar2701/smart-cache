@@ -179,6 +179,8 @@ internal class OutageMode(
             if (!currentCoroutineContext().isActive) order.invokeOnCompletion { reportAbandoned(it, result) }
             throw cancelled
         }
+        // An order that was already over does not suspend `await`, which then does not see the cancellation.
+        if (!currentCoroutineContext().isActive) reportAbandoned(null, result)
         return result
     }
 
