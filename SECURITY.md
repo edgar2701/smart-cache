@@ -26,10 +26,8 @@ Releases are built and signed on the maintainer's own machine. There is **no bui
 Every file of a release on Maven Central has a detached signature next to it (`.asc`), made with the release signing key of the project. Its fingerprint is:
 
 ```
-<PGP-FINGERPRINT-PENDING>
+31D7 ECCB 8964 FB87 FBB4 CDE1 2E3C 6CF3 7D0C 9B5B
 ```
-
-**The line above is a placeholder:** the maintainer replaces it before the first release. Do not trust an artifact of this project while this file does not show a fingerprint.
 
 To verify a file, download it and its `.asc` from the [page of the artifact on Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701/smart-cache), and then:
 
