@@ -51,7 +51,8 @@ class StartupValkeyTest {
     @Test
     fun `a wrong password or none makes the startup throw`() {
         StandaloneValkey.start(password = password).use { valkey ->
-            assertStartupThrows("wrong password") { valkey.config(password = "wrong-$password", requestTimeout = it) }
+            val wrong = "wrong-$password"
+            assertStartupThrows("wrong password") { valkey.config(password = wrong, requestTimeout = it) }
             assertStartupThrows("no password") {
                 ValkeyConfig
                     .host("127.0.0.1")
