@@ -68,3 +68,17 @@ La decisión no cambia. Se registran las incidencias que la auditoría externa e
 4. **Aplazamientos de ADR-027** a T-0.6 (R-64, R-65, R-66, R-28). Quedan en PLAN §11, fila T-0.6.
 
 Los issues `plan-defect` (§0.11) de estas desviaciones aún no están abiertos: requieren confirmación del mantenedor en el momento (§0.12, punto 3).
+
+## Cambio a público (2026-12-24)
+El repositorio es público. ADR-006 y ADR-008, que la decisión 2 nombra, eran del plan anterior y ya no existen.
+
+Comprobado con las órdenes de `docs/publicacion.md` (paso 5):
+- Ruleset de `main`: PR obligatorio con 0 aprobaciones; `ci` y `DCO` requeridos; solo *squash*; sin *force push*, borrado ni *bypass*.
+- Ruleset de las etiquetas `v*`: sin actualización ni borrado y sin *bypass*.
+- Repositorio: solo *squash merging*.
+- Private vulnerability reporting, Dependabot alerts, secret scanning y push protection activos.
+- `GITHUB_TOKEN` de solo lectura y aprobación de los workflows de todos los colaboradores externos.
+- Code scanning con el job `codeql` de `ci.yml`; el *default setup* está sin configurar.
+- El mantenedor confirma el 2FA de la cuenta.
+
+Antes de que se activara esta protección, `main` recibió dos PR de `develop` fusionados con *merge commit* (#46 y #58). La prueba (1) de T-0.2 se hace con el primer PR a `main` posterior a esta anotación: `ci` y `DCO` deben bloquear la fusión hasta pasar, sin *bypass*.
