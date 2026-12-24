@@ -297,6 +297,7 @@ public final class TieredExample {
 - Errors reach the future as the cause of the `CompletionException` (`join`) or `ExecutionException` (`get`). With assertions enabled (`-ea`) that cause can be a copy of the exception, of the same class, whose own cause is the original: compare by type, or walk the causes.
 - Cancelling the future of `write` or `writeAll` cancels it at once for you, but the invalidation happens when **your** stage completes. If that stage never completes, the keys are never invalidated. Calling `close()` while a stage is pending may mean the `DEL` is never sent: Valkey then keeps the old value until `ttl`. `close()` waits (at most 5 s) only for orders already given.
 - Cancelling the future of `get` does not cancel the load that other callers share.
+- Cancelling the future of `invalidate` or `put`, even right after you got it, does not stop the operation: it still runs, and you no longer learn whether it failed. Calling `close()` before it has run can leave the change unsent.
 - `Class` tokens carry no type arguments, so generic values such as `List<User>` are available from Kotlin only.
 
 ## Using it
