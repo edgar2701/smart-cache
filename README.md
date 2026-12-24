@@ -307,6 +307,14 @@ public final class TieredExample {
 
 Java sets the same ones with `CacheOptions.ttl(...).withLocalTtl(...)` and so on.
 
+A mode rejects the options it does not use: creating the cache throws `IllegalArgumentException`. Keep it in mind when the same options are meant to work in several modes.
+
+| Mode | Rejects |
+|---|---|
+| `local` | `localTtl`, `outageTtl` |
+| `remote` | `localTtl` |
+| `tiered` | none |
+
 ### The source of truth
 
 - It is a read-only function from key to value. A `null` is returned and **not cached**, so requests for keys that do not exist all reach the source. The library does not limit traffic: do that in your gateway.
