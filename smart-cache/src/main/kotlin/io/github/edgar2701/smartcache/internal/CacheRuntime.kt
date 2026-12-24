@@ -109,6 +109,11 @@ internal class Checkpoints(
      * outcome is about to be handed to the caller. Not `suspend`: a test cancels the caller here.
      */
     val afterOrder: (key: String) -> Unit = {},
+    /**
+     * In `write` of `remote` and `tiered`, when every key was invalidated and the outcome is about to be handed to the
+     * caller. Not `suspend`: a test cancels the caller here.
+     */
+    val afterInvalidation: () -> Unit = {},
     /** In the recovery of the outage mode (§3.2), right before each step. */
     val beforeRecoveryStep: suspend (step: RecoveryStep) -> Unit = {},
 ) {

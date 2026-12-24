@@ -31,9 +31,10 @@ internal object OutageLimits {
 }
 
 /**
- * In the context of an `invalidate` or `put` whose caller learns the outcome from something that can refuse it, the
- * future of Java: the cancellation can arrive at any moment until the outcome is handed over, so [OutageMode.apart]
- * cannot decide here whether to log a failure. It leaves that in [unclaimed], for whoever finds the outcome refused.
+ * In the context of an `invalidate`, `put` or `write` whose caller learns the outcome from something that can refuse it,
+ * the future of Java: it can be cancelled or completed from outside at any moment until the outcome is handed over, so
+ * nothing before that can decide whether to log a failure. [OutageMode.apart], and after it the invalidation of `write`,
+ * leave that in [unclaimed], for whoever finds the outcome refused.
  */
 internal class OrderHandover : AbstractCoroutineContextElement(Key) {
     var unclaimed: (() -> Unit)? = null

@@ -309,11 +309,13 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     /**
      * Invalidates every key even if one fails; returns the first failure, with the rest suppressed. Every `DEL` is
      * ordered, and every key counted for close(), before the thread of the caller is needed again: none waits for the
-     * answer of another. If the caller was cancelled, nobody waits for the failures: each one is also logged.
+     * answer of another. If nobody waits for the failures, each one is also logged: here when the caller was cancelled,
+     * or, for the future of Java, by whoever finds that the future refuses the outcome ([OrderHandover]).
      */
     private suspend fun invalidateAll(encoded: List<String>): Throwable? {
         // Read here: inside NonCancellable the job is always active, so `apart` does not see the cancellation either.
         val caller = currentCoroutineContext()[Job]
+        val handover = currentCoroutineContext()[OrderHandover]
         // Caller's dispatcher kept: invalidation completes and `write` returns its result; a new dispatcher would not.
         return withContext(NonCancellable) {
             encoded.forEach { outage.count(name, it) }
@@ -327,12 +329,21 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                         }.awaitAll()
                 }
             var failure: Throwable? = null
-            val abandoned = caller?.isActive == false
-            for (error in failures.filterNotNull()) {
-                if (abandoned) {
+            val errors = failures.filterNotNull()
+
+            fun report() {
+                for (error in errors) {
                     val refusal = error as? SmartCacheException
                     outage.reportAbandoned(error.takeIf { refusal == null }, refusal)
                 }
+            }
+            // It replaces what each order left there: one line per failed key, and no more.
+            if (handover != null) {
+                handover.unclaimed = ::report
+            } else if (caller?.isActive == false) {
+                report()
+            }
+            for (error in errors) {
                 val first = failure
                 if (first == null) {
                     failure = error
@@ -340,6 +351,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                     first.addSuppressed(error)
                 }
             }
+            checkpoints.afterInvalidation()
             failure
         }
     }

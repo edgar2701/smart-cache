@@ -88,7 +88,7 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
     override fun <R> write(
         key: K,
         block: Supplier<out CompletionStage<out R>>,
-    ): CompletableFuture<R> = futureOf { cache.write(key) { awaitBlock(block) } }
+    ): CompletableFuture<R> = futureOf(handover = OrderHandover()) { cache.write(key) { awaitBlock(block) } }
 
     override fun <R> writeAll(
         keys: Collection<K>,
@@ -96,7 +96,7 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
     ): CompletableFuture<R> {
         // A copy now: the caller may change its collection once this method returns.
         val all = ArrayList(keys)
-        return futureOf {
+        return futureOf(handover = OrderHandover()) {
             require(all.isNotEmpty()) { "keys must not be empty" }
 
             @Suppress("UNCHECKED_CAST")
@@ -139,7 +139,8 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
      * Runs [operation] and completes the future with its result or its exception, as it is. Cancelling the future cancels
      * the coroutine, which is the caller's wait: the load of a `get` is not part of it, and a `write` invalidates in its
      * `NonCancellable` step. With the default [start], a future cancelled before the coroutine starts runs nothing.
-     * With a [handover], a failure that the future refuses, because it was cancelled, is logged.
+     * With a [handover], a failed order that the future refuses, because it was cancelled or completed from outside
+     * (`orTimeout`), is logged.
      */
     private fun <T> futureOf(
         start: CoroutineStart = CoroutineStart.DEFAULT,
