@@ -100,7 +100,7 @@ class TieredCloseLogsTest {
         }
     }
 
-    /** The ACL user that the README describes for `tiered` with the prefix `app`, plus [extra]; returns its password. */
+    /** An ACL user for `tiered` with the prefix `app`: what the library needs, plus [extra]; returns its password. */
     private fun StandaloneValkey.createUser(vararg extra: String): String {
         val password = UUID.randomUUID().toString()
         cli(

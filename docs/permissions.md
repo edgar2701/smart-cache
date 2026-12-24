@@ -9,20 +9,20 @@ The ACL user needs:
 | Mode | Commands | Access |
 |---|---|---|
 | `remote` | `PING`, `INFO`, `GET`, `SET`, `DEL` | keys `prefix:*` |
-| `tiered` | the above, plus `PUBLISH`, `SUBSCRIBE` | also channel `prefix:inv` |
+| `tiered` | the above, plus `PUBLISH`, `SUBSCRIBE`, `UNSUBSCRIBE` | also channel `prefix:inv` |
 | either, on a cluster | plus `CLUSTER SLOTS` | on every node |
 
 For `tiered` with the prefix `my-app`:
 
 ```text
-ACL SETUSER my-app on >PASSWORD ~my-app:* resetchannels &my-app:inv -@all +ping +info +get +set +del +publish +subscribe
+ACL SETUSER my-app on >PASSWORD ~my-app:* resetchannels &my-app:inv -@all +ping +info +get +set +del +publish +subscribe +unsubscribe
 ```
 
 On a [cluster](cluster.md), add `+cluster|slots` and run it on every node. The client also tries `CLIENT SETINFO` and `CLIENT SETNAME`; refusing them does no harm, although they show up in `ACL LOG`.
 
 Without `PING` or `INFO` (or, on a cluster, `CLUSTER SLOTS`), startup throws. Without access to the keys, every order is refused. In `tiered`, without `SUBSCRIBE` or access to the channel the instance stays in outage mode; without `PUBLISH`, notices fail and are logged.
 
-`UNSUBSCRIBE` is **optional**. A `tiered` instance withdraws its subscription when it closes; if the user may not, GLIDE writes one `ERROR` line to standard output (`Failed to unsubscribe`) on each close and the close takes about half a second longer. Nothing else changes. Add `+unsubscribe` to the line above for a quiet close.
+`UNSUBSCRIBE` is used only when a `tiered` instance closes, to withdraw its subscription. Without it everything works, but GLIDE writes one `ERROR` line to standard output (`Failed to unsubscribe`) on each close and the close takes about half a second longer.
 
 ## Connecting with an ACL user or to a cluster
 

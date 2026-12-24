@@ -20,8 +20,8 @@ First version. Java 11 or later, and Kotlin 2.2 or later to compile Kotlin code 
 - Java API with `CompletableFuture` (`asAsync()`).
 - Connection settings built with `ValkeyConfig.host(...)` and `with...` methods, the same from Kotlin and Java.
 - README with compiled examples, the guarantees and the accepted risks, with pages under `docs/` for permissions, clusters and the comparison.
+- Open-source project documents: contributing guide, code of conduct, security policy, maintainers and issue and pull request templates.
 
 ### Known issues
 
-- A `tiered` instance whose ACL user lacks `UNSUBSCRIBE` makes GLIDE write one `ERROR` line on each close.
-- Open-source project documents: contributing guide, code of conduct, security policy, maintainers and issue and pull request templates.
+- A `tiered` instance whose ACL user lacks `UNSUBSCRIBE` (which the `ACL SETUSER` example of the documentation grants) makes GLIDE write one `ERROR` line on each close.

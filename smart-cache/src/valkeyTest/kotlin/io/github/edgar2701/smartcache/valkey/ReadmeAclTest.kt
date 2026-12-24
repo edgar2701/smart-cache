@@ -36,6 +36,7 @@ class ReadmeAclTest {
             "+del",
             "+publish",
             "+subscribe",
+            "+unsubscribe",
             *extra,
         )
     }
