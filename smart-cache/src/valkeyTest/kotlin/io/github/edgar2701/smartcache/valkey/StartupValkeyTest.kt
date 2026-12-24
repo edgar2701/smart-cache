@@ -16,14 +16,14 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * PLAN §2 "Arranque", with the default request timeout and with one above the 2 s after which GLIDE gives up a
- * connection: a server that refuses the connection starts the outage mode, and one that refuses the password or the
- * user still makes the startup throw.
+ * PLAN §2 "Arranque", with the default request timeout and with longer ones, around and above the 2 s after which
+ * GLIDE gives up a connection by default: a server that refuses the connection or does not answer starts the outage
+ * mode, and one that refuses the password or the user still makes the startup throw.
  */
 class StartupValkeyTest {
     private val password = UUID.randomUUID().toString()
 
-    private val timeouts = listOf(Duration.ofSeconds(1), Duration.ofSeconds(5))
+    private val timeouts = listOf(1L, 2L, 3L, 5L).map(Duration::ofSeconds)
 
     private val modes: List<Pair<String, (ValkeyConfig, CacheRuntime) -> SmartCaches>> =
         listOf(
@@ -83,6 +83,43 @@ class StartupValkeyTest {
                 )
                 assertStartupThrows("without $missing") {
                     valkey.config(requestTimeout = it).withCredentials(user, password)
+                }
+            }
+        }
+    }
+
+    /** A paused container still accepts TCP connections and never answers. */
+    @Test
+    fun `a server that accepts the connection and does not answer starts the outage mode, and the instance recovers`() {
+        StandaloneValkey.start().use { valkey ->
+            for (timeout in timeouts) {
+                for ((mode, open) in modes) {
+                    valkey.pause()
+                    val caches =
+                        try {
+                            open(valkey.config(requestTimeout = timeout), CacheRuntime())
+                        } catch (failure: SmartCacheException) {
+                            valkey.unpause()
+                            throw AssertionError("$mode, $timeout: the startup threw", failure)
+                        }
+                    try {
+                        assertTrue(caches.isInOutage(), "$mode, $timeout")
+                        valkey.unpause()
+                        awaitRecovered(caches)
+                    } finally {
+                        caches.close()
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a request timeout beyond what the client accepts still starts`() {
+        StandaloneValkey.start().use { valkey ->
+            for ((mode, open) in modes) {
+                open(valkey.config(requestTimeout = Duration.ofDays(365)), CacheRuntime()).use { caches ->
+                    assertFalse(caches.isInOutage(), mode)
                 }
             }
         }

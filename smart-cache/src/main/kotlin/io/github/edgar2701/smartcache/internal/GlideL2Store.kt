@@ -7,6 +7,7 @@ import glide.api.GlideClusterClient
 import glide.api.models.GlideString
 import glide.api.models.GlideString.gs
 import glide.api.models.commands.SetOptions
+import glide.api.models.configuration.AdvancedGlideClientConfiguration
 import glide.api.models.configuration.BaseClientConfiguration
 import glide.api.models.configuration.BaseSubscriptionConfiguration
 import glide.api.models.configuration.ClusterSubscriptionConfiguration
@@ -105,8 +106,8 @@ internal class GlideConnection internal constructor(
 
     /**
      * For the orders of the startup and of the probe, the first of a lazy client. When it cannot open its connection,
-     * GLIDE 2.6.0 gives up after 2 s: with a longer `requestTimeout` that ends in a `RequestException`, the type of a
-     * refusal. As in cluster, only the TCP check tells them apart: with no seed answering, it is a Valkey that does not
+     * GLIDE 2.6.0 gives up after a few seconds: with a longer `requestTimeout` that ends in a `RequestException`, the type
+     * of a refusal. As in cluster, only the TCP check tells them apart: with no seed answering, it is a Valkey that does not
      * answer. A refused password or permission comes from a server that answers, and stays a refusal.
      */
     suspend fun <T> noAnswerWithoutSeed(order: suspend () -> T): T =
@@ -335,11 +336,23 @@ internal class GlideL2Store internal constructor(
                     .inflightRequestsLimit(RequestLimiter.GLIDE_LIMIT)
                     .credentials(credentials)
                     .lazyConnect(true)
-                    .apply {
+                    // By default GLIDE gives up a connection attempt after 2 s and reports it as a refusal. Above
+                    // requestTimeout, a server that accepts and does not answer ends in a TimeoutException, as it should.
+                    .advancedConfiguration(
+                        AdvancedGlideClientConfiguration
+                            .builder()
+                            .connectionTimeout(connectionTimeoutMillis(config))
+                            .build(),
+                    ).apply {
                         onMessage?.let { subscriptionConfiguration(StandaloneSubscriptionConfiguration.builder().callback(it).build()) }
                     }.build()
             }
         }
+
+        private fun connectionTimeoutMillis(config: ValkeyConfig): Int =
+            (config.requestTimeoutMillis.toLong() + CONNECTION_MARGIN_MILLIS).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
+        private const val CONNECTION_MARGIN_MILLIS = 1_000L
 
         /**
          * A store whose Valkey answered, for the tests against a real server: unlike `remote`, it throws when Valkey

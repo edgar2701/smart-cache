@@ -54,7 +54,7 @@ class RemoteConnectTest {
         check { SmartCaches.connectTiered(config(), "app", it) }
     }
 
-    /** Above 2 s GLIDE gives up the connection before the request times out, with the error type of a refusal. */
+    /** With a long timeout GLIDE gives up the connection before the request times out, with the error type of a refusal. */
     @Test
     fun `remote and tiered start in outage mode when nothing listens, also with a long request timeout`() {
         val long = Duration.ofSeconds(5)

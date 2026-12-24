@@ -525,7 +525,7 @@ Under sustained writes, recovery may not finish until they slow down, because pe
 
 **At startup.** `remote` and `tiered` block until Valkey answers or is found not to answer; in the second case they start in outage mode and log what to check. A wrong or missing password, or a user without the permissions needed to connect, throws `SmartCacheException`.
 
-- **Single server:** a wrong host, port or TLS setting looks like an outage. With a request timeout above 2 s, something that accepts the connection and then fails, such as a proxy in front of a server that is down, makes startup throw instead.
+- **Single server:** a wrong host, port or TLS setting looks like an outage. Startup waits up to the request timeout for a server that accepts the connection and does not answer. With a request timeout of more than about 5 s, something that accepts the connection and then closes it or answers with something else, such as a proxy in front of a server that is down, can make startup throw instead.
 - **Cluster:** a wrong setting can throw instead; see [Valkey Cluster](docs/cluster.md#at-startup).
 
 ## Testing a tiered cache

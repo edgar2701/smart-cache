@@ -25,3 +25,4 @@ First version. Java 11 or later, and Kotlin 2.2 or later to compile Kotlin code 
 ### Known issues
 
 - A `tiered` instance whose ACL user lacks `UNSUBSCRIBE` (which the `ACL SETUSER` example of the documentation grants) makes GLIDE write one `ERROR` line on each close.
+- With a request timeout of more than about 5 s, a single server behind something that accepts the connection and then closes it, such as a proxy in front of a server that is down, can make `remote` and `tiered` throw at startup instead of starting in outage mode.
