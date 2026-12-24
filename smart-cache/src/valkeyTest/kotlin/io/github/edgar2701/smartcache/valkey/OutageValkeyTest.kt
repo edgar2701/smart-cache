@@ -56,7 +56,7 @@ internal class LinesLogger : System.Logger {
 }
 
 /**
- * Brief, "Pruebas" con Valkey real (§3.2): the server stops and starts with two instances, and the application starts
+ * With a real Valkey (§3.2): the server stops and starts with two instances, and the application starts
  * while the server is stopped, standalone and cluster. Each wait is bounded; the probe runs every 5 s in real time.
  */
 class OutageValkeyTest {

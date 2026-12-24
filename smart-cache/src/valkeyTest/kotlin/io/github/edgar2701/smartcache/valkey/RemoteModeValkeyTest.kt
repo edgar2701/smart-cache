@@ -31,7 +31,7 @@ data class Item(
 )
 
 /**
- * Brief, "Pruebas" con Valkey real: two instances of `remote` share the data, on a standalone server and on a cluster.
+ * With a real Valkey: two instances of `remote` share the data, on a standalone server and on a cluster.
  * Each test uses its own prefix, so the tests do not see each other's keys.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -269,7 +269,7 @@ class ClusterRemoteModeTest : RemoteModeContract() {
     override fun startFixture(): ValkeyFixture = ClusterValkey.start()
 }
 
-/** Brief, "Pruebas": the password is nowhere (the exception, its causes) when the server refuses it, nor when it is right. */
+/** The password is nowhere (the exception, its causes) when the server refuses it, nor when it is right. */
 class RemoteModePasswordTest {
     @Test
     fun `a wrong password throws SmartCacheException without the password anywhere, and the right one works`() {

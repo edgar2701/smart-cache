@@ -18,7 +18,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** Brief task 5: options of `tiered`, its factory, `originId`, `close()`, and the store closed when building fails. */
+/** Options of `tiered`, its factory, `originId`, `close()`, and the store closed when building fails. */
 class TieredCreationTest {
     private inline fun assertRejected(
         option: String,

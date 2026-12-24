@@ -45,7 +45,7 @@ private typealias Factory = (ValkeyConfig, String, CacheRuntime) -> SmartCaches
 private val REMOTE: Factory = SmartCaches.Companion::connectRemote
 private val TIERED: Factory = SmartCaches.Companion::connectTiered
 
-/** Task 9.1: many requests at once, against a hung Valkey and against a healthy one. No delete may be lost or fail. */
+/** Many requests at once, against a hung Valkey and against a healthy one. No delete may be lost or fail. */
 class LoadValkeyTest {
     private fun prefix(): String = "l-${UUID.randomUUID().toString().take(8)}"
 

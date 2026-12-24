@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Duration
 
-/** Brief: standalone or cluster according to `cluster`, TLS unless `tls = false`, credentials and `requestTimeout`. */
+/** Standalone or cluster according to `cluster`, TLS unless `tls = false`, credentials and `requestTimeout`. */
 class GlideConfigurationTest {
     private companion object {
         const val CREDENTIAL = "hunter2"

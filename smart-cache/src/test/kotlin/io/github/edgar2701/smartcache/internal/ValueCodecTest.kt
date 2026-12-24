@@ -252,7 +252,7 @@ class ValueCodecTest {
         assertNoLeak(e, invalid)
     }
 
-    // --- Fix round 1: no cause, every RuntimeException is unreadable, rejection at creation ---
+    // --- No cause, every RuntimeException is unreadable, rejection at creation ---
 
     private fun discriminator(name: String): ByteArray {
         val n = name.toByteArray()

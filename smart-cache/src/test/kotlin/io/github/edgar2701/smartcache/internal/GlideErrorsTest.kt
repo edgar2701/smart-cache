@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * Brief: a connection error or a timeout enters outage mode, a data or permission error does not, by the type of
+ * A connection error or a timeout enters outage mode, a data or permission error does not, by the type of
  * GLIDE's exception and never by its message. In cluster a `RequestException` is also what a cluster that is down
  * gives (measured), so there the TCP check of the seeds decides.
  */

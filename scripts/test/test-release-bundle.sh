@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests the release bundle that is uploaded to the Central Portal (PLAN section 7, task 9). It signs with a key that
+# Tests the release bundle that is uploaded to the Central Portal. It signs with a key that
 # it creates in a temporary GNUPGHOME and deletes at the end: it never uses the keys of whoever runs it. It releases
 # to a temporary directory: a bundle in build/release stays. Nothing leaves the machine. Needs gpg, unzip and the Gradle wrapper.
 #
@@ -153,7 +153,7 @@ pom_is_complete() {
 }
 report "pom_is_complete" pom_is_complete
 
-# The coordinates that are published (PLAN section 7, task 9), written here on purpose and not read from the build:
+# The coordinates that are published, written here on purpose and not read from the build:
 # releases on Central are immutable. The code package is another thing and does not have to match the group.
 published_coordinates() {
   [ -f "$WORK/bundle/io/github/edgar2701/smart-cache/$VERSION/$BASE.pom" ] \

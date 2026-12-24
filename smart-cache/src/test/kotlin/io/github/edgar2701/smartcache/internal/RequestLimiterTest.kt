@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * The limit of requests of task 9.1: a turn lasts as long as GLIDE counts the request, which is until the future it
+ * The limit of requests in flight: a turn lasts as long as GLIDE counts the request, which is until the future it
  * returned completes; cancelling the caller does not end it.
  */
 @OptIn(ExperimentalCoroutinesApi::class)

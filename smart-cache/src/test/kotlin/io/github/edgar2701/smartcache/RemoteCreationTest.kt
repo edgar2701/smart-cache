@@ -14,7 +14,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** Brief, "Pruebas": creation of `remote` caches (types, options, prefix), the codec built once, and `close()`. */
+/** Creation of `remote` caches (types, options, prefix), the codec built once, and `close()`. */
 class RemoteCreationTest {
     @Test
     fun `a value type that is not supported is rejected when the cache is created`() =

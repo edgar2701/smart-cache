@@ -11,7 +11,7 @@ import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * Decision of the maintainer (task 5, round 1): a key whose text holds a lone UTF-16 surrogate is rejected with
+ * A key whose text holds a lone UTF-16 surrogate is rejected with
  * [IllegalArgumentException] in every mode and operation, before anything touches the source, L1, L2 or the bus. Its
  * UTF-8 form would turn the surrogate into `?`, and two different keys would share one entry in Valkey.
  */

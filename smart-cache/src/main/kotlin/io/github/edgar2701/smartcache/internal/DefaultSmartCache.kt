@@ -111,8 +111,8 @@ internal fun <K : Any> keyFunctionFor(
 }
 
 /**
- * The cache of `local` mode: L1 only, with one load per key (§3's `get`, without the L2 steps). Tasks 4 to 6 add L2,
- * invalidation messages and outage mode around the same steps.
+ * The cache of `local` mode: L1 only, with one load per key (§3's `get`, without the L2 steps). [RemoteSmartCache]
+ * has L2, invalidation messages and outage mode around the same steps.
  */
 internal class DefaultSmartCache<K : Any, V : Any>(
     private val keyFunction: (K) -> String,

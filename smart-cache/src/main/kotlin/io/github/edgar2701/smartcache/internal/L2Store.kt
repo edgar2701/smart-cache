@@ -4,7 +4,7 @@ package io.github.edgar2701.smartcache.internal
 import kotlin.time.Duration
 
 /**
- * The shared store behind `remote` (and, from task 5, `tiered`): bytes under text keys, with a lifetime. It knows
+ * The shared store behind `remote` and `tiered`: bytes under text keys, with a lifetime. It knows
  * nothing about caches, marks or codecs. Every call is `suspend` and may throw [L2StoreException].
  */
 internal interface L2Store {

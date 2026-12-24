@@ -46,7 +46,7 @@ internal object BombSerializer : KSerializer<Bomb> {
 }
 
 /**
- * Brief, "Pruebas", con dobles (task 4): the load goes to L2 once, `NX` that finds another value, unreadable bytes,
+ * With test doubles: the load goes to L2 once, `NX` that finds another value, unreadable bytes,
  * a value that cannot be encoded, the exact key format; plus §3's `get` step by step.
  */
 class RemoteLoadTest {

@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
 import kotlin.time.Duration.Companion.seconds
 
-/** Fix round 1: the rules of [OutageMode] on their own, and the recovery of a cluster client that cannot connect. */
+/** The rules of [OutageMode] on their own, and the recovery of a cluster client that cannot connect. */
 class OutageModeTest {
     @Test
     fun `notePending refuses once the recovery switched to normal mode, and keeps nothing`() =
