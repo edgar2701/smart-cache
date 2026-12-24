@@ -21,7 +21,7 @@ protobuf-java = "4.36.2"
 valkey-glide = "2.6.0"
 
 # JUnit Jupiter 5.14.5 y junit-platform-launcher 1.14.5, la plataforma que le corresponde (ADR-004).
-junit = "5.14.5"
+junit = "6.1.3"
 junit-platform = "1.14.5"
 
 # Spotless 8.12.0 con ktlint-cli 1.8.0, y Kover 0.9.11 (ADR-010).
