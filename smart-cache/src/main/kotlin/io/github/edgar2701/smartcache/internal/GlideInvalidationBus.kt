@@ -55,7 +55,7 @@ internal class GlideInvalidationBus internal constructor(
         requested = true
         try {
             withTimeout(timeoutMillis.toLong().milliseconds + SUBSCRIBE_MARGIN) {
-                connection.call { it.subscribe(setOf(channel), timeoutMillis) }
+                connection.noAnswerWithoutSeed { connection.call { it.subscribe(setOf(channel), timeoutMillis) } }
             }
         } catch (expired: TimeoutCancellationException) {
             throw L2StoreException("TimeoutException", unavailable = true)

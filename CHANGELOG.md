@@ -23,6 +23,5 @@ First version. Java 11 or later, and Kotlin 2.2 or later to compile Kotlin code 
 
 ### Known issues
 
-- A single server that refuses the connection at startup makes `remote` and `tiered` throw, instead of starting in outage mode, when the request timeout is 3 s or more (the default, 1 s, is not affected).
 - A `tiered` instance whose ACL user lacks `UNSUBSCRIBE` makes GLIDE write one `ERROR` line on each close.
 - Open-source project documents: contributing guide, code of conduct, security policy, maintainers and issue and pull request templates.

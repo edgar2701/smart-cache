@@ -79,9 +79,6 @@ public class ValkeyConfig private constructor(
      * A copy with how long a command may take before it fails. Greater than zero; a value above `Integer.MAX_VALUE`
      * milliseconds (about 24.8 days) is capped to that, the most the Valkey client accepts. It also bounds the wait of
      * each operation when Valkey does not answer, before the outage mode starts.
-     *
-     * Keep it at 2 s or less: with 3 s or more, a single server that refuses the connection makes [SmartCaches.remote]
-     * and [SmartCaches.tiered] throw at startup instead of starting in outage mode.
      */
     public fun withRequestTimeout(requestTimeout: Duration): ValkeyConfig = copy(requestTimeout = requestTimeout)
 

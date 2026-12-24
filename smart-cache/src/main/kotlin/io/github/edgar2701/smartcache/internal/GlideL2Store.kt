@@ -90,14 +90,30 @@ internal class GlideConnection internal constructor(
 
     /** Sends `PING`. */
     suspend fun ping() {
-        call { current ->
-            when (current) {
-                is GlideClusterClient -> current.ping()
-                is GlideClient -> current.ping()
-                else -> throw IllegalStateException("unknown client")
+        noAnswerWithoutSeed {
+            call { current ->
+                when (current) {
+                    is GlideClusterClient -> current.ping()
+                    is GlideClient -> current.ping()
+                    else -> throw IllegalStateException("unknown client")
+                }
             }
         }
     }
+
+    /**
+     * For the orders of the startup and of the probe, the first of a lazy client. When it cannot open its connection,
+     * GLIDE 2.6.0 gives up after 2 s: with a longer `requestTimeout` that ends in a `RequestException`, the type of a
+     * refusal. As in cluster, only the TCP check tells them apart: with no seed answering, it is a Valkey that does not
+     * answer. A refused password or permission comes from a server that answers, and stays a refusal.
+     */
+    suspend fun <T> noAnswerWithoutSeed(order: suspend () -> T): T =
+        try {
+            order()
+        } catch (failure: L2StoreException) {
+            if (failure.unavailable || cluster || seeds.anyAnswers()) throw failure
+            throw L2StoreException(failure.reason, unavailable = true)
+        }
 
     /**
      * Creates the cluster client that could not be created at startup, once a seed answers by TCP. Throws an
