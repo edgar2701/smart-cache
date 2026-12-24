@@ -59,8 +59,8 @@ class FacadeCancelBeforeStartTest {
     /** The Java view of these caches, on the scheduler of `runTest`: nothing starts until the test says so. */
     private fun TestScope.facade(caches: SmartCaches) = DefaultSmartCachesAsync(caches, StandardTestDispatcher(testScheduler))
 
-    private fun DefaultSmartCachesAsync.stringCache(options: CacheOptions = this@FacadeCancelBeforeStartTest.options) =
-        cache("c", String::class.java, String::class.java, { CompletableFuture.completedFuture("source") }, options)
+    private fun DefaultSmartCachesAsync.stringCache(cacheOptions: CacheOptions = options) =
+        cache("c", String::class.java, String::class.java, { CompletableFuture.completedFuture("source") }, cacheOptions)
 
     private fun <T> CompletableFuture<T>.cancelAtOnce() {
         assertTrue(cancel(true))
