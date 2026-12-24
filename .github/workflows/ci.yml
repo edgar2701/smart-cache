@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # CI of smart-cache (AT-OS08, AT-OS09, AT-OS17). It runs on pull requests and on merge into develop.
-# Actions pinned by SHA. No job uses secrets or self-hosted runners; each job declares its permissions.
+# Actions pinned by SHA. No job uses secrets or runners of its own; each job declares its permissions.
 name: ci
 on:
   pull_request:
