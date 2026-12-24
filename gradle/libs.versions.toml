@@ -3,7 +3,7 @@
 
 [versions]
 # kotlin-gradle-plugin 2.3.21, última 2.3.x estable (consulta 2026-12-11).
-kotlin = "2.3.21"
+kotlin = "2.5.0"
 
 # kotlinx-coroutines-core-jvm y -test tienen la misma versión (ADR-009).
 kotlinx-coroutines = "1.11.0"
