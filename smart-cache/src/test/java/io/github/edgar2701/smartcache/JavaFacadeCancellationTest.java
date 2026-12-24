@@ -27,8 +27,9 @@ final class JavaFacadeCancellationTest {
     void cancellingAGetDoesNotCancelTheSharedLoad() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch joined = new CountDownLatch(1);
         CompletableFuture<String> stage = new CompletableFuture<>();
-        try (SmartCachesAsync caches = SmartCaches.local().asAsync()) {
+        try (SmartCachesAsync caches = JavaFixtures.local(joined)) {
             SmartCacheAsync<String, String> cache =
                     caches.cache(
                             "c",
@@ -44,6 +45,8 @@ final class JavaFacadeCancellationTest {
             CompletableFuture<String> first = cache.get("k");
             assertTrue(started.await(GUARD_SECONDS, TimeUnit.SECONDS));
             CompletableFuture<String> second = cache.get("k");
+            // get() returns before its coroutine runs: without this wait the load could end first and a second one start.
+            assertTrue(joined.await(GUARD_SECONDS, TimeUnit.SECONDS), "the second get joined the load");
 
             assertTrue(first.cancel(true));
             assertTrue(first.isCancelled());
@@ -62,8 +65,9 @@ final class JavaFacadeCancellationTest {
     void cancellingTheOnlyGetKeepsTheLoadAndItsValueIsStored() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch joined = new CountDownLatch(1);
         CompletableFuture<String> stage = new CompletableFuture<>();
-        try (SmartCachesAsync caches = SmartCaches.local().asAsync()) {
+        try (SmartCachesAsync caches = JavaFixtures.local(joined)) {
             SmartCacheAsync<String, String> cache =
                     caches.cache(
                             "c",
@@ -82,6 +86,7 @@ final class JavaFacadeCancellationTest {
 
             // A new get joins the load that is still running: it would start a second one if the first had been cancelled.
             CompletableFuture<String> joiner = cache.get("k");
+            assertTrue(joined.await(GUARD_SECONDS, TimeUnit.SECONDS), "the new get joined the load");
             stage.complete("value");
             assertEquals("value", joiner.get(GUARD_SECONDS, TimeUnit.SECONDS));
             assertEquals(1, calls.get());

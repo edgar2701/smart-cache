@@ -72,6 +72,8 @@ internal class CacheRuntime(
 
 /** Test hooks at the steps of `get` and `invalidate`. All of them do nothing by default. */
 internal class Checkpoints(
+    /** In `get`, when it joins a load already in flight, before waiting for it. Not called by the `get` that starts it. */
+    val afterJoin: (key: String) -> Unit = {},
     /** In the load, right after reading the mark. */
     val afterMark: suspend (key: String) -> Unit = {},
     /** In the load, right after the source returned a value. */

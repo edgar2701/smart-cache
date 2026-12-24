@@ -60,6 +60,7 @@ internal class SingleFlight(
     private val timeoutError: () -> Throwable,
     private val closedError: () -> Throwable,
     private val sourceCancelledError: (CancellationException) -> Throwable,
+    private val afterJoin: (key: String) -> Unit,
 ) {
     private sealed interface Outcome {
         class Value(
@@ -88,7 +89,9 @@ internal class SingleFlight(
         load: suspend (SourceDeadline) -> Any?,
     ): Any? {
         val fresh = Flight()
-        val flight = flights.putIfAbsent(key, fresh) ?: fresh.also { start(key, it, load) }
+        val running = flights.putIfAbsent(key, fresh)
+        if (running != null) afterJoin(key)
+        val flight = running ?: fresh.also { start(key, it, load) }
         return when (val outcome = flight.outcome.await()) {
             is Outcome.Value -> outcome.value
             is Outcome.Failure -> throw outcome.error
