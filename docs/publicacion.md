@@ -107,13 +107,15 @@ git switch main && git pull --ff-only &&
   test -z "$(git status --porcelain)" &&
   ! grep -q PGP-FINGERPRINT-PENDING SECURITY.md &&
   git rev-parse HEAD &&
-  ./gradlew clean build checkKotlinAbi valkeyTest functionalTest "-Psigning.gnupg.keyName=" &&
-  ./gradlew :smart-cache:publishAllPublicationsToReleaseStagingRepository "-Psigning.gnupg.keyName=" &&
+  ./gradlew --no-build-cache clean build checkKotlinAbi valkeyTest functionalTest "-Psigning.gnupg.keyName=" &&
+  ./gradlew --no-build-cache :smart-cache:publishAllPublicationsToReleaseStagingRepository "-Psigning.gnupg.keyName=" &&
   release/consumer-check/run.sh 0.1.0 build/release/repository &&
   echo "LISTO PARA FIRMAR" || echo "PARAR"
 ```
 
 - [ ] Anotar el *hash* que imprime `git rev-parse`: es el commit de la etiqueta.
+
+`--no-build-cache` obliga a generar en esta máquina lo que se publica, sin reutilizar salidas de la caché de Gradle.
 
 `-Psigning.gnupg.keyName=` (vacío) deja estos pasos sin firmar aunque la clave esté en `~/.gradle/gradle.properties`; si no, intentarían firmar antes de desbloquear `gpg-agent`.
 
@@ -124,7 +126,7 @@ FPR=HUELLA_SIN_ESPACIOS
 KEY="$FPR"'!'
 export GPG_TTY=$(tty)
 echo prueba | gpg --local-user "$KEY" --clearsign > /dev/null &&
-  ./gradlew releaseBundle "-Psigning.gnupg.keyName=$KEY" &&
+  ./gradlew --no-build-cache releaseBundle "-Psigning.gnupg.keyName=$KEY" &&
   release/verify-signatures.sh build/release/smart-cache-0.1.0-bundle.zip &&
   unzip -l build/release/smart-cache-0.1.0-bundle.zip &&
   cp build/release/smart-cache-0.1.0-bundle.zip "$HOME/" &&
