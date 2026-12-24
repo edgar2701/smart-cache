@@ -169,6 +169,15 @@ jars_have_content() {
 }
 report "jars_have_content" jars_have_content
 
+# The module name for the module path. Written here on purpose: once published, applications refer to it.
+jar_declares_its_module_name() {
+  local manifest
+  manifest="$(unzip -p "$WORK/bundle/$DIR/$BASE.jar" META-INF/MANIFEST.MF | tr -d '\r')"
+  printf '%s\n' "$manifest" | grep -qx 'Automatic-Module-Name: io.github.edgar2701.smartcache' \
+    || { printf '%s\n' "$manifest"; return 1; }
+}
+report "jar_declares_its_module_name" jar_declares_its_module_name
+
 # A second release with another key, without clean: nothing signed with the first one may be reused.
 signs_again_with_another_key() {
   local second file status count=0

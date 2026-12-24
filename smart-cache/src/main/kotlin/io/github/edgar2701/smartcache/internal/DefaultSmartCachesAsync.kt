@@ -6,7 +6,10 @@ import io.github.edgar2701.smartcache.SmartCache
 import io.github.edgar2701.smartcache.SmartCacheAsync
 import io.github.edgar2701.smartcache.SmartCaches
 import io.github.edgar2701.smartcache.SmartCachesAsync
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -29,9 +32,11 @@ import kotlin.reflect.KType
  */
 internal class DefaultSmartCachesAsync(
     private val caches: SmartCaches,
+    // Tests pass their own, to decide when an operation starts.
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : SmartCachesAsync {
     // Runs the operations of the futures. It owns no thread, so there is nothing to release in `close`.
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     override fun <K : Any, V : Any> cache(
         name: String,
@@ -99,12 +104,25 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
         }
     }
 
-    override fun invalidate(key: K): CompletableFuture<Void?> = futureOf { cache.invalidate(key).let { null } }
+    override fun invalidate(key: K): CompletableFuture<Void?> = orderOf { cache.invalidate(key) }
 
     override fun put(
         key: K,
         value: V,
-    ): CompletableFuture<Void?> = futureOf { cache.put(key, value).let { null } }
+    ): CompletableFuture<Void?> = orderOf { cache.put(key, value) }
+
+    /**
+     * [futureOf] an [operation] that changes the cache: it runs even if the future is cancelled before it starts, which
+     * would otherwise leave the old value until `ttl`. `ATOMIC` guarantees that start, on a thread of the dispatcher and
+     * not of the caller. Once started, nothing before the drop and the order suspends in a way that can be cancelled, and
+     * the order itself runs apart from this coroutine ([OutageMode.apart]).
+     */
+    @OptIn(DelicateCoroutinesApi::class)
+    private fun orderOf(operation: suspend () -> Unit): CompletableFuture<Void?> =
+        futureOf(CoroutineStart.ATOMIC) {
+            operation()
+            null
+        }
 
     /**
      * Calls the block and waits for its stage even if the caller cancels the future: the invalidation of `write` must come
@@ -119,12 +137,15 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
     /**
      * Runs [operation] and completes the future with its result or its exception, as it is. Cancelling the future cancels
      * the coroutine, which is the caller's wait: the load of a `get` is not part of it, and a `write` invalidates in its
-     * `NonCancellable` step.
+     * `NonCancellable` step. With the default [start], a future cancelled before the coroutine starts runs nothing.
      */
-    private fun <T> futureOf(operation: suspend () -> T): CompletableFuture<T> {
+    private fun <T> futureOf(
+        start: CoroutineStart = CoroutineStart.DEFAULT,
+        operation: suspend () -> T,
+    ): CompletableFuture<T> {
         val future = CompletableFuture<T>()
         val job =
-            scope.launch {
+            scope.launch(start = start) {
                 try {
                     future.complete(operation())
                 } catch (failure: Throwable) {

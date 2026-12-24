@@ -20,10 +20,18 @@ import java.util.function.Supplier
  * and must not block them: wrap blocking work in your own executor and return its stage.
  *
  * **Cancelling a future** cancels the wait, not the work of others: cancelling the future of [get] does not cancel the
- * load that other callers share. Cancelling the future of [write] or [writeAll] completes it as cancelled at once, but
- * does not cancel the stage that the [Supplier] returned: the keys are invalidated when that stage completes (never
- * before, so that a `get` cannot store the old value again after the invalidation), and the work behind the cancelled
- * future lives until then. A stage that never completes keeps it alive and the keys are never invalidated.
+ * load that other callers share.
+ *
+ * Cancelling the future of [invalidate] or [put], even right after the method returned it, does not stop the operation:
+ * it still runs, on a thread of the library, and you no longer learn whether it failed. It may be applied after
+ * operations on the same key that you ask for later: a cancelled [put] can land after a later [invalidate]. As for any
+ * operation under way, closing before it has run can leave its change unsent.
+ *
+ * Cancelling the future of [write] or [writeAll] completes it as cancelled at once. If the operation had not started,
+ * the block is never called and nothing changes. Otherwise the stage that the [Supplier] returned is not cancelled: the
+ * keys are invalidated when that stage completes (never before, so that a `get` cannot store the old value again after
+ * the invalidation), and the work behind the cancelled future lives until then. A stage that never completes keeps it
+ * alive and the keys are never invalidated.
  */
 public interface SmartCacheAsync<K : Any, V : Any> {
     /**

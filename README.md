@@ -295,8 +295,9 @@ public final class TieredExample {
 
 - The source and the block of `write` or `writeAll` are called on threads of the library (`Dispatchers.Default`). **They must not block**: hand blocking work to your own executor and return its stage, as above.
 - Errors reach the future as the cause of the `CompletionException` (`join`) or `ExecutionException` (`get`). With assertions enabled (`-ea`) that cause can be a copy of the exception, of the same class, whose own cause is the original: compare by type, or walk the causes.
-- Cancelling the future of `write` or `writeAll` cancels it at once for you, but the invalidation happens when **your** stage completes. If that stage never completes, the keys are never invalidated. Calling `close()` while a stage is pending may mean the `DEL` is never sent: Valkey then keeps the old value until `ttl`. `close()` waits (at most 5 s) only for orders already given.
+- Cancelling the future of `write` or `writeAll` cancels it at once for you. If the operation had not started, your block is never called and nothing changes. Otherwise the invalidation happens when **your** stage completes. If that stage never completes, the keys are never invalidated. Calling `close()` while a stage is pending may mean the `DEL` is never sent: Valkey then keeps the old value until `ttl`. `close()` waits (at most 5 s) only for orders already given.
 - Cancelling the future of `get` does not cancel the load that other callers share.
+- Cancelling the future of `invalidate` or `put`, even right after you got it, does not stop the operation: it still runs, and you no longer learn whether it failed. It may be applied after operations on the same key that you ask for later: a cancelled `put` can land after a later `invalidate`. Calling `close()` before it has run can leave the change unsent.
 - `Class` tokens carry no type arguments, so generic values such as `List<User>` are available from Kotlin only.
 
 ## Using it
@@ -343,6 +344,8 @@ Instances running the old and the new code share the same keys, for example duri
 
 - Number every field with `@ProtoNumber`, give new fields a default value, and do not reuse the number of a removed field.
 - **Without `@ProtoNumber`, reordering fields changes the stored format**, and two fields of the same type are read swapped, with no error.
+- **An enum without `@ProtoNumber` on its constants is stored by the position of the constant.** If you insert a constant in the middle, stored data reads as another constant, with no error. Number every constant.
+- **Make stored classes `final`, or `sealed` with `final` subclasses.** A subclass of an `open` `@Serializable` class, stored where the `open` class is declared (as the value or as a property), comes back from Valkey as the `open` class: its own fields are lost, with no error. A `sealed` class or interface keeps its subclasses.
 - **Renaming a subclass of a `sealed` class, or moving it to another package, changes the stored format**, because its name is stored. Set `@SerialName` from the start to keep it fixed.
 - Bytes that cannot be decoded count as absent: the value is loaded again and overwritten.
 - For an incompatible change, use a new cache name. While old and new instances run together, a `write` on one name does not invalidate the other, so either can serve old data until `ttl` (plus `localTtl` in `tiered`).
@@ -369,7 +372,7 @@ Under sustained writes, recovery may not finish until they slow down, because pe
 
 **Cancelling does not undo an order.** Once `put`, `invalidate` or `write` has ordered its change, it is sent even if you cancel the caller (`withTimeout`, `cancel` of a Java future): cancelling only stops your wait.
 
-**Closing.** `close()` waits at most 5 s for the changes already ordered to reach Valkey. With a heavily written key that may not be enough to send them all, even with a healthy server: the calls whose changes are not sent still end without error. If it is not enough, or keys are still pending from an outage, it logs one `WARNING` with the number of keys (which can be far smaller than the number of changes not sent), and Valkey can keep their old values until `ttl`. A change made after that (the block of a `write` that ends after `close()`) is not sent; it is logged once, and only if `close()` did not already warn.
+**Closing.** `close()` waits at most 5 s for the changes already ordered to reach Valkey. With a heavily written key that may not be enough to send them all, even with a healthy server: the calls whose changes are not sent still end without error. If it is not enough, or keys are still pending from an outage, it logs one `WARNING` with the number of keys (which can be far smaller than the number of changes not sent), and Valkey can keep their old values until `ttl`. A change made after that (the block of a `write` that ends after `close()`) is not sent; it is logged once, and only if `close()` did not already warn. An `invalidate` or `put` whose Java future was cancelled and that had not run when `close()` was called sends nothing and logs nothing.
 
 **Valkey refuses an order** (permissions or data). That is not an outage. A load logs it and uses the source. `put`, `invalidate` and `write` throw `SmartCacheException` after trying; with `write`, **your block has already run**, so do not repeat it blindly.
 
