@@ -84,8 +84,10 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      # El extractor de CodeQL se ejecuta dentro del compilador de Kotlin: con la memoria por defecto de Gradle, que
+      # hereda el demonio de Kotlin, la compilación termina en OutOfMemoryError.
       - name: compilar para CodeQL
-        run: ./gradlew classes
+        run: ./gradlew classes "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:java-kotlin
