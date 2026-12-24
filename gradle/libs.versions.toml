@@ -9,7 +9,7 @@ kotlin = "2.3.21"
 kotlinx-coroutines = "1.11.0"
 
 # kotlinx-serialization-protobuf (PLAN §2.1, §6, Task 1).
-kotlinx-serialization = "1.11.0"
+kotlinx-serialization = "1.13.0"
 
 # Caffeine, L1 de los tres modos (PLAN §1).
 caffeine = "3.3.1"
