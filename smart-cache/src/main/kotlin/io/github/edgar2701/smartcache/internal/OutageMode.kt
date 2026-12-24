@@ -107,6 +107,9 @@ internal class OutageMode(
     private var closed = false
     private var warned = false
 
+    /** Whether the line of a notice lost after [close] was logged; guarded by [lock]. */
+    private var noticeLossLogged = false
+
     /** Where the orders run, so that cancelling a caller does not cancel what it already ordered ([apart]). */
     private val orders = CoroutineScope(SupervisorJob())
     private val pending = LinkedHashSet<Pending>()
@@ -359,12 +362,21 @@ internal class OutageMode(
         key: Pending,
         unsent: Boolean = true,
     ) {
-        if (unsent && closed && !warned) {
-            warned = true
-            logger.log(
-                System.Logger.Level.WARNING,
-                "A change made after close() was not sent to Valkey, which can keep the old value until ttl",
-            )
+        if (closed && !warned) {
+            if (unsent) {
+                warned = true
+                logger.log(
+                    System.Logger.Level.WARNING,
+                    "A change made after close() was not sent to Valkey, which can keep the old value until ttl",
+                )
+            } else if (!noticeLossLogged) {
+                noticeLossLogged = true
+                logger.log(
+                    System.Logger.Level.WARNING,
+                    "A notice of a change could not be published after close(): other instances can serve the old value " +
+                        "until it expires in their memory",
+                )
+            }
         }
         if (pending.size >= OutageLimits.PENDING_LIMIT && key !in pending) {
             if (!overflowLogged) {

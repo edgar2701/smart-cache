@@ -201,7 +201,8 @@ public class SmartCaches internal constructor(
      * number of keys. Writes of one key are sent one at a time, so for a heavily written key that wait may not be enough
      * even with a healthy server: the calls whose changes are not sent still end without error.
      * A change made after that, such as the end of a `write` whose block was still running, is not sent; it is logged once,
-     * and only if this method did not already warn.
+     * and only if this method did not already warn. A notice to the other instances that cannot be published after that
+     * is logged once too, unless this method already warned.
      * Without it that daemon thread stays alive until the JVM exits. Calling it again has no effect.
      */
     override fun close() {

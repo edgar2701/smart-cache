@@ -17,6 +17,9 @@ import java.time.Duration
  *
  * It is a plain class and not a `data class` on purpose: the generated `toString`, `copy` and `componentN` of a data
  * class would expose the password. [toString] shows `password=***` when one is set and nothing else about it.
+ *
+ * Do not serialize or dump the object itself: the password is kept in a field, and whatever reads fields by reflection,
+ * as some serializers, debuggers and logging tools do, reads it. Keep the settings you read it from instead.
  */
 public class ValkeyConfig private constructor(
     @get:JvmSynthetic internal val host: String,
