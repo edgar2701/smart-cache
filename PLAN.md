@@ -221,7 +221,7 @@ The error is classified by its type in GLIDE, never by its message. `TimeoutExce
 
 **`close()` in `tiered`.** Before closing the client it removes the subscription (`unsubscribeLazy`, without a turn in the limiter) and, if not in outage mode, waits at most 0.5 s for GLIDE to say it is no longer subscribed. Without that, GLIDE 2.6.0 tries to resubscribe with the client already destroyed and writes an `ERROR` to standard output on each close. It does not use the blocking `unsubscribe`: without the `UNSUBSCRIBE` permission it would write one line per retry. If the deadline runs out without confirmation, a `DEBUG` line is left.
 
-**`close()`.** Before closing the client it waits, at most 5 s and blocking the thread, for what was already requested to reach Valkey. It is not always enough, not even with Valkey healthy: the waiting writes of a heavily written key go one at a time and may not all go out. Those that do not go out end without error. It counts all the keys of a `write` from the moment it starts invalidating: their `DEL`s are all requested at once, without waiting for the answer of one to request the next. If it is not enough, or pending keys from an outage remain, it logs a single `WARNING` with the number of keys (without them; it counts keys and not orders, so it can be much smaller than what was not sent): Valkey may keep their old values up to `ttl`. A change that arrives afterwards (the block of a `write` that ends after `close()`) is not sent and is notified once, if `close()` had not already notified. A notice to the other instances that cannot be published after `close()` is also logged, once, if `close()` had not already notified. The exception is an `invalidate` or `put` of the Java facade whose future was cancelled and that had not started when `close()` was called: it sends and logs nothing. Closing does not activate outage mode.
+**`close()`.** Before closing the client it waits, at most 5 s and blocking the thread, for what was already requested to reach Valkey. It is not always enough, not even with Valkey healthy: the waiting writes of a heavily written key go one at a time and may not all go out. Those that do not go out end without error. It counts all the keys of a `write` from the moment it starts invalidating: their `DEL`s are all requested at once, without waiting for the answer of one to request the next. If it is not enough, or pending keys from an outage remain, it logs a single `WARNING` with the number of keys (without them; it counts keys and not orders, so it can be much smaller than what was not sent): Valkey may keep their old values up to `ttl`. A change that arrives afterwards (the block of a `write` that ends after `close()`) is not sent and is logged once, if `close()` had not already logged it. A notice to the other instances that cannot be published after `close()` is also logged, once, if `close()` had not already logged it. The exception is an `invalidate` or `put` of the Java facade whose future was cancelled and that had not started when `close()` was called: it sends and logs nothing. Closing does not activate outage mode.
 
 | Operation | `tiered` | `remote` |
 |---|---|---|
@@ -631,13 +631,13 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 - Say that GLIDE's native *logger* writes to standard output and may show addresses, and that whoever uses the library configures it with `glide.api.logging.Logger`: the library does not change it. The check that the password does not leak covers GLIDE's default log level; whoever turns on its debug or trace log does so under their own responsibility.
 - Warn that `withTls(false)` with a password sends the password in the clear.
 - With a cluster primary down, the instance may alternate between normal and outage mode every 5 s: it empties L1 on each round and writes two log lines per round (§3.2).
-- During the normal restart of a cluster started down, the «this is not an outage, check credentials and configuration» `WARNING` may appear once, if a seed accepts TCP before the cluster is ready. The instance keeps retrying.
+- During the normal restart of a cluster started down, the "this is not an outage, check credentials and configuration" `WARNING` may appear once, if a seed accepts TCP before the cluster is ready. The instance keeps retrying.
 - The ACL permissions §2 asks for.
 - Java section of the README:
   - From Java, `source` and the block of `write` run on library threads (`Dispatchers.Default`) and must not block; blocking work goes to an *executor* of its own.
   - With `-ea`, the error may arrive as a copy of the same class whose cause is the original: compare by type or walk the causes.
   - Cancelling the future of `write`/`writeAll` cancels it at once for the caller, but the invalidation happens when the consumer's stage ends; if that stage never ends, nothing is invalidated. `close()` with a pending stage may not send the `DEL` (L2 keeps the value up to `ttl`).
-- Correct the KDoc of `maxEntries` in `CacheOptionsBuilder.kt` («`remote` keeps no entries in memory» is no longer true with `outageTtl`) and the comment of `GlideErrors.kt` that cites the report of task 6, which is not versioned.
+- Correct the KDoc of `maxEntries` in `CacheOptionsBuilder.kt` ("`remote` keeps no entries in memory" is no longer true with `outageTtl`) and the comment of `GlideErrors.kt` that cites the report of task 6, which is not versioned.
 
 **Done when** the examples run in `./gradlew build` and `check-oss-docs.sh` and the `build-logic` tests pass.
 
@@ -673,7 +673,7 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 **Files:** in `internal/`, `GlideL2Store.kt` and `DefaultSmartCache.kt`; also, `SmartCache.kt`.
 
 **Detail**
-- Limit in `GlideConnection.call` the simultaneous requests below GLIDE's limit, which is set explicitly. After waiting for a turn, look at outage mode again, so that queued operations do not each wait for an expiry. Only raising the limit is not enough: it moves the threshold.
+- Keep the simultaneous requests in `GlideConnection.call` below GLIDE's limit, which is set explicitly. After waiting for a turn, look at outage mode again, so that queued operations do not each wait for an expiry. Only raising the limit is not enough: it moves the threshold.
 - If a deletion is still refused, the key is left pending. GLIDE uses the same error type as for a permissions refusal and the message is not read: if meeting it forces changing §3.1, §3.2 or §3.3, ask Edgar first.
 - `ttl = Duration.INFINITE` is rejected when creating the cache with `IllegalArgumentException`: today it is accepted and cannot work in L2 (reasoned, not measured).
 - The KDoc of `write`, `invalidate` and `put` says that they throw `SmartCacheException` when Valkey refuses the order and, in `write`, that the block has already run.
@@ -718,7 +718,7 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 **Documentation** (in English, in `README.md`)
 
 5. The caller must not wait blocked (`runBlocking`, `join()`) on the threads the source uses: with 100 calls on `Dispatchers.IO`, 64 failed with `LoadTimeoutException`; from Java, the same with the source's *executor*. Give the source its own threads (`Dispatchers.IO.limitedParallelism(n)` or an *executor* of its own).
-6. How to take the notices to SLF4J: `org.slf4j:slf4j-jdk-platform-logging`, a dependency of whoever uses the library, not of the library.
+6. How to send the library's log to SLF4J: `org.slf4j:slf4j-jdk-platform-logging`, a dependency of whoever uses the library, not of the library.
 7. Example of `write` when Valkey refuses the deletion: save the result inside the block, because `write` throws even if the block ended.
 8. Valkey database 0 is always used.
 9. In Kotlin, the block of `write` runs in the caller's coroutine.

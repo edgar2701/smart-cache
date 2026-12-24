@@ -20,7 +20,7 @@ The question: is Glide 2.6.0 accepted with the same policy as kotlinx and lz4-ja
 - Metadata regenerated with Gradle in a new `GRADLE_USER_HOME` and narrowed with `scripts/expand-gradle-trust.sh`. The diff only adds entries.
 
 ## Result (measured data, not opinions)
-- Signature of the Glide JAR: valid with the key `87F51A88C7361DE5`. The UID of the key is «Glide for Redis»; gpg marks it as not certified.
+- Signature of the Glide JAR: valid with the key `87F51A88C7361DE5`. The UID of the key is "Glide for Redis"; gpg marks it as not certified.
 - Identity of the Glide key: **not cross-checked** (no official source of Valkey or Amazon publishes the fingerprint).
 - Identity of the Apache Commons key: **cross-checked** in the official KEYS file of the project.
 - Strict Gradle verification with a new `GRADLE_USER_HOME`: passes. AT-OS13 (`check-gradle-verification.sh`): OK.

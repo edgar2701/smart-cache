@@ -5,7 +5,7 @@
 # kotlin-gradle-plugin 2.3.21, latest stable 2.3.x (checked 2026-12-11).
 kotlin = "2.3.21"
 
-# kotlinx-coroutines-core-jvm y -test have the same version (ADR-009).
+# kotlinx-coroutines-core-jvm and -test have the same version (ADR-009).
 kotlinx-coroutines = "1.11.0"
 
 # kotlinx-serialization-protobuf (PLAN §2.1, §6).
@@ -20,7 +20,7 @@ protobuf-java = "4.36.2"
 # Valkey client (ADR-032).
 valkey-glide = "2.6.0"
 
-# JUnit Jupiter 5.14.5 y junit-platform-launcher 1.14.5, the platform that goes with it (ADR-004).
+# JUnit Jupiter 5.14.5 and junit-platform-launcher 1.14.5, the platform that goes with it (ADR-004).
 junit = "5.14.5"
 junit-platform = "1.14.5"
 

@@ -25,9 +25,9 @@ Alternatives of DM-3 and DM-42 that are not adopted, in the rows above: adopting
 Sources of the decision: PLAN §14, DM-3 **DECIDED** and DM-42 **DECIDED** (2026-12-10).
 
 External checks, queried on 2026-12-11 (local date):
-1. Spotless: README of the project at https://github.com/diffplug/spotless. It contains the Gradle plugin identifier `com.diffplug.spotless` and the ktlint support («ktlint 0.34+ support»). Besides, the plugin's page on the Gradle plugin portal answers with HTTP 200 (URL not linked, see Result).
+1. Spotless: README of the project at https://github.com/diffplug/spotless. It contains the Gradle plugin identifier `com.diffplug.spotless` and the ktlint support ("ktlint 0.34+ support"). Besides, the plugin's page on the Gradle plugin portal answers with HTTP 200 (URL not linked, see Result).
 2. ktlint as a Gradle plugin: the Gradle plugin portal has the plugin `org.jlleitschuh.gradle.ktlint` (HTTP 200, queried on 2026-12-11). The project uses Spotless with ktlint, as stated in point 1.
-3. Kotlin built-in ABI validation: official documentation at https://kotlinlang.org/docs/gradle-binary-compatibility-validation.html (HTTP 200). It says: «The Kotlin Gradle plugin includes support for binary compatibility validation».
+3. Kotlin built-in ABI validation: official documentation at https://kotlinlang.org/docs/gradle-binary-compatibility-validation.html (HTTP 200). It says: "The Kotlin Gradle plugin includes support for binary compatibility validation".
 4. CycloneDX plugin for Gradle: README of the project at https://github.com/CycloneDX/cyclonedx-gradle-plugin, which contains `id 'org.cyclonedx.bom'`. The plugin's page on the Gradle plugin portal also answers (HTTP 200).
 
 5. (2026-12-14, T-0.6 step 7) Formatting alternatives: plugin `org.jlleitschuh.gradle.ktlint` (portal, HTTP 200, latest version 15.0.1; README: minimum ktlint 1.0.1); `com.ncorti.ktfmt.gradle` (portal, latest version 0.29.0); README of Spotless (`plugin-gradle/README.md`): lists ktfmt and ktlint as Kotlin steps.

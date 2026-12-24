@@ -27,7 +27,7 @@ Central does not accept signing with subkeys ([GPG requirements](https://central
   gpg --fingerprint 12528422+edgar2701@users.noreply.github.com
   ```
 
-- [ ] Keep off the machine a copy of the private key and of the revocation certificate (`gpg` leaves it in `openpgp-revocs.d`, inside its directory).
+- [ ] Store a copy of the private key and of the revocation certificate outside the machine (`gpg` leaves it in `openpgp-revocs.d`, inside its directory).
 - [ ] Publish the key and check that it can be downloaded. `FPR` is the fingerprint without spaces:
 
   ```
@@ -90,7 +90,7 @@ gh api repos/edgar2701/smart-cache/rulesets/$RULESET_ID
 ```
 
 - [ ] Note the result in ADR-031. Its mentions of ADR-006 and ADR-008 belong to the previous plan: those ADRs no longer exist.
-- [ ] Update «Status of the DCO check» in `CONTRIBUTING.md`.
+- [ ] Update "Status of the DCO check" in `CONTRIBUTING.md`.
 
 ## 6. PR `develop` → `main`
 

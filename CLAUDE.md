@@ -68,5 +68,5 @@ Do not declare that something passes without having run it on that state of the 
 - Timing tests with `runTest` and a `Ticker` derived from its scheduler. No `sleep`, no `yield()` to synchronize and no repeating a test until it passes.
 - In `runTest`, a child `async` that fails makes the test fail even if it is caught in `await()`: use `runCatching` inside the `async`.
 - A test is not weakened or deleted so that the build passes.
-- Do not commit secrets, personal email addresses or local paths.
+- Do not push secrets, personal email addresses or local paths.
 - No agent opens, reads, copies or modifies `~/.gradle/gradle.properties` or private GPG keys (`~/.gnupg`). Signing tests use a throwaway key in a temporary `GNUPGHOME`.
