@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.minutes
 
@@ -20,14 +21,18 @@ internal object TieredCloseProbe {
     @JvmStatic
     fun main(args: Array<String>) {
         val (port, cluster) = args
-        val config =
+        val user = args.getOrNull(2)
+        var config =
             ValkeyConfig
                 .host("127.0.0.1")
                 .withPort(port.toInt())
                 .withTls(false)
                 .withCluster(cluster.toBoolean())
+        if (user != null) config = config.withCredentials(user, args[3])
         repeat(3) {
+            val start = System.nanoTime()
             SmartCaches.tiered(config, "app").use { Thread.sleep(1_000) }
+            println("PROBE-MILLIS ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) - 1_000}")
         }
         // What GLIDE writes for a client that was just closed may come a moment later.
         Thread.sleep(2_000)
@@ -72,6 +77,52 @@ class TieredCloseLogsTest {
     @Test
     fun `closing tiered writes no error, cluster`() {
         ClusterValkey.start().use { closesQuietly(it.port, cluster = true) }
+    }
+
+    @Test
+    fun `closing tiered writes no error with an ACL user that may unsubscribe`() {
+        StandaloneValkey.start().use { valkey ->
+            val password = valkey.createUser("+unsubscribe")
+            closesQuietly(valkey.port, cluster = false, "app", password)
+        }
+    }
+
+    /** `UNSUBSCRIBE` is not a permission the library requires: without it GLIDE is refused, once per close. */
+    @Test
+    fun `closing tiered writes one refusal per close with an ACL user that may not unsubscribe`() {
+        StandaloneValkey.start().use { valkey ->
+            val password = valkey.createUser()
+            val text = closes(valkey.port, cluster = false, "app", password)
+
+            val errors = text.lineSequence().filter { "ERROR" in it }.toList()
+            assertEquals(3, errors.size, "one line for each of the three closes:\n${text.takeLast(4000)}")
+            assertTrue(errors.all { "Failed to unsubscribe" in it }, text.takeLast(4000))
+        }
+    }
+
+    /** The ACL user that the README describes for `tiered` with the prefix `app`, plus [extra]; returns its password. */
+    private fun StandaloneValkey.createUser(vararg extra: String): String {
+        val password = UUID.randomUUID().toString()
+        cli(
+            "ACL",
+            "SETUSER",
+            "app",
+            "on",
+            ">$password",
+            "~app:*",
+            "resetchannels",
+            "&app:inv",
+            "-@all",
+            "+ping",
+            "+info",
+            "+get",
+            "+set",
+            "+del",
+            "+publish",
+            "+subscribe",
+            *extra,
+        )
+        return password
     }
 
     @Test
@@ -132,18 +183,30 @@ class TieredCloseLogsTest {
     private fun closesQuietly(
         port: Int,
         cluster: Boolean,
+        vararg credentials: String,
     ) {
+        val text = closes(port, cluster, *credentials)
+        assertFalse("ERROR" in text, "closing wrote an error:\n${text.takeLast(4000)}")
+        assertFalse("Failed to subscribe" in text, "closing wrote a subscription failure:\n${text.takeLast(4000)}")
+    }
+
+    /** What [TieredCloseProbe] wrote. */
+    private fun closes(
+        port: Int,
+        cluster: Boolean,
+        vararg credentials: String,
+    ): String {
         val output = File.createTempFile("smartcache-close", ".log")
         try {
-            val process = probe(TieredCloseProbe::class.java.name, output, "$port", "$cluster")
+            val process = probe(TieredCloseProbe::class.java.name, output, "$port", "$cluster", *credentials)
             val finished = process.waitFor(120, TimeUnit.SECONDS)
             if (!finished) process.destroyForcibly()
             val text = output.readText()
             assertTrue(finished, "the probe JVM did not finish:\n${text.takeLast(2000)}")
             assertEquals(0, process.exitValue(), "the probe JVM failed:\n${text.takeLast(2000)}")
             assertTrue("PROBE-END" in text, "the probe did not reach its end:\n${text.takeLast(2000)}")
-            assertFalse("ERROR" in text, "closing wrote an error:\n${text.takeLast(4000)}")
-            assertFalse("Failed to subscribe" in text, "closing wrote a subscription failure:\n${text.takeLast(4000)}")
+            println(text.lineSequence().filter { "PROBE-MILLIS" in it }.joinToString())
+            return text
         } finally {
             output.delete()
         }

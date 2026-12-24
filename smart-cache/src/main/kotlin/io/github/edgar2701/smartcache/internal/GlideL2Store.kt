@@ -121,20 +121,24 @@ internal class GlideConnection internal constructor(
 
     /**
      * Withdraws the subscription to [channel], before [close]. Without it GLIDE 2.6.0, once the client is dropped, tries
-     * to subscribe again and writes an `ERROR` to standard output. With Valkey answering it waits until Valkey confirms;
-     * in outage mode GLIDE is only told to stop wanting the channel. It takes no turn and does not wait in line, blocks
-     * for about [UNSUBSCRIBE_WAIT_MILLIS] at most and never throws: a failure only leaves that line of GLIDE.
+     * to subscribe again and writes an `ERROR` to standard output.
+     *
+     * GLIDE is told once to stop wanting the channel; then, with Valkey answering, this waits until GLIDE says it is not
+     * subscribed any more. GLIDE's blocking `unsubscribe` is not used: a user without the `UNSUBSCRIBE` permission (which
+     * the library does not require) would get an `ERROR` line per attempt. It takes no turn and does not wait in line,
+     * blocks for about [UNSUBSCRIBE_WAIT_MILLIS] at most and never throws: a failure only leaves a line of GLIDE.
      */
     fun unsubscribe(channel: String) {
         val current = client ?: return
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(UNSUBSCRIBE_WAIT_MILLIS)
+
+        fun <T> CompletableFuture<T>.within(): T = get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
         try {
-            val reply =
-                if (limiter.gate.isDown) {
-                    current.unsubscribeLazy(setOf(channel))
-                } else {
-                    current.unsubscribe(setOf(channel), UNSUBSCRIBE_WAIT_MILLIS)
-                }
-            reply.get(UNSUBSCRIBE_WAIT_MILLIS.toLong(), TimeUnit.MILLISECONDS)
+            current.unsubscribeLazy(setOf(channel)).within()
+            if (limiter.gate.isDown) return
+            while (System.nanoTime() < deadline && channel in subscribedChannels(current).within()) {
+                Thread.sleep(UNSUBSCRIBE_POLL_MILLIS)
+            }
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
         } catch (failure: Exception) {
@@ -143,6 +147,14 @@ internal class GlideConnection internal constructor(
         }
     }
 
+    /** The channels that GLIDE says it is subscribed to. It asks GLIDE's core, not Valkey. */
+    private fun subscribedChannels(current: BaseClient): CompletableFuture<List<String>> =
+        when (current) {
+            is GlideClusterClient -> current.subscriptions.thenApply { it.actualSubscriptions.values.flatten() }
+            is GlideClient -> current.subscriptions.thenApply { it.actualSubscriptions.values.flatten() }
+            else -> throw IllegalStateException("unknown client")
+        }
+
     fun close() {
         closed = true
         limiter.close()
@@ -150,7 +162,8 @@ internal class GlideConnection internal constructor(
     }
 
     companion object {
-        private const val UNSUBSCRIBE_WAIT_MILLIS = 1_000
+        private const val UNSUBSCRIBE_WAIT_MILLIS = 500L
+        private const val UNSUBSCRIBE_POLL_MILLIS = 5L
 
         private val logger = System.getLogger(CacheRuntime.LOGGER_NAME)
 
