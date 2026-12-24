@@ -327,6 +327,7 @@ Tamaño nominal: S = 0,5 días-persona, M = 1, L = 2,5.
 | 9 | Publicación 0.1.0 | 6.1, 8 | L |
 | 9.1 | Límite de peticiones en vuelo de GLIDE | 9 | M |
 | 9.2 | Correcciones antes de publicar 0.1.0 | 9.1 | M |
+| 9.3 | Documentación del repositorio en inglés | 9.2 | M |
 
 Se ejecutan en orden, de una en una. El detalle y los criterios de cada una están en §7.
 
@@ -731,3 +732,13 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 **Ronda 3 (Edgar: los menores conocidos entran en 0.1.0):** `TwoInstancesExample` falla con `IllegalStateException`, también dentro de un `launch`, y carga en las dos instancias; los ejemplos de `write` registran la excepción; `close()` espera el `SUBSCRIBE` en curso (dejaba una línea `ERROR` con Valkey sano) y deja una línea `DEBUG` si no se confirma la retirada; un aviso perdido después de `close()` se registra; la KDoc de `ValkeyConfig` dice que no se serialice; el job `valkey` del CI ejecuta el proyecto externo con Kotlin 2.2 (2.2.0 pasa y 2.1.0 no compila, medido); el README dice qué opciones rechaza cada modo. No cambia qué opciones acepta cada modo, y siguen sin decidir el límite de la cola de espera y unir los `DEL` repetidos (Task 9.1).
 
 **Terminada cuando** pasan los comandos de `CLAUDE.md` y el proyecto externo (`release/consumer-check/run.sh`), y el README cubre los puntos 5 a 10.
+
+### Task 9.3: Documentación del repositorio en inglés
+
+**Objetivo:** que lo versionado esté en inglés. Empieza cuando el PR de la tarea 9.2 esté fusionado y termina antes de construir el *bundle* (decidido por el mantenedor, 2026-12-24).
+
+**Alcance:** solo traducir, y cambiar en `CLAUDE.md` la regla del idioma. No se cambian reglas, decisiones ni código, y no se reescribe el historial. Los resúmenes al mantenedor siguen en español.
+
+**Archivos** (lista sacada por búsqueda automática; hay que repasarla): `PLAN.md`, `CLAUDE.md`, `.claude/agents/cache-consistency-reviewer.md`, `docs/publicacion.md`, `docs/adr/*.md` (contenido y nombres), y los comentarios y mensajes de `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.github/CODEOWNERS`, `.gitignore`, `gradle.properties`, `gradle/libs.versions.toml`, `docs/plan/allowed-doc-hosts.txt`, `build-logic/` y `scripts/`.
+
+**Terminada cuando** pasan los comandos de `CLAUDE.md`, los enlaces siguen resolviendo y las comprobaciones que leen esos documentos siguen exigiendo lo mismo.
