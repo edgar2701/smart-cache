@@ -701,7 +701,7 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 
 **Resultado.** Los puntos 1 a 4 se reprodujeron y están corregidos; A a D, hechos. Del punto 1, la causa era la hipótesis: al soltar el cliente, GLIDE vacía las suscripciones actuales, conserva la deseada e intenta resuscribir. Sin el permiso `UNSUBSCRIBE` queda una línea `ERROR` por cierre (documentado).
 
-**Ronda 2 (Edgar):** corregido el arranque *standalone* con `requestTimeout` ≥ 3 s y Valkey rechazando la conexión, que lanzaba en vez de arrancar en modo caído (§2); `UNSUBSCRIBE` pasa a estar en el `ACL SETUSER` de ejemplo; los ejemplos de `write` solo capturan la excepción si su bloque terminó; y un `write` de Java cuyo *future* ya se completó registra los borrados rechazados.
+**Ronda 2 (Edgar):** corregido el arranque *standalone* con `requestTimeout` ≥ 3 s y Valkey rechazando la conexión, que lanzaba en vez de arrancar en modo caído (§2); `UNSUBSCRIBE` pasa a estar en el `ACL SETUSER` de ejemplo; los ejemplos de `write` solo capturan la excepción si su bloque terminó; y un `write` de Java cuyo *future* ya se completó (`orTimeout`) registra los borrados rechazados.
 
 **Encontrado al hacerla, sin corregir:**
 - Quien espera con `runBlocking` en todos los hilos de `Dispatchers.Default` deja las cargas sin arrancar, y `loadTimeout` no salta: la llamada no termina. El README lo advierte.
@@ -729,6 +729,13 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Si se publica otro día, cambiar la fecha de 0.1.0 en `CHANGELOG.md`, y anotar en él lo que cambie para quien usa la librería.
 - La etiqueta `v0.1.0` va sobre el commit de `main` desde el que se construya el *bundle* nuevo.
 
-**Queda para después de 0.1.0:** las mismas opciones no sirven en todos los modos (`localTtl` se rechaza en `local`), y el CI no prueba un proyecto que use Kotlin 2.2.
+**Queda para después de 0.1.0:** las mismas opciones no sirven en todos los modos (`localTtl` se rechaza en `local`), y el CI no prueba un proyecto que use Kotlin 2.2. Además, para 0.1.1, sin corregir:
+
+- `TwoInstancesExample`: su fallo es una `TimeoutCancellationException`, que dentro de un `launch` se pierde en silencio.
+- Los ejemplos de `write` registran solo el mensaje, no la excepción.
+- El cierre no deja línea `DEBUG` si agota el plazo al retirar la suscripción; un `SUBSCRIBE` en curso al cerrar puede dejar la línea `ERROR`; falta la prueba de cierre tras arrancar caído.
+- README: «todos los ejemplos los compila el build» no vale para `TwoInstancesExample` (se compila en `valkeyTest`); «Testing a tiered cache» dice que carga en las dos instancias y solo carga en una; recomendar un prefijo aparte, nunca el de producción.
+- `TieredCloseLogsTest` no comprueba que la línea de `UNSUBSCRIBE` no contenga la contraseña; la contraseña es legible por reflexión o por serializadores de campos.
+- `JavaExamplesTest` no comprueba la causa; sobra la etiqueta «Cluster:» en `docs/cluster.md`.
 
 **Terminada cuando** pasan los comandos de `CLAUDE.md` y el proyecto externo (`release/consumer-check/run.sh`), y el README cubre los puntos 5 a 10.
