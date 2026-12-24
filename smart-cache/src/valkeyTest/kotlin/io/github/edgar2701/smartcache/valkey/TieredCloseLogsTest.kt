@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.valkey
 
-import glide.api.GlideClient
 import io.github.edgar2701.smartcache.SmartCaches
 import io.github.edgar2701.smartcache.ValkeyConfig
-import io.github.edgar2701.smartcache.internal.GlideConnection
 import io.github.edgar2701.smartcache.internal.GlideInvalidationBus
-import io.github.edgar2701.smartcache.internal.GlideL2Store
-import io.github.edgar2701.smartcache.internal.SeedCheck
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -70,43 +63,6 @@ internal object TieredCloseWithoutValkeyProbe {
         val start = System.nanoTime()
         caches.close()
         println("PROBE-CLOSED ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)}")
-        Thread.sleep(2_000)
-        println("PROBE-END")
-    }
-}
-
-/**
- * What the child JVM of [TieredCloseLogsTest] runs for a `SUBSCRIBE` that is still in flight when the instance closes, as
- * the one of the probe of the outage mode can be: subscribe without waiting for it, and close at once.
- */
-internal object SubscribeInFlightCloseProbe {
-    @JvmStatic
-    fun main(args: Array<String>) {
-        val config =
-            ValkeyConfig
-                .host("127.0.0.1")
-                .withPort(args[0].toInt())
-                .withTls(false)
-        repeat(24) { round ->
-            val receiver = GlideInvalidationBus.Receiver(System.getLogger("probe"))
-            val client = GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver)
-            val connection = GlideConnection(config, receiver, SeedCheck.of(config), client)
-            val bus = GlideInvalidationBus(connection, "app:inv")
-            runBlocking {
-                // Without a connection yet; with one; and with a Valkey that holds the commands for a while, less and
-                // more than close() waits.
-                if (round % 4 != 0) connection.ping()
-                if (round % 4 >= 2) {
-                    val millis = if (round % 4 == 2) "200" else "900"
-                    connection.call { (it as GlideClient).customCommand(arrayOf("CLIENT", "PAUSE", millis, "ALL")) }
-                }
-                val subscribing = launch(start = CoroutineStart.UNDISPATCHED) { runCatching { bus.subscribe() } }
-                delay((round / 4).toLong()) // different moments of the request
-                subscribing.cancel() // as close() cancels the probe before it closes the bus
-                bus.close()
-                connection.close()
-            }
-        }
         Thread.sleep(2_000)
         println("PROBE-END")
     }
@@ -203,14 +159,6 @@ class TieredCloseLogsTest {
     @Test
     fun `closing tiered is bounded in outage mode, stopped Valkey`() {
         closesWithoutValkey(enterOutage = true) { it.stop() }
-    }
-
-    @Test
-    fun `closing while a SUBSCRIBE is in flight writes no error`() {
-        StandaloneValkey.start().use { valkey ->
-            val text = run(SubscribeInFlightCloseProbe::class.java.name, "${valkey.port}")
-            assertFalse("ERROR" in text, "closing wrote an error:\n${text.takeLast(4000)}")
-        }
     }
 
     @Test

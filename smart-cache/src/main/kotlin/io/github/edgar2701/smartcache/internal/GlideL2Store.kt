@@ -145,28 +145,13 @@ internal class GlideConnection internal constructor(
      * subscribed any more. GLIDE's blocking `unsubscribe` is not used: a user without the `UNSUBSCRIBE` permission (which
      * the library does not require) would get an `ERROR` line per attempt. It takes no turn and does not wait in line,
      * blocks for about [UNSUBSCRIBE_WAIT_MILLIS] at most and never throws: what it could not do is logged at `DEBUG`.
-     *
-     * [subscribing] is the last `SUBSCRIBE`, which is waited for first: confirmed after the client is dropped, GLIDE
-     * would find a subscription it no longer wants and fail to withdraw it, with that same `ERROR`.
      */
-    fun unsubscribe(
-        channel: String,
-        subscribing: CompletableFuture<*>?,
-    ) {
+    fun unsubscribe(channel: String) {
         val current = client ?: return
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(UNSUBSCRIBE_WAIT_MILLIS)
 
         fun <T> CompletableFuture<T>.within(): T = get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
         try {
-            if (subscribing != null && !limiter.gate.isDown) {
-                try {
-                    subscribing.within()
-                } catch (interrupted: InterruptedException) {
-                    throw interrupted
-                } catch (_: Exception) {
-                    // It failed or is taking too long: the channel is withdrawn all the same.
-                }
-            }
             current.unsubscribeLazy(setOf(channel)).within()
             if (limiter.gate.isDown) return
             while (channel in subscribedChannels(current).within()) {
