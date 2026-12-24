@@ -14,7 +14,7 @@ Una librería de caché para Kotlin y Java con una sola API y tres modos:
 
 Los valores se guardan en Valkey como protobuf. Quien usa la librería no escribe ningún códec.
 
-**Fuera de la primera versión:** degradación del canal, detección de huecos y latidos, cortacircuitos configurable (§3.2 usa una regla fija), compresión, métricas, contadores y eventos, *lock* distribuido, precarga, otros formatos (JSON, Jackson), perfiles, caché de ausencias, `invalidateAll`, TTL por entrada, límite por peso, archivo de configuración, BOM y testkit publicado. Una idea nueva se anota en un issue; no entra en este plan.
+**Fuera de la primera versión:** degradación del canal, detección de huecos y latidos, cortacircuitos configurable (§3.2 usa una regla fija), compresión, métricas, contadores y eventos, *lock* distribuido, precarga, otros formatos (JSON, Jackson), perfiles, caché de ausencias, `invalidateAll`, TTL por entrada, límite por peso, elección de la base de datos de Valkey (se usa la 0), archivo de configuración, BOM y testkit publicado. Una idea nueva se anota en un issue; no entra en este plan.
 
 **Límite de tráfico: lo pone el gateway**, no la librería (decidido por el mantenedor, 2026-12-21). La carga única por clave protege la fuente de lecturas simultáneas del mismo dato en una instancia. No la protege de muchas claves inexistentes: como `null` no se guarda, cada petición llega a la fuente.
 
@@ -320,6 +320,7 @@ Tamaño nominal: S = 0,5 días-persona, M = 1, L = 2,5.
 | 8 | README y ejemplos | 6, 7 | S |
 | 9 | Publicación 0.1.0 | 6.1, 8 | L |
 | 9.1 | Límite de peticiones en vuelo de GLIDE | 9 | M |
+| 9.2 | Correcciones antes de publicar 0.1.0 | 9.1 | M |
 
 Se ejecutan en orden, de una en una. El detalle y los criterios de cada una están en §7.
 
@@ -327,7 +328,7 @@ Total nominal: 14 días-persona. Con el factor 1,7 del plan anterior, unos 24; a
 
 **Camino corto:** tras la tarea 2 ya hay una caché en memoria utilizable; tras la 6, los tres modos completos.
 
-Las pruebas con Valkey real usan Docker y son dos tareas de Gradle aparte: `valkeyTest` (§7, tarea 4) y `functionalTest`, con dos instancias completas (§7, tarea 6.1). Sin Docker fallan, no se omiten. La versión 0.1.0 no se publica sin las dos en verde, ni antes de terminar la tarea 9.1. Las de tiempo usan `runTest` y un `Ticker` derivado de su planificador.
+Las pruebas con Valkey real usan Docker y son dos tareas de Gradle aparte: `valkeyTest` (§7, tarea 4) y `functionalTest`, con dos instancias completas (§7, tarea 6.1). Sin Docker fallan, no se omiten. La versión 0.1.0 no se publica sin las dos en verde, ni antes de terminar las tareas 9.1 y 9.2. Las de tiempo usan `runTest` y un `Ticker` derivado de su planificador.
 
 ### 5.1 Datos ya medidos que ahorran trabajo
 
@@ -685,3 +686,34 @@ Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita 
 - Se rechaza `ttl = Duration.INFINITE`.
 
 **Terminada cuando** pasan `./gradlew build`, `./gradlew valkeyTest` y `./gradlew functionalTest`. La versión que se publica es un commit que ya la incluye.
+
+### Task 9.2: Correcciones antes de publicar 0.1.0
+
+**Objetivo:** corregir lo que salió al integrar la librería en otro proyecto y los menores de las revisiones que afectan a quien la usa. Es requisito para publicar 0.1.0. El *bundle* ya validado en Central se descarta (*Drop*) y se repite `docs/publicacion.md` desde el paso 7.
+
+**Revisores:** el de la tarea, `cache-consistency-reviewer`, `ecc:silent-failure-hunter` y `ecc:security-reviewer`.
+
+**Código.** Cada punto se reproduce primero con una prueba que falla; si no se reproduce, se anota aquí y no se cambia nada.
+
+1. **`ERROR` de GLIDE en cada cierre de `tiered`**, con Valkey sano: `Failed to subscribe Exact channels: Internal client has been dropped`, en la salida estándar. Se reproduce con `SmartCaches.tiered(config, prefix).use { Thread.sleep(1000) }`. Causa sin investigar; hipótesis: `GlideConnection.close()` cierra el cliente con la suscripción activa. Si no se puede evitar sin cambiar el registro de GLIDE de la aplicación, se documenta en el README.
+2. **`ValkeyConfig.withRequestTimeout` con una duración negativa enorme** lanza `ArithmeticException` en vez de `IllegalArgumentException`: `requestTimeoutMillis` se calcula antes del `require`.
+3. **Getters `internal` de `ValkeyConfig`, contraseña incluida**, visibles desde Java con su nombre alterado. Ocultarlos con `@get:JvmSynthetic`, sin cambiar la API pública, y probarlo desde Java.
+4. **Fallos sin registro en un *future* cancelado** (`internal/OutageMode.kt`): una orden de `invalidate` o `put` que termina de inmediato con un `Error` de la JVM no deja log, y tampoco la cancelación que llega entre la comprobación y la entrega del resultado. No se conoce un caso real con GLIDE.
+
+**Documentación** (en inglés, en `README.md`)
+
+5. Quien llama no debe esperar bloqueado (`runBlocking`, `join()`) en los hilos que usa la fuente: con 100 llamadas en `Dispatchers.IO`, 64 fallaron con `LoadTimeoutException`; desde Java, igual con el *executor* de la fuente. Dar a la fuente sus propios hilos (`Dispatchers.IO.limitedParallelism(n)` o un *executor* propio).
+6. Cómo llevar los avisos a SLF4J: `org.slf4j:slf4j-jdk-platform-logging`, dependencia de quien usa la librería, no de ella.
+7. Ejemplo de `write` cuando Valkey rechaza el borrado: guardar el resultado dentro del bloque, porque `write` lanza aunque el bloque haya terminado.
+8. Siempre se usa la base de datos 0 de Valkey.
+9. En Kotlin, el bloque de `write` corre en la corrutina de quien llama.
+10. En los ejemplos con usuario ACL, `System.getenv("VALKEY_PASSWORD")` sin definir da un `NullPointerException` poco claro: mostrar el error de configuración de forma explícita.
+
+**Publicación**
+
+- Si se publica otro día, cambiar la fecha de 0.1.0 en `CHANGELOG.md`, y anotar en él lo que cambie para quien usa la librería.
+- La etiqueta `v0.1.0` va sobre el commit de `main` desde el que se construya el *bundle* nuevo.
+
+**Queda para después de 0.1.0:** las mismas opciones no sirven en todos los modos (`localTtl` se rechaza en `local`), y el CI no prueba un proyecto que use Kotlin 2.2.
+
+**Terminada cuando** pasan los comandos de `CLAUDE.md` y el proyecto externo (`release/consumer-check/run.sh`), y el README cubre los puntos 5 a 10.
