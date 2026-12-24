@@ -18,7 +18,7 @@ caffeine = "3.3.1"
 protobuf-java = "4.36.2"
 
 # Cliente de Valkey (ADR-032).
-valkey-glide = "2.6.0"
+valkey-glide = "2.7.0"
 
 # JUnit Jupiter 5.14.5 y junit-platform-launcher 1.14.5, la plataforma que le corresponde (ADR-004).
 junit = "5.14.5"
