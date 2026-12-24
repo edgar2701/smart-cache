@@ -2,6 +2,7 @@
 package io.github.edgar2701.smartcache
 
 import io.github.edgar2701.smartcache.internal.CacheRuntime
+import io.github.edgar2701.smartcache.internal.Checkpoints
 import java.util.concurrent.CountDownLatch
 
 /**
@@ -15,6 +16,11 @@ internal object JavaFixtures {
 
     @JvmStatic
     fun newHub(): InMemoryBusHub = InMemoryBusHub()
+
+    /** A `local` [SmartCachesAsync] that counts [joined] down when a `get` joins a load already in flight. */
+    @JvmStatic
+    fun local(joined: CountDownLatch): SmartCachesAsync =
+        SmartCaches(CacheRuntime(checkpoints = Checkpoints(afterJoin = { joined.countDown() }))).asAsync()
 
     /** A `remote` [SmartCachesAsync] with the prefix `app` over [store]. */
     @JvmStatic

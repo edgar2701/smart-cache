@@ -82,6 +82,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
             sourceCancelledError = { cancellation ->
                 SmartCacheException("The source of truth threw a CancellationException while the load was active", cancellation)
             },
+            afterJoin = runtime.checkpoints.afterJoin,
         )
     private val checkpoints = runtime.checkpoints
     private val logger = runtime.logger

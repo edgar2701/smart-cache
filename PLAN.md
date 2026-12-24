@@ -177,6 +177,7 @@ aviso recibido:     si originId es propio, ignorar; si no, drop(key)
 - `remote`: sin L1 ni avisos; se mantiene la carga única por clave.
 - `put` en `tiered` no escribe en L1: la siguiente lectura trae el valor de L2. Evita que dos `put` simultáneos dejen en L1 el perdedor.
 - La carga corre en un *scope* propio: cancelar a quien espera no la cancela.
+- Un `get` que llega justo al terminar una carga (ya no encontró el dato en L1 y la carga se retiró antes de que se uniera a ella) empieza otra, que puede volver a consultar la fuente: en `local` la consulta; en `tiered` lee antes L2 y solo la consulta si allí no hay un valor legible (con Valkey caído, va a la fuente). En `remote`, sin L1 en modo normal, toda lectura posterior a una carga lee antes L2. No son dos cargas a la vez, porque la anterior ya había terminado, y no añade ninguna ventana de dato viejo a las de §3.3.
 
 ### 3.1 Fallos
 
