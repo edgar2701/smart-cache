@@ -53,7 +53,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     /** Built once, when the cache is created. */
     private val codec: ValueCodec<V>,
     /** The name of the cache, for the pending keys of [outage]. */
-    private val name: String,
+    override val name: String,
     /** The outage mode of the instance, shared by its caches (§3.2). */
     private val outage: OutageMode,
     /**
@@ -64,6 +64,8 @@ internal class RemoteSmartCache<K : Any, V : Any>(
 ) : SmartCache<K, V>,
     ManagedCache {
     private val marks = Marks()
+
+    override val ttl: Duration get() = options.ttl
 
     /** Whether this is `tiered`: L1 in normal mode too. */
     private val tiered = options.localTtl != null
@@ -93,7 +95,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
 
     override suspend fun get(key: K): V? {
         val encoded = encode(key)
-        if (tiered || outage.isDown) {
+        if (tiered || outage.skipsL2(name, encoded)) {
             @Suppress("UNCHECKED_CAST")
             (local?.getIfPresent(encoded) as V?)?.let { return it }
         }
@@ -221,6 +223,10 @@ internal class RemoteSmartCache<K : Any, V : Any>(
 
     /** §3's "notice received" for a notice of another instance: only `drop`. */
     override fun onNotice(encoded: String) {
+        drop(encoded)
+    }
+
+    override fun dropKey(encoded: String) {
         drop(encoded)
     }
 
@@ -368,7 +374,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     ): V? {
         val mark = marks.read(encoded)
         checkpoints.afterMark(encoded)
-        if (outage.isDown) return loadDuringOutage(encoded, key, deadline, mark)
+        if (outage.skipsL2(name, encoded)) return loadDuringOutage(encoded, key, deadline, mark)
         val l2Key = l2KeyPrefix + encoded
         var overwrite = false
         val cached =
