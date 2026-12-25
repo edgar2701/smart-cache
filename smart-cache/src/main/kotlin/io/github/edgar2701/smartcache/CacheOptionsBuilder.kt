@@ -27,16 +27,18 @@ public class CacheOptionsBuilder internal constructor() {
 
     /**
      * Greater than zero and not above [ttl]; `local` rejects it. While Valkey does not answer (the outage mode of
-     * [SmartCaches.remote] and [SmartCaches.tiered]), what a `get` loads or a `put` stores stays in memory this long.
-     * In `tiered` it defaults to [localTtl]. In `remote` it has no default: without it, every `get` of the outage asks
-     * the source of truth and nothing is kept in memory.
+     * [SmartCaches.remote] and [SmartCaches.tiered]), what a `get` loads or a `put` stores stays in memory this long,
+     * and so does what a `get` loads of a key whose deletion Valkey refused after an outage. In `tiered` it defaults to
+     * [localTtl]. In `remote` it has no default: without it, every `get` of the outage asks the source of truth and
+     * nothing is kept in memory.
      */
     @get:JvmSynthetic @set:JvmSynthetic
     public var outageTtl: Duration? = null
 
     /**
      * Greater than zero. Maximum number of entries in memory (per cache). Default 10 000. It bounds `local`, `tiered`,
-     * and `remote` with [outageTtl], which keeps entries in memory only while Valkey does not answer.
+     * and `remote` with [outageTtl], which keeps entries in memory only while Valkey does not answer, or for a key whose
+     * deletion Valkey refused after an outage.
      */
     public var maxEntries: Long = 10_000
 

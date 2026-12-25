@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- A deletion that Valkey refuses while an instance recovers from an outage (for example `READONLY` or `NOREPLICAS` during a failover) is now tried again until Valkey accepts it or the `ttl` passes. Before, the key was forgotten and the instance could serve its old value until `ttl`.
+
 ## [0.1.0] - 2026-12-24
 
 First version. Java 11 or later, and Kotlin 2.2 or later to compile Kotlin code against it; `io.github.edgar2701:smart-cache`.

@@ -26,10 +26,10 @@ import kotlin.time.Duration.Companion.seconds
 internal enum class RecoveryStep { DELETE_PENDING, BUMP_MARKS, CLEAR_MEMORY, SWITCH }
 
 internal object OutageLimits {
-    /** How often the probe asks Valkey while it is down (§3.2). */
+    /** How often the probe asks Valkey while it is down, and the wait between retry rounds (§3.2). */
     val PROBE_INTERVAL: Duration = 5.seconds
 
-    /** The most pending keys an instance keeps (§3.2). */
+    /** The most pending and undeleted keys an instance keeps together (§3.2). */
     const val PENDING_LIMIT = 100_000
 }
 
@@ -51,11 +51,11 @@ private const val CLOSE_POLL_MILLIS = 5L
 /**
  * The outage mode of §3.2, one per [io.github.edgar2701.smartcache.SmartCaches], shared by its caches.
  *
- * **State.** [isDown], and the pending keys: a set of (cache, key) changed while Valkey was down (or by an order whose
- * answer timed out, which may or may not have been applied), at most [OutageLimits.PENDING_LIMIT]. One lock guards
- * both: noting a pending key ([notePending], [recordFailure]) and switching back to normal mode are one step each under
- * it, so a key noted while the recovery runs is never lost. Nothing calls Valkey, the source or a listener with the
- * lock held, and nothing suspends inside it.
+ * **State.** [isDown], the pending keys (a set of (cache, key) changed while Valkey was down, or by an order whose answer
+ * timed out, which may or may not have been applied) and the undeleted keys (below). Pending and undeleted keys share
+ * the limit [OutageLimits.PENDING_LIMIT], and one lock guards them all: noting a pending key ([notePending],
+ * [recordFailure]) and switching back to normal mode are one step each under it, so a key noted while the recovery runs
+ * is never lost. Nothing calls Valkey, the source or a listener with the lock held, and nothing suspends inside it.
  *
  * **Probe.** On entering, a coroutine in the scope of the instance waits [OutageLimits.PROBE_INTERVAL], asks [probe]
  * (`PING`, and in `tiered` the subscription when it is missing), and if Valkey answers runs the recovery; otherwise it
@@ -65,15 +65,24 @@ private const val CLOSE_POLL_MILLIS = 5L
  *
  * **Recovery**, in the order of §3.2:
  * 1. Take the pending keys (the set is emptied), and for each one `DEL` it in L2 and publish its notice. If Valkey does
- *    not answer, the keys not yet done go back to the set and the instance stays down. An order Valkey refuses (data or
- *    permissions) is logged and that key is dropped: it would fail the same way in normal mode.
+ *    not answer, the keys not yet done go back to the set and the instance stays down. A notice Valkey refuses is
+ *    logged. A `DEL` it refuses (data or permissions) leaves that key undeleted, and the recovery goes on.
  * 2. Increment every mark of every cache, each under its own lock, and only then empty the memories and detach the
  *    loads in flight: a load that began during the outage no longer stores anything.
  * 3. Under the lock: if no key was noted meanwhile, go back to normal mode; otherwise repeat from 1.
  *
- * One line in the log on entering (WARNING) and one on leaving (INFO), one WARNING if the pending keys overflow, and
- * one WARNING per class name of a probe failure that is not a Valkey that does not answer. None holds a key, a value or
- * a password.
+ * **Undeleted keys.** A refused `DEL` does not keep the instance down, because Valkey may refuse it for a while (a
+ * failover) or always (permissions). The retries run in the background, one `DEL` at a time, in rounds that start
+ * [OutageLimits.PROBE_INTERVAL] after the previous one ends. A retry that succeeds drops the key from memory and
+ * publishes its notice. Until the key leaves [undeleted], [skipsL2] is true for it: its `get` neither reads nor writes
+ * L2. It leaves when a retry succeeds, when a `DEL` or `SET` of it by this instance succeeds, or when the `ttl` of its
+ * cache passes since its last refusal. A new outage moves the undeleted keys back to pending.
+ *
+ * One line in the log on entering (WARNING) and one on leaving (INFO), one WARNING if the pending and undeleted keys
+ * overflow, one WARNING per class name of a probe failure that is not a Valkey that does not answer, one WARNING per
+ * recovery that leaves undeleted keys, one INFO when a retry or another order takes out the last one (not when they
+ * expire, and not during an outage), one WARNING each time some expire, and one WARNING per class name of a retry that
+ * fails for another cause. None holds a key, a value or a password.
  */
 internal class OutageMode(
     private val scope: CoroutineScope,
