@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# CodeRabbit only reviews pull requests to the default branch (main) unless told otherwise; ours go to develop.
+reviews:
+  auto_review:
+    enabled: true
+    base_branches:
+      - "^develop$"
