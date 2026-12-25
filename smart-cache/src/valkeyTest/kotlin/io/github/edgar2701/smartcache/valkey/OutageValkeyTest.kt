@@ -203,6 +203,39 @@ class OutageValkeyTest {
     }
 
     @Test
+    fun `a DEL refused with NOREPLICAS during the recovery does not leave the old value being served, and is retried`() {
+        StandaloneValkey.start().use { valkey ->
+            val prefix = prefix()
+            val key = "$prefix:items:1"
+            val loads = AtomicInteger()
+            val caches = SmartCaches.tiered(config1s(valkey), prefix)
+            try {
+                val onA = caches.items(loads)
+                assertEquals(Item("1", "v1"), runBlocking { onA.get("1") })
+                val old = valkey.cli("GET", key)
+                assertTrue(old.isNotEmpty(), "Valkey holds the old value")
+
+                // Writes are held, so the DEL gets no answer. It is run at the unpause, after the replicas are required:
+                // without any, Valkey refuses it, and every later write, with NOREPLICAS.
+                valkey.cli("CLIENT", "PAUSE", "30000", "WRITE")
+                runBlocking { onA.invalidate("1") }
+                assertTrue(caches.isInOutage(), "the DEL got no answer")
+                valkey.cli("CONFIG", "SET", "min-replicas-to-write", "1")
+                valkey.cli("CLIENT", "UNPAUSE")
+
+                awaitRecovered(caches)
+                assertEquals(old, valkey.cli("GET", key), "the DEL was refused: Valkey still holds the old value")
+                assertEquals(Item("1", "v2"), runBlocking { onA.get("1") }, "the new value while the key is undeleted")
+
+                valkey.cli("CONFIG", "SET", "min-replicas-to-write", "0")
+                awaitCondition("the retried DEL removes the old value from Valkey") { valkey.cli("GET", key).isEmpty() }
+            } finally {
+                caches.close()
+            }
+        }
+    }
+
+    @Test
     fun `a wrong TLS setting on a cluster throws, because a seed answers by TCP`() {
         ClusterValkey.start().use { cluster ->
             val tls =
