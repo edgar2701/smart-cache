@@ -266,6 +266,14 @@ internal class GlideL2Store internal constructor(
         return connection.call(writes) { it.set(gs(key), gs(value), options) } != null
     }
 
+    override suspend fun setLoaded(
+        key: String,
+        value: ByteArray,
+        ttl: Duration,
+        onlyIfAbsent: Boolean,
+        isCurrent: () -> Boolean,
+    ): Boolean = set(key, value, ttl, onlyIfAbsent)
+
     override suspend fun delete(key: String) {
         connection.call(key) { it.del(arrayOf<GlideString>(gs(key))) }
     }

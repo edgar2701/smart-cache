@@ -426,7 +426,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
         val written =
             try {
                 // `false` means NX found another value: it stays, and the loaded value is returned without a re-read (§3).
-                l2.set(l2Key, bytes, options.ttl, onlyIfAbsent = !overwrite)
+                l2.setLoaded(l2Key, bytes, options.ttl, onlyIfAbsent = !overwrite, isCurrent = { marks.read(encoded) == mark })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: L2StoreException) {

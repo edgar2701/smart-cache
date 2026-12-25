@@ -116,6 +116,16 @@ internal class RequestLimiter(
         return waiting.outcome.thenApply { it }
     }
 
+    /**
+     * [send] of the `SET` of a load on the key [writes]. A request that is not sent completes the future with `null`.
+     * For now it is sent as a `SET NX`: it takes no key and [isCurrent] is not called.
+     */
+    suspend fun <T : Any> sendLoaded(
+        writes: String,
+        isCurrent: () -> Boolean,
+        request: () -> CompletableFuture<T?>,
+    ): CompletableFuture<T?> = send(null, request)
+
     /** Takes a turn for [waiting], or puts it in line. Call it with [lock] held. */
     private fun takeTurn(waiting: Waiting<*>): Boolean {
         val full = free == 0 || line.isNotEmpty() || serving
