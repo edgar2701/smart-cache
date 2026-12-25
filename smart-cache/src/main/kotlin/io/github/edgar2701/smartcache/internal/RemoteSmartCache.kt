@@ -363,9 +363,10 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     }
 
     /**
-     * §3's `get` after the single flight: read L2; on a miss ask the source and store with `SET NX`; in `tiered`, keep
-     * in L1 what L2 holds if the mark did not change. During an outage, for an undeleted key, or once an order of this
-     * load gets no answer, §3.2's instead ([loadDuringOutage]).
+     * §3's `get` after the single flight: read L2; on a miss ask the source and store with `SET NX`, which is not sent
+     * if the mark changed or the key has an uncompleted write; in `tiered`, keep in L1 what L2 holds if the mark did not
+     * change. During an outage, for an undeleted key, or once an order of this load gets no answer, §3.2's instead
+     * ([loadDuringOutage]).
      */
     private suspend fun load(
         encoded: String,
@@ -425,7 +426,8 @@ internal class RemoteSmartCache<K : Any, V : Any>(
             }
         val written =
             try {
-                // `false` means NX found another value: it stays, and the loaded value is returned without a re-read (§3).
+                // `false`: NX found another value, which stays, or the SET was not sent because of a change of the key (§3.2).
+                // Either way the loaded value is returned without a re-read (§3).
                 l2.setLoaded(l2Key, bytes, options.ttl, onlyIfAbsent = !overwrite, isCurrent = { marks.read(encoded) == mark })
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -443,7 +445,8 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                 false
             }
         checkpoints.afterL2Set(encoded)
-        // In normal mode L1 keeps a loaded value only if L2 has it: not if NX found another value or Valkey refused the SET.
+        // In normal mode L1 keeps a loaded value only if L2 has it: not if the SET was not sent, NX found another value or
+        // Valkey refused it.
         if (written) options.localTtl?.let { storeInLocal(encoded, value, mark, it) }
         if (!tiered) checkpoints.afterStore(encoded)
         return value

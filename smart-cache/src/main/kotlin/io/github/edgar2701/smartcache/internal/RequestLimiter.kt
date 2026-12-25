@@ -51,7 +51,8 @@ internal object RecoveryTraffic : CoroutineContext.Element, CoroutineContext.Key
  *
  * **One uncompleted write per key.** GLIDE does not keep the order of its calls (measured with 2.6.0): a `DEL` handed
  * to it while a `SET` of the key is uncompleted may be applied first, and the value stays. So a write waits until the
- * one before it of the same key is completed.
+ * one before it of the same key is completed. The `SET` of a load ([sendLoaded]) takes its key too, but never waits for
+ * it: behind another write of the key it is not sent.
  */
 internal class RequestLimiter(
     maxRequests: Int = MAX_REQUESTS,
@@ -89,7 +90,31 @@ internal class RequestLimiter(
     suspend fun <T> send(
         writes: String?,
         request: () -> CompletableFuture<T>,
-    ): CompletableFuture<T> {
+    ): CompletableFuture<T> = checkNotNull(submit(writes, waitsForKey = true, request))
+
+    /**
+     * [send] of the `SET` of a load on the key [writes], which is not sent if another write of the key is uncompleted,
+     * or if [isCurrent] is `false` once the key is taken and the turn has come, right before [request] would be called.
+     * A request that is not sent for these reasons completes the future with `null`; it is not a failure.
+     *
+     * [isCurrent] may be called from any thread, the one that completed another request included: it must not block.
+     */
+    suspend fun <T : Any> sendLoaded(
+        writes: String,
+        isCurrent: () -> Boolean,
+        request: () -> CompletableFuture<T?>,
+    ): CompletableFuture<T?> =
+        submit(writes, waitsForKey = false) {
+            // Over at once when skipped: its turn and its key are passed on as those of any completed request.
+            if (isCurrent()) request() else CompletableFuture.completedFuture(null)
+        } ?: CompletableFuture.completedFuture(null)
+
+    /** [send]; without [waitsForKey], gives back `null`, and takes nothing, if the key has an uncompleted write. */
+    private suspend fun <T> submit(
+        writes: String?,
+        waitsForKey: Boolean,
+        request: () -> CompletableFuture<T>,
+    ): CompletableFuture<T>? {
         val turnless = currentCoroutineContext()[RecoveryTraffic] != null
         val waiting = Waiting(writes, turnless, request, CompletableFuture<T>())
         val now =
@@ -97,6 +122,7 @@ internal class RequestLimiter(
                 if (closed) throw closedFailure()
                 val behind = writes?.let { writing[it] }
                 if (behind != null) {
+                    if (!waitsForKey) return null
                     behind.addLast(waiting)
                     false
                 } else {
@@ -115,16 +141,6 @@ internal class RequestLimiter(
         }
         return waiting.outcome.thenApply { it }
     }
-
-    /**
-     * [send] of the `SET` of a load on the key [writes]. A request that is not sent completes the future with `null`.
-     * For now it is sent as a `SET NX`: it takes no key and [isCurrent] is not called.
-     */
-    suspend fun <T : Any> sendLoaded(
-        writes: String,
-        isCurrent: () -> Boolean,
-        request: () -> CompletableFuture<T?>,
-    ): CompletableFuture<T?> = send(null, request)
 
     /** Takes a turn for [waiting], or puts it in line. Call it with [lock] held. */
     private fun takeTurn(waiting: Waiting<*>): Boolean {

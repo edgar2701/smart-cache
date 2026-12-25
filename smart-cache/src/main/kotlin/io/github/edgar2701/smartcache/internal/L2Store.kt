@@ -35,7 +35,7 @@ internal interface L2Store {
         ttl: Duration,
         onlyIfAbsent: Boolean,
         isCurrent: () -> Boolean,
-    ): Boolean = set(key, value, ttl, onlyIfAbsent)
+    ): Boolean
 
     /** Deletes [key]; deleting a missing key is not an error. */
     suspend fun delete(key: String)
