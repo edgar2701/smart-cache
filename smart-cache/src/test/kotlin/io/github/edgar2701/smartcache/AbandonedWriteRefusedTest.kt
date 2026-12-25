@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache
 
+import io.github.edgar2701.smartcache.internal.Checkpoints
 import io.github.edgar2701.smartcache.internal.DefaultSmartCachesAsync
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeoutException
 import java.util.function.Supplier
 
 /** A `DEL` of `write` that Valkey refuses when nobody waits for it any more is logged (PLAN §3.2). */
@@ -27,8 +29,11 @@ class AbandonedWriteRefusedTest {
     private val store = InMemoryL2Store().apply { failAll(L2Op.DELETE, InMemoryL2Store.rejected()) }
     private val logger = CapturingLogger()
 
-    private fun TestScope.withCache(block: (SmartCaches, SmartCacheAsync<String, String>) -> Unit) {
-        val caches = remoteCaches(store, logger = logger)
+    private fun TestScope.withCache(
+        checkpoints: Checkpoints = Checkpoints.NONE,
+        block: (SmartCaches, SmartCacheAsync<String, String>) -> Unit,
+    ) {
+        val caches = remoteCaches(store, checkpoints = checkpoints, logger = logger)
         DefaultSmartCachesAsync(caches, StandardTestDispatcher(testScheduler)).use { facade ->
             val source = { _: String -> CompletableFuture.completedFuture("source") }
             block(caches, facade.cache("c", String::class.java, String::class.java, source, CacheOptions.ttl(TTL)))
@@ -80,6 +85,64 @@ class AbandonedWriteRefusedTest {
                 assertWarnings(0)
             }
         }
+
+    /** As `orTimeout` does: the future is completed from outside, and the operation goes on. */
+    private fun TestScope.expiredFuture(
+        warnings: Int,
+        outcome: (CompletableFuture<String>) -> Unit = { it.complete("saved") },
+        write: (SmartCacheAsync<String, String>, Supplier<CompletableFuture<String>>) -> CompletableFuture<String>,
+    ) = withCache { _, cache ->
+        val stage = CompletableFuture<String>()
+        val future = write(cache) { stage }
+        runCurrent()
+        assertTrue(future.completeExceptionally(TimeoutException()))
+        runCurrent()
+        assertWarnings(0)
+
+        outcome(stage)
+        runCurrent()
+
+        assertWarnings(warnings)
+    }
+
+    @Test
+    fun `an expired future of write logs the refused DEL`() = runTest { expiredFuture(1) { cache, block -> cache.write(KEY, block) } }
+
+    @Test
+    fun `an expired future of writeAll logs each refused DEL`() =
+        runTest { expiredFuture(2) { cache, block -> cache.writeAll(listOf(KEY, OTHER_KEY), block) } }
+
+    @Test
+    fun `an expired future of write logs the refused DEL also when its block failed`() =
+        runTest {
+            expiredFuture(1, outcome = { it.completeExceptionally(IllegalStateException("block")) }) { cache, block ->
+                cache.write(KEY, block)
+            }
+        }
+
+    private fun TestScope.cancelledAtHandover(
+        warnings: Int,
+        write: (SmartCacheAsync<String, String>, Supplier<CompletableFuture<String>>) -> CompletableFuture<String>,
+    ) {
+        var future: CompletableFuture<String>? = null
+        val checkpoints = Checkpoints(afterInvalidation = { assertTrue(future!!.cancel(true)) })
+        withCache(checkpoints) { _, cache ->
+            val written = write(cache) { CompletableFuture.completedFuture("saved") }
+            future = written
+            runCurrent()
+
+            assertTrue(written.isCancelled, "cancelled as the failure was handed over")
+            assertWarnings(warnings)
+        }
+    }
+
+    @Test
+    fun `a future of write cancelled as the failure is handed over logs the refused DEL`() =
+        runTest { cancelledAtHandover(1) { cache, block -> cache.write(KEY, block) } }
+
+    @Test
+    fun `a future of writeAll cancelled as the failure is handed over logs each refused DEL`() =
+        runTest { cancelledAtHandover(2) { cache, block -> cache.writeAll(listOf(KEY, OTHER_KEY), block) } }
 
     private fun TestScope.kotlinCache(caches: SmartCaches) = caches.cache<String, String>("k", source = { "source" }) { ttl = TTL_KOTLIN }
 

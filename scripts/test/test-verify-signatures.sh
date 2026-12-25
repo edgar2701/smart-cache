@@ -29,7 +29,7 @@ report() { # name result
   if [ "$2" = OK ]; then
     echo "OK     $1"
   else
-    echo "FALLO  $1"
+    echo "FAIL  $1"
     sed 's/^/       /' "$WORK/last.log" | tail -10
     failed=$((failed + 1))
   fi
@@ -64,12 +64,12 @@ done
 security_md "$WORK/SECURITY.md" "$(printf '%s' "$A" | sed 's/..../& /g')"
 
 passes() { # name target security-md
-  if bash "$CHECK" "$2" "$3" >"$WORK/last.log" 2>&1; then report "$1" OK; else report "$1" FALLO; fi
+  if bash "$CHECK" "$2" "$3" >"$WORK/last.log" 2>&1; then report "$1" OK; else report "$1" FAIL; fi
 }
 
 fails_with() { # name target security-md message
   if bash "$CHECK" "$2" "$3" >"$WORK/last.log" 2>&1 || ! grep -qF -- "$4" "$WORK/last.log"; then
-    report "$1" FALLO
+    report "$1" FAIL
   else
     report "$1" OK
   fi
@@ -116,5 +116,5 @@ for file in "$WORK/subkey/io/example/smart-cache/1.0.0"/*.{pom,module,jar}; do s
 fails_with "signature_of_a_subkey" "$WORK/subkey" "$WORK/subkey.md" "not signed with the published key"
 
 echo "----"
-echo "Cases: $total, OK: $((total - failed)), FALLO: $failed"
+echo "Cases: $total, OK: $((total - failed)), FAIL: $failed"
 [ "$failed" -eq 0 ]

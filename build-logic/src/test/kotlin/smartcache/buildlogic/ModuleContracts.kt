@@ -24,7 +24,7 @@ internal fun classMajors(dir: File): Set<Int> =
         .filter { it.isFile && it.extension == "class" }
         .map { file ->
             DataInputStream(file.inputStream().buffered()).use { input ->
-                check(input.readInt() == 0xCAFEBABE.toInt()) { "${file.name} no es un class file" }
+                check(input.readInt() == 0xCAFEBABE.toInt()) { "${file.name} is not a class file" }
                 input.readUnsignedShort() // minor version
                 input.readUnsignedShort() // major version
             }
@@ -33,7 +33,7 @@ internal fun classMajors(dir: File): Set<Int> =
 
 /** Reason why the class files do not match Java 11, or null when they do. */
 internal fun bytecodeMismatch(module: String, majors: Set<Int>): String? = when {
-    majors.isEmpty() -> "$module: sin clases compiladas"
-    majors != setOf(JAVA11_MAJOR) -> "$module: versiones $majors en lugar de $JAVA11_MAJOR"
+    majors.isEmpty() -> "$module: no compiled classes"
+    majors != setOf(JAVA11_MAJOR) -> "$module: versions $majors instead of $JAVA11_MAJOR"
     else -> null
 }

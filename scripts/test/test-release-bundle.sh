@@ -50,7 +50,7 @@ report() { # name command...
   if "$@" >"$WORK/last.log" 2>&1; then
     echo "OK     $name"
   else
-    echo "FALLO  $name"
+    echo "FAIL  $name"
     sed 's/^/       /' "$WORK/last.log" | tail -20
     failed=$((failed + 1))
   fi
@@ -232,5 +232,5 @@ report "build_release_is_left_alone" test -e "$SENTINEL"
 rm -f "$SENTINEL"
 
 echo "----"
-echo "Cases: $total, OK: $((total - failed)), FALLO: $failed"
+echo "Cases: $total, OK: $((total - failed)), FAIL: $failed"
 [ "$failed" -eq 0 ]

@@ -7,9 +7,9 @@ import org.junit.jupiter.api.Test
 import java.io.File
 
 /**
- * Keeps the code of the README in step with code that compiles and runs. Every `kotlin` or `java` block of the README
- * follows a marker: `<!-- example: File.kt -->`, and then the block is that file of the `examples` directory without its
- * license header and its `package` line; or `<!-- install -->`, and then every version in it is the one of the build.
+ * Keeps the code of the README and of the pages it links to in step with code that compiles and runs. Every `kotlin` or
+ * `java` block of them follows a marker: `<!-- example: File.kt -->`, and then the block is that file of an `examples` directory (of the tests,
+ * or of the tests against Valkey) without its license header and its `package` line; or `<!-- install -->`, and then every version in it is the one of the build.
  */
 class ReadmeTest {
     private class Block(
@@ -20,14 +20,19 @@ class ReadmeTest {
     // Tests run in the module directory.
     private val readme = File("../README.md").readText()
 
+    /** The README and the pages it was split into. */
+    private val documents = listOf("README.md", "docs/cluster.md", "docs/permissions.md", "docs/comparison.md").map { File("../$it") }
+
     private val sources: Map<String, File> =
-        listOf("kotlin", "java")
-            .flatMap { File("src/test/$it/io/github/edgar2701/smartcache/examples").listFiles().orEmpty().toList() }
+        listOf("test/kotlin", "test/java", "valkeyTest/kotlin")
+            .flatMap { File("src/$it/io/github/edgar2701/smartcache/examples").listFiles().orEmpty().toList() }
             .filterNot { it.nameWithoutExtension.endsWith("Test") }
             .associateBy { it.name }
 
-    private val blocks: List<Block> =
-        FENCE.findAll(readme).map { Block(it.groupValues[1].trim(), it.groupValues[2].trimEnd()) }.toList()
+    private val blocks: List<Block> = documents.flatMap { blocksOf(it.readText()) }
+
+    private fun blocksOf(text: String): List<Block> =
+        FENCE.findAll(text).map { Block(it.groupValues[1].trim(), it.groupValues[2].trimEnd()) }.toList()
 
     private fun codeOf(file: File): String =
         file
@@ -49,7 +54,7 @@ class ReadmeTest {
     }
 
     @Test
-    fun `every example is in the README, once, and is the same code`() {
+    fun `every example is in the README or its pages, once, and is the same code`() {
         val shown = blocks.filter { it.marker.startsWith(EXAMPLE) }.map { it.marker.removePrefix(EXAMPLE) to it.code }
         assertTrue(sources.isNotEmpty(), "no example sources found")
         assertEquals(sources.keys.sorted(), shown.map { it.first }.sorted())
@@ -58,8 +63,9 @@ class ReadmeTest {
 
     @Test
     fun `the install block uses the versions of the build and the coordinates of the library`() {
-        val install = blocks.filter { it.marker == INSTALL }
+        val install = blocksOf(readme).filter { it.marker == INSTALL }
         assertEquals(1, install.size)
+        assertEquals(1, blocks.count { it.marker == INSTALL }, "only the README has an install block")
         val catalog = File("../gradle/libs.versions.toml").readText()
 
         fun version(name: String): String = Regex("""(?m)^$name = "([^"]+)"""").find(catalog)!!.groupValues[1]
@@ -89,9 +95,48 @@ class ReadmeTest {
         assertTrue("`io.valkey:valkey-glide:$version`" in readme)
     }
 
+    /** Also the links of the pages back to the README, and those to a heading of either. */
+    @Test
+    fun `every relative link of the README and its pages leads to a file and a heading that exist`() {
+        val others = listOf("CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "docs/publishing.md").map { File("../$it") }
+        val broken =
+            (documents + others).flatMap { document ->
+                LINK
+                    .findAll(document.readText())
+                    .map { it.groupValues[1] }
+                    .filterNot { it.startsWith("https://") || it.startsWith("mailto:") }
+                    .filterNot { link ->
+                        val path = link.substringBefore('#')
+                        val target = if (path.isEmpty()) document else File(document.parentFile, path)
+                        target.exists() && ('#' !in link || link.substringAfter('#') in anchorsOf(target))
+                    }.map { "${document.name}: $it" }
+                    .toList()
+            }
+        assertEquals(emptyList<String>(), broken)
+    }
+
+    /** The anchors GitHub gives to the headings of [document]; lines of code blocks are not headings. */
+    private fun anchorsOf(document: File): Set<String> =
+        document
+            .readText()
+            .replace(ANY_FENCE, "")
+            .lines()
+            .filter { it.startsWith("#") }
+            .map { line ->
+                line
+                    .trimStart('#')
+                    .trim()
+                    .lowercase()
+                    .filter { it.isLetterOrDigit() || it == ' ' || it == '-' || it == '_' }
+                    .replace(' ', '-')
+            }.toSet()
+
     private companion object {
         const val EXAMPLE = "example: "
         const val INSTALL = "install"
+
+        val LINK = Regex("""\]\(([^)\s]+)\)""")
+        val ANY_FENCE = Regex("""(?m)^```[\s\S]*?^```$""")
 
         /** A `kotlin` or `java` block, with the HTML comment on the line before it, if any. */
         val FENCE = Regex("""(?m)^(?:<!--(.*?)-->\n)?```(?:kotlin|java)\n([\s\S]*?)^```$""")

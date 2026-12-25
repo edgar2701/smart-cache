@@ -159,7 +159,7 @@ public class SmartCaches internal constructor(
     }
 
     /**
-     * §3's "aviso recibido", on a thread of the Valkey client: ignores its own notices, malformed ones and those of a
+     * §3's "notice received", on a thread of the Valkey client: ignores its own notices, malformed ones and those of a
      * cache it does not have; otherwise drops the key in that cache. It never throws and never logs the message.
      */
     private fun onNotice(payload: String) {
@@ -201,7 +201,8 @@ public class SmartCaches internal constructor(
      * number of keys. Writes of one key are sent one at a time, so for a heavily written key that wait may not be enough
      * even with a healthy server: the calls whose changes are not sent still end without error.
      * A change made after that, such as the end of a `write` whose block was still running, is not sent; it is logged once,
-     * and only if this method did not already warn.
+     * and only if this method did not already warn. A notice to the other instances that cannot be published after that
+     * is logged once too, unless this method already warned.
      * Without it that daemon thread stays alive until the JVM exits. Calling it again has no effect.
      */
     override fun close() {
@@ -243,7 +244,8 @@ public class SmartCaches internal constructor(
          * answers.
          *
          * **When Valkey refuses an order** (permissions or data), only that operation fails: a load uses the source, and
-         * `put`, `invalidate` and `write` throw [SmartCacheException] after trying. The user needs `PING`, `INFO` (the
+         * `put`, `invalidate` and `write` throw [SmartCacheException] after trying ([InvalidationFailedException] from a
+         * `write` whose block completed). The user needs `PING`, `INFO` (the
          * client uses it to connect) and `GET`, `SET` and `DEL` on the keys `prefix:*`; on a cluster also
          * `CLUSTER SLOTS`, granted on every node.
          *

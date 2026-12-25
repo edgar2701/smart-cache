@@ -1,10 +1,10 @@
-# Hosts permitidos en enlaces https:// de los archivos *.md (AT-OS10 publicRepoHygiene).
-# Fuente única: la lee build-logic (HygieneRules). La lista la fijó el mantenedor el 2026-12-11 y se amplió
-# con plugins.gradle.org el mismo día (fuentes oficiales de JUnit y Gradle para ADR-004 y ADR-010), y con
-# redisson.pro para la comparación del README (tarea 8). La tarea 9 añade las fuentes de la publicación y del
-# contraste de firmantes: central.sonatype.org, repo1.maven.org, downloads.apache.org y keys.openpgp.org.
-# El mantenedor aceptó esos cuatro el 2026-12-23.
-# Un host por línea; las líneas que empiezan por # se ignoran.
+# Hosts allowed in https:// links of the *.md files (AT-OS10 publicRepoHygiene).
+# Single source: build-logic (HygieneRules) reads it. The maintainer fixed the list on 2026-12-11 and it was extended
+# with plugins.gradle.org the same day (official JUnit and Gradle sources for ADR-004 and ADR-010), and with
+# redisson.pro for the comparison in the README (task 8). Task 9 adds the sources of the publication and of the
+# signer cross-check: central.sonatype.org, repo1.maven.org, downloads.apache.org and keys.openpgp.org.
+# The maintainer accepted those four on 2026-12-23.
+# One host per line; lines that start with # are ignored.
 keepachangelog.com
 semver.org
 lfprojects.org

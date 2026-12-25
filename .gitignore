@@ -11,18 +11,18 @@ build/
 .env.*
 local.properties
 
-# Caché del compilador de Kotlin (sesiones y errores), local de cada máquina
+# Kotlin compiler cache (sessions and errors), local to each machine
 .kotlin/
 
-# CodeGraph: índice local de la máquina, no se versiona
+# CodeGraph: index local to the machine, not versioned
 .codegraph/
 
-# Claude Code: configuración y artefactos locales, no se versionan,
-# salvo el revisor de consistencia que CLAUDE.md usa
+# Claude Code: local configuration and artifacts, not versioned,
+# except the consistency reviewer that CLAUDE.md uses
 .claude/*
 !.claude/agents/
 .claude/agents/*
 !.claude/agents/cache-consistency-reviewer.md
 
-# Copias locales de referencias externas (artículos, documentación de terceros), no se versionan
+# Local copies of external references (articles, third-party documentation), not versioned
 docs/referencias/
