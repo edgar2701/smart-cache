@@ -14,7 +14,7 @@ A cache library for Kotlin and Java with a single API and three modes:
 
 Values are stored in Valkey as protobuf. Whoever uses the library writes no codec.
 
-**Out of the first version:** channel degradation, gap detection and heartbeats, configurable circuit breaker (§3.2 uses a fixed rule), compression, metrics, counters and events, distributed *lock*, preloading, other formats (JSON, Jackson), profiles, caching of absences, `invalidateAll`, per-entry TTL, weight limit, choosing the Valkey database (0 is used), configuration file, BOM and published testkit. A new idea is noted in an issue; it does not enter this plan.
+**Out of the first version:** channel degradation, gap detection and heartbeats, configurable circuit breaker (§3.2 uses a fixed rule), compression, metrics, counters and events, distributed *lock*, preloading, other formats (JSON, Jackson), profiles, caching of absences, `invalidateAll`, per-entry TTL, weight limit, choosing the Valkey database (0 is used), configuration file, BOM and published testkit. What is planned for later is in §8; any other new idea is noted in an issue and does not enter this plan.
 
 **Rate limit: the gateway sets it**, not the library (decided by the maintainer, 2026-12-21). The single load per key protects the source from simultaneous reads of the same datum in one instance. It does not protect it from many nonexistent keys: since `null` is not stored, each request reaches the source.
 
@@ -761,7 +761,7 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 **Origin:** the audit of the tag `v0.1.0` (2026-12-24) and the findings left open by tasks 9.1 and 9.2. The audit reproduced the failures of 10.1 to 10.4 and point 1 of 10.6; its tests are not in the repository, so `probador` writes them again. The points of 10.5 were only seen by reading the code: each is first reproduced with a failing test; if it is not reproduced, it is noted here and nothing is changed.
 
 **Stays out of 0.1.1**
-- TLS with a private CA or a client certificate: it adds public API (0.2.0). 10.7 documents the limit.
+- TLS with a private CA (0.2.0, §8) or a client certificate: they add public API. 10.7 documents the limit.
 - The recovery that may not finish under sustained writes (§3.2), a `DEL` that shares the send of another waiting one of its key, and a size limit for the waiting queue: improvements without a decision.
 - New versions of GLIDE, Kotlin and the other dependencies: §5.1 and the classification of errors are measured with GLIDE 2.6.0.
 - *Standalone* startup that throws with a `requestTimeout` of more than about 5 s behind something that accepts and closes the connection: the type of the error does not tell it from a refusal, and the message is not read. It stays documented.
@@ -776,7 +776,8 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 
 **Detail**
 - The recovery does not stop because of a refusal: staying down would leave an instance without the `DEL` permission in outage mode forever. A key whose `DEL` is refused goes to a set of *undeleted* keys, and the instance returns to normal mode.
-- The undeleted keys are retried in the background, one at a time and as traffic of the recovery (`RecoveryTraffic`). Each round starts 5 s after the previous one ends. A key leaves the set when its `DEL` succeeds, when this instance completes another `DEL` or `SET` of it, or when the `ttl` of its cache has passed since the first refusal: by then L2 no longer holds the old value.
+- The undeleted keys are retried in the background, one at a time and as traffic of the recovery (`RecoveryTraffic`). Each round starts 5 s after the previous one ends. A key leaves the set when its `DEL` succeeds, when this instance completes another `DEL` or `SET` of it, or when the `ttl` of its cache has passed since the first refusal: by then the old value that L2 held has expired. One that a late load of another instance stores again is the window between instances of §3.3.
+- A retry may delete a newer value that another instance stored with `put` meanwhile. It is accepted, as in step 1 of the recovery (§3.2): an entry is lost, and the next read asks the source.
 - When the `DEL` of a retry succeeds: `drop(key)` in this instance and then the notice. The notice alone is not enough, because an instance ignores its own.
 - While a key is undeleted, a `get` of it in this instance does not read or write L2: it behaves as in outage mode (§3.2) for that key only. Without this, the instance itself would go on serving the old value until the retry succeeds.
 - If the instance enters outage mode, the undeleted keys go back to pending. Pending and undeleted together do not exceed the limit of 100 000, and `close()` counts both in its warning.
@@ -866,7 +867,7 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 Reviewers: the task's and `cache-consistency-reviewer`. Each point carries its test.
 
 1. **A value of the outage stored in normal mode** (`RemoteSmartCache.storeDuringOutage`). A load that reads its mark after step 2 of the recovery and before the return to normal mode stores afterwards with `outageTtl` a value that L2 does not have. It must store only if the instance is still in outage mode, or if the key is undeleted (10.1), checked in the same step as the mark.
-2. **A notice without an answer that is not left pending** (`OutageMode.deliverNotice`). In cluster, a `PUBLISH` that ends in `RequestException` with no seed answering is logged and lost, without entering outage mode, against §3.2. It must enter outage mode and leave its key pending.
+2. **A notice without an answer that is not left pending** (`OutageMode.deliverNotice`). In cluster, a `PUBLISH` that ends in `RequestException` and is classified as "does not answer" is logged and lost, without entering outage mode, against §3.2. It must enter outage mode and leave its key pending. The classification is that of 10.4: with the cluster healthy and only the configured host down it is a refusal, which is logged and nothing else.
 3. **Cluster client left open on closing** (`GlideConnection.ensureClient`). `close()` may run between the check of `closed` and the assignment of the client; also, if the probe is cancelled while the client is being created, `withContext` discards the client already created. In both cases it must be closed.
 4. **`WARNING` without limit for a permanent refusal** (the loads of `RemoteSmartCache`). At most one line per minute for each operation (read or store) and class name, with the number of those omitted. The time comes from the `Ticker` of the instance.
 5. **`connectionTimeout` below 2 s** with a `requestTimeout` of less than 1 s (`GlideL2Store.connectionTimeoutMillis`): never below 2 000 ms.
@@ -907,3 +908,24 @@ Only text: `redactor` and the verification of the orchestrator.
 - The dump of the ABI is identical to that of `v0.1.0`.
 
 **Done when** everything above passes on the commit that is going to be published and Edgar has the steps. After publishing, the external project is repeated with the version from Maven Central.
+
+## 8. Roadmap
+
+Plans, not commitments. Anything here can change before it is released. 0.1.1 contains fixes only (§7, task 10). Nothing here is started without its own tasks in §5 and §7, approved by the maintainer.
+
+### 0.2.0: observability and frameworks
+
+- **Core events.** The core exposes a small listener for cache events, with no new dependencies: hits and misses per level, loads (duration, success, failure, timeout), invalidations, and time spent in outage mode. Events never carry keys or values.
+- **OpenTelemetry (optional module).** Publishes the events as metrics. Depends only on the OpenTelemetry API. Delivered first.
+- **Micrometer (optional module).** The same metrics, with the same names, for applications that already use Micrometer.
+- **Spring Boot starter (optional module).** Configures caches and metrics from `application.yml`.
+- **TLS with a private CA.** Connect to a Valkey server whose certificate is signed by a private authority.
+
+To settle when 0.2.0 is planned: the optional modules change decision C (§4), and the listener and the private CA add public API (§2.2).
+
+### Under consideration
+
+- Cache annotations for Spring (`@Cacheable` style).
+- Ktor integration.
+- Caching of absences: off by default, with its own short TTL.
+- Refresh before expiry for frequently read keys.
