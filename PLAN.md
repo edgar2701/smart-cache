@@ -331,7 +331,7 @@ Nominal size: S = 0.5 person-days, M = 1, L = 2.5.
 
 They are run in order, one at a time. The detail and criteria of each are in §7.
 
-Nominal total: 14 person-days. With the factor 1.7 of the previous plan, about 24; that plan calculated 72 and 122. The estimate is not checked against tasks already done.
+Nominal total: 16 person-days (the sum of the table, tasks 1 to 9.3). With the factor 1.7 of the previous plan, about 27; that plan calculated 72 and 122. The estimate is not checked against tasks already done.
 
 **Short path:** after task 2 there is already a usable in-memory cache; after 6, the three complete modes.
 

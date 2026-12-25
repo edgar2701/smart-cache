@@ -1,6 +1,6 @@
 ---
 name: cache-consistency-reviewer
-description: Read-only reviewer for smart-cache. It looks for races, unbounded stale data, lost notices and errors of cancellation or of recovery from Valkey. Use in tasks 2, 4, 5, 6 and 7 of PLAN.md, besides the task reviewer.
+description: Read-only reviewer for smart-cache. It looks for races, unbounded stale data, lost notices and errors of cancellation or of recovery from Valkey. Use only when a change alters the cache logic (see CLAUDE.md), besides the task reviewer.
 tools: Read, Grep, Glob, Bash
 model: opus
 ---

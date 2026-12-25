@@ -41,3 +41,6 @@ Conclusion of V-15: the product name rule contradicts the name `smart-cache-valk
 2. The trademark notice of PLAN §12 is published in the README (exact text).
 3. No new product name will use "Valkey". The existing name is kept by this decision.
 4. If LF Projects asks for a change, this ADR is reopened and, in that case, §5 (artifact name), §12 and DM-10 (B) are reviewed.
+
+## Update note (2026-12-24)
+The name `smart-cache-valkey` is no longer used: the project has a single artifact, `io.github.edgar2701:smart-cache`. This note does not change the decision above, which is kept as it was taken on 2026-12-10. The record of why the artifact was renamed is not in this ADR.
