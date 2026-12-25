@@ -216,16 +216,17 @@ class RemoteInvalidationTest {
         }
 
     /**
-     * The known window. A load over unreadable bytes stores without NX; a `put` of the same instance
-     * that runs after the load checked its mark and before it sent its SET is overwritten in L2 (§3.3 does not cover it).
+     * A load over unreadable bytes stores without NX. A `put` of the same instance that runs after the load checked its
+     * mark and before it sent its SET is not overwritten: the mark is checked again before the SET is handed over, and
+     * it is not sent.
      */
     @Test
-    fun `regression - a put between the mark check and the SET of a load over unreadable bytes is overwritten`() =
+    fun `regression - a put between the mark check and the SET of a load over unreadable bytes is not lost`() =
         runTest {
             val l2 = InMemoryL2Store()
             l2.seed("app:texts:k", byteArrayOf(0xC3.toByte(), 0x28)) // invalid UTF-8: the load will SET without NX
             val gate = Gate()
-            val caches = remoteCaches(l2, checkpoints = Checkpoints(beforeStore = { gate.pass() }))
+            val caches = remoteCaches(LimitedL2Store(l2), checkpoints = Checkpoints(beforeStore = { gate.pass() }))
             val texts = caches.cache<String, String>("texts", source = { "loaded" }) { ttl = 10.minutes }
 
             val loading = async { texts.get("k") }
@@ -234,9 +235,34 @@ class RemoteInvalidationTest {
             gate.release.complete(Unit)
 
             assertEquals("loaded", loading.await())
-            assertEquals("loaded", l2.peek("app:texts:k")!!.decodeToString(), "the load's SET came after the put's")
-            assertEquals(listOf("SET app:texts:k", "SET app:texts:k"), l2.events.filter { it.startsWith("SET") })
+            assertEquals("put", l2.peek("app:texts:k")!!.decodeToString(), "the load overwrote the put: ${l2.events}")
+            assertEquals(listOf("SET app:texts:k"), l2.events.filter { it.startsWith("SET") }, "only the put's SET")
+            assertEquals("put", texts.get("k"))
             caches.close()
+        }
+
+    /** The window between instances (§3.3): `remote` has no notices, so the mark of A does not hear of B's `put`. */
+    @Test
+    fun `regression - a put of another instance before the SET of a load over unreadable bytes is overwritten`() =
+        runTest {
+            val l2 = InMemoryL2Store()
+            l2.seed("app:texts:k", byteArrayOf(0xC3.toByte(), 0x28))
+            val gate = Gate()
+            val a = remoteCaches(LimitedL2Store(l2), checkpoints = Checkpoints(beforeStore = { gate.pass() }))
+            val b = remoteCaches(LimitedL2Store(l2))
+            val onA = a.cache<String, String>("texts", source = { "loaded" }) { ttl = 10.minutes }
+            val onB = b.cache<String, String>("texts", source = { "source of B" }) { ttl = 10.minutes }
+
+            val loading = async { onA.get("k") }
+            gate.reached.await()
+            onB.put("k", "put")
+            gate.release.complete(Unit)
+
+            assertEquals("loaded", loading.await())
+            assertEquals("loaded", l2.peek("app:texts:k")!!.decodeToString(), "the known window: the load's SET wins")
+            assertEquals("loaded", onB.get("k"), "also the instance of the put reads it")
+            a.close()
+            b.close()
         }
 
     @Test

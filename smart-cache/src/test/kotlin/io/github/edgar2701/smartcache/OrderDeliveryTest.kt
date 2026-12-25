@@ -1,20 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache
 
-import glide.api.models.exceptions.TimeoutException
-import io.github.edgar2701.smartcache.internal.L2Store
 import io.github.edgar2701.smartcache.internal.L2StoreException
-import io.github.edgar2701.smartcache.internal.OutageGate
-import io.github.edgar2701.smartcache.internal.RequestLimiter
-import io.github.edgar2701.smartcache.internal.awaitGlide
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.future.future
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -24,7 +14,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -213,47 +202,6 @@ class OrderDeliveryTest {
                 }
             }
         }
-
-    /** [inner] behind a [RequestLimiter], as `GlideL2Store` is: a failure without answer is a timeout of GLIDE. */
-    private class LimitedL2Store(
-        private val inner: InMemoryL2Store,
-    ) : L2Store by inner {
-        private val limiter = RequestLimiter()
-
-        private suspend fun <T> send(
-            writes: String?,
-            order: suspend () -> T,
-        ): T {
-            val context = currentCoroutineContext().minusKey(Job)
-            val reply =
-                limiter.send(writes) {
-                    CoroutineScope(context).future(start = CoroutineStart.UNDISPATCHED) {
-                        try {
-                            order()
-                        } catch (failure: L2StoreException) {
-                            if (failure.unavailable) throw TimeoutException("no answer")
-                            throw failure
-                        }
-                    }
-                }
-            return awaitGlide(reply, cluster = false) { true }
-        }
-
-        override suspend fun get(key: String): ByteArray? = send(null) { inner.get(key) }
-
-        override suspend fun set(
-            key: String,
-            value: ByteArray,
-            ttl: Duration,
-            onlyIfAbsent: Boolean,
-        ): Boolean = send(key.takeUnless { onlyIfAbsent }) { inner.set(key, value, ttl, onlyIfAbsent) }
-
-        override suspend fun delete(key: String) = send(key) { inner.delete(key) }
-
-        override fun follow(gate: OutageGate) {
-            limiter.gate = gate
-        }
-    }
 
     /** Holds the first SET until [HeldSet.answer] completes, with its failure if it has one. */
     private class HeldSet(
