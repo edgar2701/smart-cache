@@ -2,7 +2,7 @@
 
 Edgar runs this list, in this order. The command blocks can be pasted into `zsh` or `bash`, from the root of the repository. Words in capitals such as `FINGERPRINT_WITHOUT_SPACES` are replaced before pasting. Where a block ends in `STOP`, something failed: do not continue. What is published to Maven Central **cannot be deleted or changed** ([immutability](https://central.sonatype.org/publish/requirements/immutability/)): a fault is fixed with another version.
 
-Starting state (2026-12-24): the repository is public, `main` is the default branch and is protected (ADR-031), and it already has the merge of `develop` for 0.1.0 (PR #58, with a merge commit, before the protection). Steps 0 to 6 have been carried out, as far as the repository shows. The boxes that the repository cannot show (steps 1, 2 and 4, the test PR of step 5 and the email setting of step 6) are for Edgar to tick. `main` does not yet have the commits that `develop` has and `main` lacks (`git log origin/main..origin/develop`: `57f96cf` from PR #59, and the commits of tasks 9.2 and 9.3); they must reach `main` before step 7.
+Starting state (2026-12-24): the repository is public, `main` is the default branch and is protected (ADR-031), and it already has the merge of `develop` for 0.1.0 (PR #58, with a merge commit, before the protection). Steps 0 to 5 have been carried out, as far as the repository shows; step 6 is pending. The boxes that the repository cannot show (steps 1, 2 and 4, the test PR of step 5 and the email setting of step 6) are for Edgar to tick. `main` does not yet have the commits that `develop` has and `main` lacks (`git log origin/main..origin/develop`: `57f96cf` from PR #59, `192ef63` and `8c198a3` from tasks 9.2 and 9.3, and `279edd2` from PR #64); they reach `main` through the release of step 6, which carries the exact content of `develop`, and that release must be merged before step 7.
 
 ## 0. Before starting
 
@@ -92,11 +92,30 @@ gh api repos/edgar2701/smart-cache/rulesets/$RULESET_ID
 - [x] Note the result in ADR-031. Its mentions of ADR-006 and ADR-008 belong to the previous plan: those ADRs no longer exist.
 - [x] Update "Status of the DCO check" in `CONTRIBUTING.md`.
 
-## 6. PR `develop` → `main`
+## 6. Release to `main`
 
-- [ ] In *Settings → Emails* of the account, *Keep my email addresses private*, so that the merge commit uses the *noreply* address.
-- [x] Open the PR, wait for `ci` and `DCO`, and merge with a *merge commit*, to keep the history, leaving `Signed-off-by` in the message. It is an exception to the *squash* rule, only for this PR. (PR #58.)
+`main` receives `develop` through a release branch, not through a direct PR from `develop`. The branch starts at `main`, takes the exact content of `develop` in one commit signed off with `-s`, and its PR is merged with *squash*. No merge commit is used. The block stops if `main` has content that does not come from `develop`.
+
+PR #58 is history: `develop` was merged into `main` with a *merge commit*, before the protection of `main`. That procedure is not repeated.
+
+- [ ] In *Settings → Emails* of the account, *Keep my email addresses private*, so that the squash commit uses the *noreply* address.
 - [x] *Settings → General → Pull Requests*: remove *merge commits*.
+- [ ] Create the release branch, with `main` as base and the exact content of `develop`:
+
+  ```
+  git fetch origin --tags &&
+    test -z "$(git status --porcelain)" &&
+    git log --format=%T origin/develop | grep -qx "$(git rev-parse "origin/main^{tree}")" &&
+    git switch -c release/0.1.0 origin/main &&
+    git read-tree -u --reset origin/develop &&
+    git commit -s -m "chore(release): 0.1.0" &&
+    git diff --quiet HEAD origin/develop &&
+    echo "BRANCH READY" || echo "STOP"
+  ```
+
+  The `grep` checks that the tree of `main` is the tree of a commit of `develop`. There is no tag to compare with yet, so this is the check for 0.1.0; from 0.2.0 on, the check of "The next version" applies. The last `diff` checks that the branch has exactly the content of `develop`.
+
+- [ ] Push `release/0.1.0`, open the PR to `main`, wait for `ci` and `DCO`, and merge with *squash*, leaving `Signed-off-by` in the message.
 
 ## 7. Build and sign the *bundle*
 
@@ -174,13 +193,13 @@ git tag -s v0.1.0 -u "$KEY" -m "smart-cache 0.1.0" "$COMMIT" &&
 
 - [ ] Create the GitHub *release* from the tag, with the `CHANGELOG.md` entry (optional).
 
-If something fails before step 8, it is fixed through the normal flow (`develop` → `main`) and repeated from step 6 or 7. The tag is not created until the version is published and verified.
+If something fails before step 8, it is fixed on `develop`, it reaches `main` again through the release branch of step 6, and the steps are repeated from step 6 or 7. The tag is not created until the version is published and verified.
 
-## The next version: `develop` → `main` again
+## The next version: release branch from `main`
 
 Once a PR to `main` is merged with *squash*, `main` and `develop` stop sharing the history of that version: the next direct PR from `develop` to `main` gives conflicts in everything that is touched again. The PR is opened from a branch that starts at `main` and carries the exact content of `develop`.
 
-This holds while `main` only receives the *merge commit* of 0.1.0 and these *squashes*. If `main` has something else (for example, a Dependabot PR merged there), the block stops: that change is first brought to `develop` and compared by hand. With a clean tree, because `read-tree` discards uncommitted changes:
+This holds while every change that reaches `main` is a *squash* commit, as the release commit of step 6 is. If `main` has something else (for example, a Dependabot PR merged there), the block stops: that change is first brought to `develop` and compared by hand. With a clean tree, because `read-tree` discards uncommitted changes:
 
 ```
 git fetch origin --tags &&

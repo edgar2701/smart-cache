@@ -62,7 +62,7 @@ The `DCO` check, run by the DCO2 app, is a required status check on `main`: a pu
 4. Open a pull request against `develop`. The pull request template lists the criteria of PLAN.md section 5; complete every item.
 5. Wait for the `ci` check to pass. Maintainers merge with squash merge, and the final commit message keeps the `Signed-off-by` trailer.
 
-`main` does not receive merges during development.
+`main` does not receive merges during development. At release time it receives a single pull request, merged with squash, from a release branch that starts at `main` and carries the exact content of `develop`. The steps are in [docs/publishing.md](docs/publishing.md).
 
 ## Local checks
 
