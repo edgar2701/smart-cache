@@ -23,7 +23,7 @@ report() { # name result
   if [ "$2" = "OK" ]; then
     echo "OK     $1"
   else
-    echo "FALLO  $1"
+    echo "FAIL  $1"
     failed=$((failed + 1))
   fi
 }
@@ -43,11 +43,11 @@ make_fixture() { # name -> prints fixture path
 expect_fail() { # id mutation [pattern]
   local dir out
   dir="$(make_fixture "$1")"
-  (cd "$dir" && eval "$2") || { report "$1" FALLO; return; }
+  (cd "$dir" && eval "$2") || { report "$1" FAIL; return; }
   if out="$(bash "$dir/scripts/check-gradle-verification.sh" "$dir" 2>&1)"; then
-    report "$1" FALLO
+    report "$1" FAIL
   elif [ -n "${3:-}" ] && ! printf '%s' "$out" | grep -qF -- "$3"; then
-    report "$1" FALLO
+    report "$1" FAIL
   else
     report "$1" OK
   fi
@@ -67,7 +67,7 @@ shorten_first_sha() {
 if bash "$CHECK" "$REPO" >/dev/null 2>&1; then
   report "repo_passes" OK
 else
-  report "repo_passes" FALLO
+  report "repo_passes" FAIL
 fi
 
 # AT-OS13: verify-signatures is switched on.
@@ -140,5 +140,5 @@ expect_fail "AT-OS13_neg_wrapper_sha" \
   "the wrapper lacks distributionSha256Sum"
 
 echo "----"
-echo "Cases: $total, OK: $((total - failed)), FALLO: $failed"
+echo "Cases: $total, OK: $((total - failed)), FAIL: $failed"
 [ "$failed" -eq 0 ]

@@ -98,7 +98,7 @@ class ReadmeTest {
     /** Also the links of the pages back to the README, and those to a heading of either. */
     @Test
     fun `every relative link of the README and its pages leads to a file and a heading that exist`() {
-        val others = listOf("CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "docs/publicacion.md").map { File("../$it") }
+        val others = listOf("CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "docs/publishing.md").map { File("../$it") }
         val broken =
             (documents + others).flatMap { document ->
                 LINK

@@ -23,7 +23,7 @@ report() { # name result
   if [ "$2" = "OK" ]; then
     echo "OK     $1"
   else
-    echo "FALLO  $1"
+    echo "FAIL  $1"
     failed=$((failed + 1))
   fi
 }
@@ -41,9 +41,9 @@ make_fixture() { # name -> prints fixture path
 expect_fail() { # id mutation
   local dir
   dir="$(make_fixture "$1")"
-  (cd "$dir" && eval "$2") || { report "$1" FALLO; return; }
+  (cd "$dir" && eval "$2") || { report "$1" FAIL; return; }
   if bash "$dir/scripts/check-oss-docs.sh" "$dir" >/dev/null 2>&1; then
-    report "$1" FALLO
+    report "$1" FAIL
   else
     report "$1" OK
   fi
@@ -53,7 +53,7 @@ expect_fail() { # id mutation
 if bash "$CHECK" "$REPO" >/dev/null 2>&1; then
   report "repo_passes" OK
 else
-  report "repo_passes" FALLO
+  report "repo_passes" FAIL
 fi
 
 # AT-OS01: a required file is missing.
@@ -71,8 +71,8 @@ expect_fail "AT-OS07_neg_semver" "printf '\\n## [1.0]\\n' >> CHANGELOG.md"
 # AT-OS12: the 14-day period is removed (the 7-day period stays).
 expect_fail "AT-OS12_neg" "sed -E 's/14 (calendar )?days/X/g' SECURITY.md > t && mv t SECURITY.md"
 # AT-OS12: section 3 (deadlines) is removed.
-expect_fail "AT-OS12_neg_apartados" "grep -v '^## 3\\. ' SECURITY.md > t && mv t SECURITY.md"
+expect_fail "AT-OS12_neg_sections" "grep -v '^## 3\\. ' SECURITY.md > t && mv t SECURITY.md"
 
 echo "----"
-echo "Cases: $total, OK: $((total - failed)), FALLO: $failed"
+echo "Cases: $total, OK: $((total - failed)), FAIL: $failed"
 [ "$failed" -eq 0 ]

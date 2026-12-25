@@ -136,7 +136,7 @@ class TieredCreationTest {
         val caches = SmartCaches.connectTiered(config, "app", CacheRuntime(logger = logger))
 
         try {
-            assertTrue(caches.isInOutage(), "PLAN §2 \"Arranque\": Valkey unavailable starts in outage mode")
+            assertTrue(caches.isInOutage(), "PLAN §2 \"Startup\": Valkey unavailable starts in outage mode")
             assertFalse(logger.text().contains(password), logger.text())
         } finally {
             caches.close()

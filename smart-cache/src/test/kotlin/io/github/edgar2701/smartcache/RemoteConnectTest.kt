@@ -12,7 +12,7 @@ import java.net.ServerSocket
 import java.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-/** PLAN §2 "Arranque": with nothing listening, `remote` and `tiered` start in outage mode, and the password is nowhere. */
+/** PLAN §2 "Startup": with nothing listening, `remote` and `tiered` start in outage mode, and the password is nowhere. */
 class RemoteConnectTest {
     private companion object {
         const val CREDENTIAL = "hunter2-secret"

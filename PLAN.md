@@ -1,22 +1,22 @@
 # smart-cache — Plan
 
-> Plan único, sin versiones. El plan anterior (77 tareas) queda en el historial: `git show 71f5797:PLAN.md`.
+> Single plan, without versions. The previous plan (77 tasks) stays in the history: `git show 71f5797:PLAN.md`.
 
-## 1. Qué es
+## 1. What it is
 
-Una librería de caché para Kotlin y Java con una sola API y tres modos:
+A cache library for Kotlin and Java with a single API and three modes:
 
-| Modo | Dónde guarda | Para qué |
+| Mode | Where it stores | What for |
 |---|---|---|
-| `local` (L1) | Memoria del proceso (Caffeine) | Una instancia, o datos que pueden diferir entre instancias |
-| `remote` (L2) | Valkey (cliente GLIDE) | Compartir datos entre instancias |
-| `tiered` (L1+L2) | Memoria y Valkey, con avisos por pub/sub | Lecturas muy frecuentes de datos compartidos |
+| `local` (L1) | Process memory (Caffeine) | A single instance, or data that may differ between instances |
+| `remote` (L2) | Valkey (GLIDE client) | Sharing data between instances |
+| `tiered` (L1+L2) | Memory and Valkey, with notices over pub/sub | Very frequent reads of shared data |
 
-Los valores se guardan en Valkey como protobuf. Quien usa la librería no escribe ningún códec.
+Values are stored in Valkey as protobuf. Whoever uses the library writes no codec.
 
-**Fuera de la primera versión:** degradación del canal, detección de huecos y latidos, cortacircuitos configurable (§3.2 usa una regla fija), compresión, métricas, contadores y eventos, *lock* distribuido, precarga, otros formatos (JSON, Jackson), perfiles, caché de ausencias, `invalidateAll`, TTL por entrada, límite por peso, elección de la base de datos de Valkey (se usa la 0), archivo de configuración, BOM y testkit publicado. Una idea nueva se anota en un issue; no entra en este plan.
+**Out of the first version:** channel degradation, gap detection and heartbeats, configurable circuit breaker (§3.2 uses a fixed rule), compression, metrics, counters and events, distributed *lock*, preloading, other formats (JSON, Jackson), profiles, caching of absences, `invalidateAll`, per-entry TTL, weight limit, choosing the Valkey database (0 is used), configuration file, BOM and published testkit. A new idea is noted in an issue; it does not enter this plan.
 
-**Límite de tráfico: lo pone el gateway**, no la librería (decidido por el mantenedor, 2026-12-21). La carga única por clave protege la fuente de lecturas simultáneas del mismo dato en una instancia. No la protege de muchas claves inexistentes: como `null` no se guarda, cada petición llega a la fuente.
+**Rate limit: the gateway sets it**, not the library (decided by the maintainer, 2026-12-21). The single load per key protects the source from simultaneous reads of the same datum in one instance. It does not protect it from many nonexistent keys: since `null` is not stored, each request reaches the source.
 
 ## 2. API
 
@@ -26,10 +26,10 @@ val caches = SmartCaches.tiered(ValkeyConfig.host("valkey.internal").withPasswor
 
 val users = caches.cache<Long, User>("users", source = { id -> repository.find(id) }) { ttl = 10.minutes }
 
-val user = users.get(42)   // L1 → L2 → fuente de la verdad
+val user = users.get(42)   // L1 → L2 → source of truth
 
-users.write(42) { repository.save(changed) }   // escribe en la fuente; después borra L1 y L2 y avisa
-users.invalidate(42)                           // el dato cambió por otra vía
+users.write(42) { repository.save(changed) }   // writes to the source; then deletes L1 and L2 and notifies
+users.invalidate(42)                           // the datum changed by another path
 caches.close()
 ```
 
@@ -42,68 +42,68 @@ CompletableFuture<User> user = users.get(42L);
 CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(changed));
 ```
 
-| Opción | Por defecto | Regla |
+| Option | Default | Rule |
 |---|---|---|
-| `ttl` | obligatoria | > 0 y finito (`Duration.INFINITE` se rechaza en los tres modos). Vida del dato en L2; en `local`, en memoria |
-| `localTtl` | el menor de `ttl` y 1 minuto | > 0 y ≤ `ttl`. Solo se admite en `tiered` |
-| `outageTtl` | en `tiered`, igual que `localTtl`; en `remote`, sin valor | > 0 y ≤ `ttl`. Vida en memoria de lo que se guarda con Valkey caído (§3.2). No se admite en `local` |
-| `maxEntries` | 10 000 | > 0. Entradas en memoria |
-| `loadTimeout` | 30 s | > 0. Evita que una carga colgada bloquee su clave. Mide solo la consulta a la fuente, no la lectura ni la escritura en Valkey (las acota `requestTimeout`) |
+| `ttl` | mandatory | > 0 and finite (`Duration.INFINITE` is rejected in the three modes). Life of the datum in L2; in `local`, in memory |
+| `localTtl` | the lesser of `ttl` and 1 minute | > 0 and ≤ `ttl`. Only allowed in `tiered` |
+| `outageTtl` | in `tiered`, same as `localTtl`; in `remote`, no value | > 0 and ≤ `ttl`. Life in memory of what is stored with Valkey down (§3.2). Not allowed in `local` |
+| `maxEntries` | 10 000 | > 0. Entries in memory |
+| `loadTimeout` | 30 s | > 0. Prevents a hung load from blocking its key. It measures only the query to the source, not the read or the write in Valkey (`requestTimeout` bounds those) |
 
-- **Fuente de la verdad (`source`):** obligatoria al crear la caché, en los tres modos. Es una función del consumidor, solo de lectura, que recibe la clave y devuelve el valor: un `GET` a una API externa o una consulta a la base de datos. La librería no escribe en ella por su cuenta: solo ejecuta la función que recibe `write`. Todo `get` que no encuentra el dato en la caché acude a ella; no hay lectura que se quede solo en la caché.
-- **Operaciones:** `get(key)`, `write(key) { … }`, `invalidate(key)`, `put(key, value)`. Nada más.
-- **`write`:** la vía normal para cambiar un dato (`POST` a una API o escritura en la base). Así la librería sabe que la fuente cambió y no espera al TTL.
-  - Ejecuta la escritura una sola vez, sin reintentos, y después hace lo mismo que `invalidate(key)`. Devuelve el resultado de la escritura y no lo guarda en caché. Admite varias claves, porque la librería no puede deducir a cuáles afecta el cambio.
-  - Invalida también si la escritura falla, vence o se cancela: un `POST` sin respuesta puede haberse aplicado. El error original llega a quien llama.
-  - La transacción debe confirmarse **dentro** del bloque. Dentro de una transacción ya abierta se invalidaría antes de confirmar, y otra lectura podría volver a guardar el valor viejo: en ese caso se usa `invalidate` después de confirmar.
-- **`invalidate`:** para ese caso y para cambios de los que el servicio se entera por otra vía (un *webhook*, un evento). Borra de L1 y L2 y, en `tiered`, avisa por pub/sub.
-- **`put`:** opcional, para quien ya tiene el valor nuevo completo. Escribe solo en la caché, nunca en la fuente, y también avisa.
-- **`null` de la fuente:** se devuelve y no se guarda; el siguiente `get` vuelve a consultarla.
-- **Claves:** `String`, `Int`, `Long` y `UUID` se escriben con `toString()`. Cualquier otro tipo exige una función `key` al crear la caché; sin ella, se rechaza (decisión H). Una clave vacía, o con un *surrogate* UTF-16 suelto (media pareja; en UTF-8 sería `?` y dos claves compartirían entrada), lanza `IllegalArgumentException` en todos los modos y operaciones, antes de tocar la fuente, la memoria, Valkey o el canal; `write` no ejecuta el bloque. Una pareja válida (un emoji) se admite. El mensaje no lleva la clave.
-- **Cierre:** `close()` espera como mucho 5 s a que los cambios ya pedidos lleguen a Valkey (§3.2), en `tiered` además como mucho 0,5 s a retirar su suscripción, y se puede repetir. Después, cualquier operación lanza `IllegalStateException`, y `write` no ejecuta la escritura.
-- **Errores propios:** `SmartCacheException` y sus subclases `LoadTimeoutException` e `InvalidationFailedException` (§3.1). Los de la fuente y los de `write` llegan sin envolver, salvo una `CancellationException` de la fuente que no venga de `close()` ni de `loadTimeout` (un `withTimeout` dentro de ella o una fuente que cancela su propia carga): llega como `SmartCacheException` con la original como causa (§3.1). La de `write` no se envuelve, porque el bloque corre en la corrutina de quien llama. La cancelación de quien llama tampoco se envuelve.
-- **Nombres de caché y `prefix`:** `[A-Za-z0-9_.-]{1,64}`, solo ASCII (forman las claves de Valkey, el canal y los avisos; un *surrogate* no pasa). Un nombre repetido se rechaza. El mensaje no lleva el valor.
-- **`ValkeyConfig`:** se crea con `ValkeyConfig.host(host)` y es inmutable: cada `with...` devuelve otra instancia. Valores por defecto: `port` = 6379, sin usuario ni contraseña, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. El usuario solo se fija junto con la contraseña (`withCredentials`), así que no existe "usuario sin contraseña"; `withPassword` después cambia solo la contraseña y conserva el usuario. `withPassword(null)` es "sin contraseña" (una variable de entorno sin definir se puede pasar tal cual); con usuario fijado lanza `IllegalArgumentException`. Un valor inválido lanza `IllegalArgumentException` en la llamada que lo fija. `toString()` no muestra la contraseña. `requestTimeout` debe ser > 0; por encima de `Integer.MAX_VALUE` ms (unos 24,8 días, lo más que admite GLIDE) se recorta a ese valor, para que ninguna orden espere a Valkey sin límite.
-- **Arranque:** `remote` y `tiered` bloquean hasta que Valkey responde (y confirma la suscripción, en `tiered`) o hasta comprobar que no responde. Si no responde, arrancan en modo caído (§3.2), con un aviso `WARNING` en el log que dice qué revisar (*host*, puerto, TLS y permisos ACL), sin contraseña ni usuario. Una contraseña errónea, o ninguna cuando el servidor la pide (`NOAUTH`), lanza `SmartCacheException` con solo el nombre de la clase del error. Cómo se distingue (GLIDE 2.6.0 da el mismo tipo de error al conectar en los dos casos; medido con Valkey 9.2.1):
-  - *Standalone:* el cliente conecta de forma perezosa y la primera orden es un `PING`. Un `TimeoutException` es "no responde"; un `RequestException`, "rechaza". Un *host*, un puerto o un TLS erróneos parecen Valkey caído: arrancan en modo caído y el aviso del log lo indica. El cliente lleva un `connectionTimeout` de `requestTimeout` + 1 s (por defecto GLIDE abandona cada intento a los 2 s con `RequestException`), así que un servidor que acepta TCP y no responde es "no responde" y el arranque lo espera hasta `requestTimeout`. Si la conexión falla, GLIDE abandona tras unos segundos con `RequestException`: por eso el `PING` y la suscripción que fallan así prueban además la dirección por TCP, como en cluster; si no contesta, es "no responde". Con un `requestTimeout` de más de unos 5 s, algo que acepta TCP y luego cierra o contesta otra cosa (un proxy delante de un servidor caído) lanza (medido: con 5 s arranca en modo caído; con 30 s lanza a los 5 o 6 s).
-  - *Cluster:* antes de crear el cliente se prueba por TCP cada dirección a la que resuelve `host`, en `port`, con `requestTimeout` como límite cada una. Si ninguna contesta, arranca en modo caído sin cliente, y el cliente se crea en la recuperación. Si alguna contesta y el cliente no conecta, lanza `SmartCacheException`. Por eso, en cluster, un TLS erróneo lanza en vez de arrancar caído, y un nodo que acepta TCP pero tarda más de 30 s en responder (arrancando o saturado) también lanza.
-- **Permisos de Valkey (ACL), medidos con Valkey 9.2.1 y GLIDE 2.6.0** (el `ACL SETUSER` del README incluye `UNSUBSCRIBE`, que solo usa el cierre de `tiered`: sin él todo funciona, pero cada `close()` deja una línea `ERROR` de GLIDE y tarda unos 0,5 s más): el usuario necesita `PING` e `INFO` (GLIDE ejecuta `INFO` al conectar), y `GET`, `SET` y `DEL` sobre las claves `prefix:*`. En `tiered`, además, `PUBLISH`, `SUBSCRIBE` y `UNSUBSCRIBE` sobre el canal `prefix:inv`. En cluster, además, `CLUSTER SLOTS`, concedido en cada nodo; sin él, el arranque lanza `SmartCacheException` (medido en la tarea 8; lo fija `ReadmeAclTest`).
-  - Sin `INFO` o sin `PING`, el arranque lanza `SmartCacheException`. Un usuario con solo `GET`, `SET`, `DEL`, `PUBLISH`, `SUBSCRIBE` y `PING` no basta, porque le falta `INFO`.
-  - Sin acceso a las claves, arranca, pero cada orden falla como "Valkey rechaza la orden" (§3.1).
-  - En `tiered`, sin `SUBSCRIBE` o sin acceso al canal, Valkey no confirma la suscripción y GLIDE da `TimeoutException`: la instancia se queda en modo caído, con el aviso del log, mientras no cambien los permisos. Sin `PUBLISH` en el canal, los avisos fallan y se registran (§3.1).
-- **Valores en memoria:** se comparte el mismo objeto; deben ser inmutables.
+- **Source of truth (`source`):** mandatory when creating the cache, in the three modes. It is a read-only function of the consumer that receives the key and returns the value: a `GET` to an external API or a query to the database. The library does not write to it on its own: it only runs the function that `write` receives. Every `get` that does not find the datum in the cache goes to it; there is no read that stays only in the cache.
+- **Operations:** `get(key)`, `write(key) { … }`, `invalidate(key)`, `put(key, value)`. Nothing else.
+- **`write`:** the normal way to change a datum (`POST` to an API or write to the database). This way the library knows that the source changed and does not wait for the TTL.
+  - It runs the write only once, without retries, and then does the same as `invalidate(key)`. It returns the result of the write and does not cache it. It accepts several keys, because the library cannot deduce which ones the change affects.
+  - It also invalidates if the write fails, times out or is cancelled: a `POST` without an answer may have been applied. The original error reaches the caller.
+  - The transaction must commit **inside** the block. Inside an already open transaction it would invalidate before committing, and another read could store the old value again: in that case `invalidate` is used after committing.
+- **`invalidate`:** for that case and for changes the service learns of by another path (a *webhook*, an event). It deletes from L1 and L2 and, in `tiered`, notifies over pub/sub.
+- **`put`:** optional, for whoever already has the complete new value. It writes only to the cache, never to the source, and also notifies.
+- **`null` from the source:** it is returned and not stored; the next `get` queries it again.
+- **Keys:** `String`, `Int`, `Long` and `UUID` are written with `toString()`. Any other type requires a `key` function when creating the cache; without it, it is rejected (decision H). An empty key, or one with a lone UTF-16 *surrogate* (half a pair; in UTF-8 it would be `?` and two keys would share an entry), throws `IllegalArgumentException` in all modes and operations, before touching the source, memory, Valkey or the channel; `write` does not run the block. A valid pair (an emoji) is accepted. The message does not carry the key.
+- **Closing:** `close()` waits at most 5 s for the changes already requested to reach Valkey (§3.2), in `tiered` also at most 0.5 s to remove its subscription, and can be repeated. Afterwards, any operation throws `IllegalStateException`, and `write` does not run the write.
+- **Own errors:** `SmartCacheException` and its subclasses `LoadTimeoutException` and `InvalidationFailedException` (§3.1). Those of the source and those of `write` arrive unwrapped, except a `CancellationException` from the source that does not come from `close()` or from `loadTimeout` (a `withTimeout` inside it or a source that cancels its own load): it arrives as `SmartCacheException` with the original as cause (§3.1). That of `write` is not wrapped, because the block runs in the caller's coroutine. The caller's cancellation is not wrapped either.
+- **Cache names and `prefix`:** `[A-Za-z0-9_.-]{1,64}`, ASCII only (they form the Valkey keys, the channel and the notices; a *surrogate* does not pass). A repeated name is rejected. The message does not carry the value.
+- **`ValkeyConfig`:** it is created with `ValkeyConfig.host(host)` and is immutable: each `with...` returns another instance. Default values: `port` = 6379, no user or password, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. The user is only set together with the password (`withCredentials`), so there is no "user without password"; `withPassword` afterwards changes only the password and keeps the user. `withPassword(null)` is "no password" (an undefined environment variable can be passed as is); with a user set it throws `IllegalArgumentException`. An invalid value throws `IllegalArgumentException` in the call that sets it. `toString()` does not show the password. `requestTimeout` must be > 0; above `Integer.MAX_VALUE` ms (about 24.8 days, the most GLIDE accepts) it is trimmed to that value, so that no order waits for Valkey without limit.
+- **Startup:** `remote` and `tiered` block until Valkey answers (and confirms the subscription, in `tiered`) or until it is established that it does not answer. If it does not answer, they start in outage mode (§3.2), with a `WARNING` notice in the log that says what to check (*host*, port, TLS and ACL permissions), without password or user. A wrong password, or none when the server asks for one (`NOAUTH`), throws `SmartCacheException` with only the class name of the error. How it is told apart (GLIDE 2.6.0 gives the same type of error on connect in both cases; measured with Valkey 9.2.1):
+  - *Standalone:* the client connects lazily and the first order is a `PING`. A `TimeoutException` is "does not answer"; a `RequestException`, "refuses". A wrong *host*, port or TLS look like Valkey down: they start in outage mode and the log notice says so. The client carries a `connectionTimeout` of `requestTimeout` + 1 s (by default GLIDE abandons each attempt at 2 s with `RequestException`), so a server that accepts TCP and does not answer is "does not answer" and startup waits for it up to `requestTimeout`. If the connection fails, GLIDE gives up after a few seconds with `RequestException`: that is why the `PING` and the subscription that fail this way also probe the address over TCP, as in cluster; if it does not reply, it is "does not answer". With a `requestTimeout` of more than about 5 s, something that accepts TCP and then closes or replies with something else (a proxy in front of a dead server) throws (measured: with 5 s it starts in outage mode; with 30 s it throws at 5 or 6 s).
+  - *Cluster:* before creating the client, each address `host` resolves to is probed over TCP, on `port`, with `requestTimeout` as the limit for each. If none replies, it starts in outage mode without a client, and the client is created at recovery. If some reply and the client does not connect, it throws `SmartCacheException`. That is why, in cluster, a wrong TLS throws instead of starting down, and a node that accepts TCP but takes more than 30 s to answer (starting up or saturated) also throws.
+- **Valkey permissions (ACL), measured with Valkey 9.2.1 and GLIDE 2.6.0** (the README's `ACL SETUSER` includes `UNSUBSCRIBE`, which only the closing of `tiered` uses: without it everything works, but each `close()` leaves a GLIDE `ERROR` line and takes about 0.5 s more): the user needs `PING` and `INFO` (GLIDE runs `INFO` on connect), and `GET`, `SET` and `DEL` on the keys `prefix:*`. In `tiered`, also `PUBLISH`, `SUBSCRIBE` and `UNSUBSCRIBE` on the channel `prefix:inv`. In cluster, also `CLUSTER SLOTS`, granted on each node; without it, startup throws `SmartCacheException` (measured in task 8; `ReadmeAclTest` pins it).
+  - Without `INFO` or without `PING`, startup throws `SmartCacheException`. A user with only `GET`, `SET`, `DEL`, `PUBLISH`, `SUBSCRIBE` and `PING` is not enough, because it lacks `INFO`.
+  - Without access to the keys, it starts, but each order fails as "Valkey refuses the order" (§3.1).
+  - In `tiered`, without `SUBSCRIBE` or without access to the channel, Valkey does not confirm the subscription and GLIDE gives `TimeoutException`: the instance stays in outage mode, with the log notice, as long as the permissions do not change. Without `PUBLISH` on the channel, the notices fail and are logged (§3.1).
+- **Values in memory:** the same object is shared; they must be immutable.
 
-### 2.1 Tipos de valor
+### 2.1 Value types
 
-| Tipo | Cómo se codifica |
+| Type | How it is encoded |
 |---|---|
-| Clase Kotlin con `@Serializable` | `kotlinx-serialization-protobuf`; con genéricos (`List<User>`) desde Kotlin |
-| Clase generada por `protoc` (Kotlin o Java) | Sus propios métodos |
-| `String`, `ByteArray` | Bytes directos |
+| Kotlin class with `@Serializable` | `kotlinx-serialization-protobuf`; with generics (`List<User>`) from Kotlin |
+| Class generated by `protoc` (Kotlin or Java) | Its own methods |
+| `String`, `ByteArray` | Direct bytes |
 
-Cualquier otro tipo se rechaza al crear la caché en `remote` y `tiered`, con un mensaje que explica las dos opciones. En `local` no se codifica nada, así que vale cualquier clase.
+Any other type is rejected when creating the cache in `remote` and `tiered`, with a message that explains the two options. In `local` nothing is encoded, so any class will do.
 
-Para evolucionar una clase `@Serializable`: numerar los campos con `@ProtoNumber` y dar valor por defecto a los nuevos. Límites conocidos de este formato: no admite `null` dentro de una lista, y una lista nulable vacía se lee como `null`.
+To evolve a `@Serializable` class: number the fields with `@ProtoNumber` and give the new ones a default value. Known limits of this format: it does not accept `null` inside a list, and an empty nullable list is read as `null`.
 
-### 2.2 Firmas públicas
+### 2.2 Public signatures
 
-Paquete `io.github.edgar2701.smartcache`. Lo que no está aquí es `internal`.
+Package `io.github.edgar2701.smartcache`. What is not here is `internal`.
 
 ```kotlin
-public class SmartCaches : AutoCloseable {                       // constructor internal
+public class SmartCaches : AutoCloseable {                       // internal constructor
     public inline fun <reified K : Any, reified V : Any> cache(
         name: String,
         noinline key: ((K) -> String)? = null,
         noinline source: suspend (K) -> V?,
         noinline options: CacheOptionsBuilder.() -> Unit,
     ): SmartCache<K, V>
-    public fun asAsync(): SmartCachesAsync                       // tarea 7
+    public fun asAsync(): SmartCachesAsync                       // task 7
     override fun close()
 
-    public companion object {                                    // las tres con @JvmStatic
+    public companion object {                                    // all three with @JvmStatic
         public fun local(): SmartCaches
-        public fun remote(config: ValkeyConfig, prefix: String): SmartCaches   // tarea 4
-        public fun tiered(config: ValkeyConfig, prefix: String): SmartCaches   // tarea 5
+        public fun remote(config: ValkeyConfig, prefix: String): SmartCaches   // task 4
+        public fun tiered(config: ValkeyConfig, prefix: String): SmartCaches   // task 5
     }
 }
 
@@ -116,14 +116,14 @@ public interface SmartCache<K : Any, V : Any> {
 
 public open class SmartCacheException(message: String, cause: Throwable? = null) : RuntimeException
 public class LoadTimeoutException(message: String) : SmartCacheException
-public class InvalidationFailedException(message: String) : SmartCacheException   // sin resultado, claves ni valores
+public class InvalidationFailedException(message: String) : SmartCacheException   // no result, keys or values
 
 public class CacheOptionsBuilder {                               // kotlin.time.Duration
     public var ttl: Duration?; public var localTtl: Duration?; public var outageTtl: Duration?
     public var maxEntries: Long; public var loadTimeout: Duration
 }
 
-public class ValkeyConfig {                                      // constructor privado; inmutable
+public class ValkeyConfig {                                      // private constructor; immutable
     public fun withPort(port: Int): ValkeyConfig
     public fun withPassword(password: String?): ValkeyConfig
     public fun withCredentials(username: String, password: String): ValkeyConfig
@@ -131,19 +131,19 @@ public class ValkeyConfig {                                      // constructor 
     public fun withCluster(cluster: Boolean): ValkeyConfig
     public fun withRequestTimeout(requestTimeout: java.time.Duration): ValkeyConfig
 
-    public companion object {                                    // con @JvmStatic
+    public companion object {                                    // with @JvmStatic
         public fun host(host: String): ValkeyConfig
     }
 }
 ```
 
-Para Java (tarea 7), con `CompletableFuture`:
+For Java (task 7), with `CompletableFuture`:
 
 ```kotlin
 public interface SmartCachesAsync : AutoCloseable {
     public fun <K : Any, V : Any> cache(name: String, keyType: Class<K>, valueType: Class<V>,
         source: Function<in K, out CompletionStage<out V?>>, options: CacheOptions): SmartCacheAsync<K, V>
-    // y una sobrecarga con `key: Function<in K, String>` después de `valueType`
+    // and an overload with `key: Function<in K, String>` after `valueType`
 }
 
 public interface SmartCacheAsync<K : Any, V : Any> {
@@ -154,610 +154,610 @@ public interface SmartCacheAsync<K : Any, V : Any> {
     public fun put(key: K, value: V): CompletableFuture<Void>
 }
 
-public class CacheOptions {                                      // inmutable, java.time.Duration
+public class CacheOptions {                                      // immutable, java.time.Duration
     // CacheOptions.ttl(d).withLocalTtl(d).withOutageTtl(d).withMaxEntries(n).withLoadTimeout(d)
 }
 ```
 
-## 3. Cómo funciona
+## 3. How it works
 
-Clave en Valkey: `prefix:cache:key`, sin llaves (aquí `{prefix}`, `{cache}` y `{key}` son marcadores; sin llaves no hay *hash tags* de cluster). Canal: `prefix:inv`. Mensaje UTF-8: `originId \n cache \n key`. El valor no lleva cabecera propia.
+Key in Valkey: `prefix:cache:key`, without braces (here `{prefix}`, `{cache}` and `{key}` are placeholders; without braces there are no cluster *hash tags*). Channel: `prefix:inv`. UTF-8 message: `originId \n cache \n key`. The value carries no header of its own.
 
-`marks` son 256 contadores por caché; cada clave cae en uno. `drop(key)` incrementa su contador, retira la carga en curso y borra la entrada de L1, en ese orden.
+`marks` are 256 counters per cache; each key falls into one. `drop(key)` increments its counter, removes the load in flight and deletes the L1 entry, in that order.
 
 ```
 get(key):
-  si está en L1 → devolver
-  una sola carga por clave e instancia; los demás llamadores esperan el mismo resultado:
+  if it is in L1 → return
+  a single load per key and instance; the other callers wait for the same result:
     mark = marks[key]
-    leer L2 → si hay valor legible: guardarEnL1(mark) y devolver
-    value = source(key) con loadTimeout;  null → devolver null
-    si marks[key] cambió → devolver value sin guardar
-    SET en L2 con NX (sin NX si lo que había era ilegible)
-    si NX encontró otro valor → devolver value sin guardar en L1
-    guardarEnL1(mark) y devolver value
+    read L2 → if there is a readable value: storeInL1(mark) and return
+    value = source(key) with loadTimeout;  null → return null
+    if marks[key] changed → return value without storing
+    SET in L2 with NX (without NX if what was there was unreadable)
+    if NX found another value → return value without storing in L1
+    storeInL1(mark) and return value
 
-guardarEnL1(mark): si marks[key] cambió, no guardar; guardar; si cambió mientras tanto, borrar
+storeInL1(mark): if marks[key] changed, do not store; store; if it changed meanwhile, delete
 
-put(key, value):    drop(key); SET en L2; siempre: drop(key) y publicar aviso
-invalidate(key):    drop(key); DEL en L2; siempre: drop(key) y publicar aviso
-write(key, block):  ejecutar block; siempre, aunque falle o se cancele: invalidate(key); devolver o relanzar
-aviso recibido:     si originId es propio, ignorar; si no, drop(key)
+put(key, value):    drop(key); SET in L2; always: drop(key) and publish notice
+invalidate(key):    drop(key); DEL in L2; always: drop(key) and publish notice
+write(key, block):  run block; always, even if it fails or is cancelled: invalidate(key); return or rethrow
+notice received:    if originId is one's own, ignore; if not, drop(key)
 ```
 
-- `local`: sin L2 ni avisos; `put` guarda directamente en L1. Como `put` escribe en L1, comprobar la marca y guardar en L1 (`guardarEnL1`) es un solo paso bajo el cerrojo de esa marca, igual que `drop` y `put`: la segunda comprobación de `guardarEnL1` borraría el valor de un `put` concurrente.
-- `remote`: sin L1 ni avisos; se mantiene la carga única por clave.
-- `put` en `tiered` no escribe en L1: la siguiente lectura trae el valor de L2. Evita que dos `put` simultáneos dejen en L1 el perdedor.
-- La carga corre en un *scope* propio: cancelar a quien espera no la cancela.
-- Un `get` que llega justo al terminar una carga (ya no encontró el dato en L1 y la carga se retiró antes de que se uniera a ella) empieza otra, que puede volver a consultar la fuente: en `local` la consulta; en `tiered` lee antes L2 y solo la consulta si allí no hay un valor legible (con Valkey caído, va a la fuente). En `remote`, sin L1 en modo normal, toda lectura posterior a una carga lee antes L2. La carga anterior ya había terminado (si venció `loadTimeout`, su consulta a la fuente puede seguir en curso), y esto no añade ninguna ventana de dato viejo a las de §3.3.
+- `local`: without L2 or notices; `put` stores directly in L1. Since `put` writes to L1, checking the mark and storing in L1 (`storeInL1`) is a single step under the lock of that mark, like `drop` and `put`: the second check of `storeInL1` would delete the value of a concurrent `put`.
+- `remote`: without L1 or notices; the single load per key is kept.
+- `put` in `tiered` does not write to L1: the next read brings the value from L2. It prevents two simultaneous `put`s from leaving the loser in L1.
+- The load runs in its own *scope*: cancelling a waiter does not cancel it.
+- A `get` that arrives just as a load ends (it no longer found the datum in L1 and the load was removed before it joined it) starts another, which may query the source again: in `local` it queries it; in `tiered` it reads L2 first and only queries it if there is no readable value there (with Valkey down, it goes to the source). In `remote`, without L1 in normal mode, every read after a load reads L2 first. The earlier load had already ended (if `loadTimeout` expired, its query to the source may still be running), and this adds no stale data window to those of §3.3.
 
-### 3.1 Fallos
+### 3.1 Failures
 
-| Fallo | Resultado |
+| Failure | Result |
 |---|---|
-| Valkey no responde en cualquier operación | Modo caído (§3.2). La operación termina sin error |
-| Valkey rechaza la orden (permisos o datos: `RequestException` de GLIDE en *standalone*, o en cluster con alguna semilla que contesta por TCP) | No es modo caído; se registra con el nombre de la clase. En una carga, se usa la fuente y L1 no guarda el valor si L2 no lo tiene; en `put`, `invalidate` y `write`, `SmartCacheException` después de intentarlo, y en `tiered` se publica el aviso igualmente; salvo el rechazo de GLIDE por su límite de peticiones, que no llegó a enviarse y se trata como falta de respuesta (§3.2). En `write` y `writeAll`, si el bloque terminó bien, es `InvalidationFailedException`: la fuente ya está escrita; si el bloque falló o se canceló, llega su error, con la `SmartCacheException` como *suppressed*. `local` no la lanza |
-| No se puede publicar el aviso | Aviso en el log; la operación termina bien |
-| El valor no se puede codificar | Tras una carga: se devuelve sin guardarlo, con aviso en el log. En `put`: `SmartCacheException` |
-| Bytes ilegibles en L2 | Se trata como ausente y se sobrescribe |
-| La fuente lanza o vence `loadTimeout` (cuenta solo la llamada a la fuente) | La excepción (`LoadTimeoutException` si venció) llega a todos los que esperan. Si lanza, no se guarda nada. Si vence justo cuando la fuente responde, la carga puede haber pasado ya la comprobación de la marca y enviar su `SET NX` a L2 (sin `NX` si los bytes eran ilegibles) con el valor recién leído, y L1 puede guardarlo o no según quién gane el empate. En ambos casos es el valor recién leído de la fuente: no deja datos viejos |
-| La fuente lanza `CancellationException` que no viene de `close()` ni de `loadTimeout`, también si la fuente cancela su propia carga | Llega a todos los que esperan como una misma `SmartCacheException`, con la original como causa; no se guarda nada. Si se cancela quien espera, recibe su propia `CancellationException`, sin envolver, y la carga sigue |
+| Valkey does not answer in any operation | Outage mode (§3.2). The operation ends without error |
+| Valkey refuses the order (permissions or data: GLIDE's `RequestException` in *standalone*, or in cluster with some seed that replies over TCP) | It is not outage mode; it is logged with the class name. In a load, the source is used and L1 does not store the value if L2 does not have it; in `put`, `invalidate` and `write`, `SmartCacheException` after trying, and in `tiered` the notice is published anyway; except GLIDE's refusal because of its request limit, which was never sent and is treated as a lack of answer (§3.2). In `write` and `writeAll`, if the block ended well, it is `InvalidationFailedException`: the source is already written; if the block failed or was cancelled, its error arrives, with the `SmartCacheException` as *suppressed*. `local` does not throw it |
+| The notice cannot be published | Notice in the log; the operation ends well |
+| The value cannot be encoded | After a load: it is returned without storing it, with a notice in the log. In `put`: `SmartCacheException` |
+| Unreadable bytes in L2 | Treated as absent and overwritten |
+| The source throws or `loadTimeout` expires (only the call to the source counts) | The exception (`LoadTimeoutException` if it expired) reaches all waiters. If it throws, nothing is stored. If it expires just when the source answers, the load may already have passed the mark check and send its `SET NX` to L2 (without `NX` if the bytes were unreadable) with the value just read, and L1 may store it or not depending on who wins the tie. In both cases it is the value just read from the source: it leaves no stale data |
+| The source throws a `CancellationException` that does not come from `close()` or from `loadTimeout`, also if the source cancels its own load | It reaches all waiters as one same `SmartCacheException`, with the original as cause; nothing is stored. If a waiter is cancelled, it receives its own `CancellationException`, unwrapped, and the load goes on |
 
-Log con `System.Logger` (sin dependencias). Nunca incluye claves, valores ni contraseñas.
+Log with `System.Logger` (no dependencies). It never includes keys, values or passwords.
 
-### 3.2 Valkey caído
+### 3.2 Valkey down
 
-En `tiered`, una caída de Valkey deja cada instancia funcionando como una caché L1 simple, con expiración por tiempo.
+In `tiered`, a Valkey outage leaves each instance working as a simple L1 cache, with time-based expiry.
 
-**Entrada.** El primer error de conexión o `requestTimeout` en una lectura, una escritura o un aviso pone la instancia en modo caído, también al arrancar (§2). Desde ahí ninguna operación espera a Valkey; se prueba la conexión cada 5 s en segundo plano (`PING` y, en `tiered`, la suscripción si falta). Una sola regla, sin umbrales que configurar: el coste es que un fallo aislado también activa el modo unos segundos. Un aviso `WARNING` en el log al entrar y un `INFO` al salir. Si la prueba falla por otra causa (Valkey rechaza el `PING` o la suscripción, el cliente del cluster no conecta aunque una semilla contesta, o una excepción inesperada), se registra un `WARNING` con el nombre de la clase, una vez por clase y por caída, y se sigue probando: puede ser permanente, por ejemplo una contraseña o un permiso cambiados. La prueba sobrevive a cualquier fallo; solo `close()` la para.
+**Entry.** The first connection error or `requestTimeout` in a read, a write or a notice puts the instance in outage mode, also at startup (§2). From then on no operation waits for Valkey; the connection is probed every 5 s in the background (`PING` and, in `tiered`, the subscription if missing). A single rule, without thresholds to configure: the cost is that an isolated failure also activates the mode for a few seconds. A `WARNING` notice in the log on entering and an `INFO` on leaving. If the probe fails for another cause (Valkey refuses the `PING` or the subscription, the cluster client does not connect although a seed replies, or an unexpected exception), a `WARNING` with the class name is logged, once per class and per outage, and probing goes on: it may be permanent, for example a changed password or permission. The probe survives any failure; only `close()` stops it.
 
-El error se clasifica por su tipo en GLIDE, nunca por su mensaje. `TimeoutException`, `ConnectionException`, `ClosingException` y `CircuitBreakerException` son "no responde". `RequestException` es "rechaza la orden" (§3.1), salvo el rechazo por el límite de peticiones (abajo). En cluster, con el cluster parado, GLIDE da `RequestException` ("connection in recovery") al instante (medido). Por eso un `RequestException` en cluster hace la prueba TCP de las semillas de §2, una sola a la vez: las órdenes que fallan juntas esperan la misma prueba. Si ninguna semilla contesta, es modo caído; si alguna contesta, es un fallo de esa orden. Un `put`, `invalidate` o `write` cuya orden no recibe respuesta queda pendiente: pudo aplicarse o no.
+The error is classified by its type in GLIDE, never by its message. `TimeoutException`, `ConnectionException`, `ClosingException` and `CircuitBreakerException` are "does not answer". `RequestException` is "refuses the order" (§3.1), except the refusal because of the request limit (below). In cluster, with the cluster stopped, GLIDE gives `RequestException` ("connection in recovery") instantly (measured). That is why a `RequestException` in cluster runs the TCP probe of the seeds of §2, only one at a time: orders that fail together wait for the same probe. If no seed replies, it is outage mode; if one replies, it is a failure of that order. A `put`, `invalidate` or `write` whose order gets no answer is left pending: it may or may not have been applied.
 
-**Límite de peticiones en vuelo** (`RequestLimiter`, interno). Por encima de su límite, GLIDE rechaza una orden sin enviarla, con el mismo tipo `RequestException` que un rechazo de Valkey. Para no llegar ahí, una instancia tiene como mucho 500 peticiones sin completar; las demás esperan en una cola y se entregan a GLIDE en su orden (no es el orden en que Valkey las aplica, §5.1), y quien completa una envía la siguiente, sin depender de que la corrutina que la pidió tenga hilo. El turno dura hasta que GLIDE completa la petición. Una lectura, escritura o aviso sin respuesta avisa al modo caído antes de soltar su turno, y lo que esperaba vuelve a mirarlo: no se envía y no espera otro vencimiento. La prueba cada 5 s y la recuperación no ocupan turno ni esperan en la cola; un `DEL` de la recuperación sí espera a la escritura sin completar de su clave (abajo). Si aun así GLIDE rechazara una orden, se reconoce por el punto de GLIDE que lanza la excepción (no por su mensaje) y cuenta como no enviada, no como rechazada: un borrado queda pendiente. Con Valkey sano pero lento, la espera de turno crece con la cola; ni `requestTimeout` ni `loadTimeout` la cuentan.
+**Limit of requests in flight** (`RequestLimiter`, internal). Above its limit, GLIDE refuses an order without sending it, with the same `RequestException` type as a refusal by Valkey. So as not to get there, an instance has at most 500 uncompleted requests; the others wait in a queue and are handed to GLIDE in their order (which is not the order in which Valkey applies them, §5.1), and whoever completes one sends the next, without depending on the coroutine that asked for it having a thread. The turn lasts until GLIDE completes the request. A read, write or notice without an answer notifies the outage mode before releasing its turn, and what was waiting looks at it again: it is not sent and does not wait for another expiry. The probe every 5 s and the recovery take no turn and do not wait in the queue; a `DEL` of the recovery does wait for the uncompleted write of its key (below). If GLIDE still refused an order, it is recognized by the point of GLIDE that throws the exception (not by its message) and counts as not sent, not as refused: a deletion is left pending. With Valkey healthy but slow, the wait for a turn grows with the queue; neither `requestTimeout` nor `loadTimeout` counts it.
 
-**Una sola escritura sin completar por clave.** Como GLIDE no conserva el orden (§5.1), no se le entrega un `SET` o `DEL` de una clave de Valkey mientras otro de la misma siga sin completar, tampoco los de la recuperación. El que espera no ocupa turno ni retrasa a otras claves, no depende del hilo de quien llama y cuenta para `close()`; al salir de la espera vuelve a mirar el modo caído, y en él no se envía: la clave queda pendiente. El `SET NX` de una carga no espera (§3.3 ya cubre su ventana). El coste: las escrituras de una misma clave van de una en una, cada una un viaje de ida y vuelta, y si se sostienen más deprisa que una por viaje la espera crece sin límite; las demás claves no esperan. Medido con Valkey sano y local: 20 000 `invalidate` a la vez de una clave tardan entre 11,3 y 12,6 s (entre 0,7 y 1,3 s sin la retención).
+**A single uncompleted write per key.** Since GLIDE does not keep order (§5.1), it is not handed a `SET` or `DEL` of a Valkey key while another one for the same key is still uncompleted, those of the recovery included. The one that waits takes no turn and does not delay other keys, does not depend on the caller's thread and counts for `close()`; on leaving the wait it looks at the outage mode again, and in it it is not sent: the key is left pending. The `SET NX` of a load does not wait (§3.3 already covers its window). The cost: writes of one same key go one at a time, each a round trip, and if they are sustained faster than one per trip the wait grows without limit; the other keys do not wait. Measured with Valkey healthy and local: 20 000 `invalidate` of one key at once take between 11.3 and 12.6 s (between 0.7 and 1.3 s without the holding).
 
-**Una orden dada no se cancela.** Desde que `put`, `invalidate` o `write` piden su `DEL`, `SET` o aviso, se envía aunque quien llama se cancele (`withTimeout`, `cancel` de un futuro de Java). En la fachada Java, cancelar el futuro de `put` o `invalidate`, también antes de que la operación haya empezado, no la detiene: se ejecuta en un hilo de la librería. En `put` e `invalidate`, quien llama recibe su `CancellationException` en el acto; lo que sigue (borrar de memoria, avisar, anotar la clave como pendiente si no hay respuesta) ocurre cuando la orden termina. Una orden que falla cuando quien la pidió ya no espera se registra con un `WARNING` con los nombres de las clases. Un `put` cuyo `SET` no tiene respuesta, cancelado o no, solo deja su valor en L1 si nadie cambió la marca de su clave mientras tanto; como cada marca agrupa varias claves (256 por caché), un cambio de otra clave del mismo grupo también lo impide. Un aviso que no sale porque la instancia entra en modo caído deja su clave pendiente, sin línea de log por clave.
+**An order given is not cancelled.** From the moment `put`, `invalidate` or `write` request their `DEL`, `SET` or notice, it is sent even if the caller is cancelled (`withTimeout`, `cancel` of a Java future). In the Java facade, cancelling the future of `put` or `invalidate`, also before the operation has started, does not stop it: it runs on a library thread. In `put` and `invalidate`, the caller receives its `CancellationException` at once; what follows (deleting from memory, notifying, noting the key as pending if there is no answer) happens when the order ends. An order that fails when whoever asked for it no longer waits is logged with a `WARNING` with the class names. A `put` whose `SET` gets no answer, cancelled or not, only leaves its value in L1 if nobody changed the mark of its key meanwhile; since each mark groups several keys (256 per cache), a change of another key of the same group also prevents it. A notice that does not go out because the instance enters outage mode leaves its key pending, without a log line per key.
 
-**`close()` en `tiered`.** Antes de cerrar el cliente retira la suscripción (`unsubscribeLazy`, sin turno en el limitador) y, si no está en modo caído, espera como mucho 0,5 s a que GLIDE diga que ya no está suscrito. Sin eso, GLIDE 2.6.0 intenta resuscribir con el cliente ya destruido y escribe un `ERROR` en la salida estándar en cada cierre. No usa el `unsubscribe` bloqueante: sin el permiso `UNSUBSCRIBE` escribiría una línea por reintento. Si el plazo se agota sin confirmación, queda una línea `DEBUG`.
+**`close()` in `tiered`.** Before closing the client it removes the subscription (`unsubscribeLazy`, without a turn in the limiter) and, if not in outage mode, waits at most 0.5 s for GLIDE to say it is no longer subscribed. Without that, GLIDE 2.6.0 tries to resubscribe with the client already destroyed and writes an `ERROR` to standard output on each close. It does not use the blocking `unsubscribe`: without the `UNSUBSCRIBE` permission it would write one line per retry. If the deadline runs out without confirmation, a `DEBUG` line is left.
 
-**`close()`.** Antes de cerrar el cliente espera, como mucho 5 s y bloqueando el hilo, a que lo ya pedido llegue a Valkey. No siempre basta, tampoco con Valkey sano: las escrituras en espera de una clave muy escrita van de una en una y pueden no salir todas. Las que no salen terminan sin error. Cuenta todas las claves de un `write` desde que empieza a invalidar: sus `DEL` se piden todos a la vez, sin esperar la respuesta de uno para pedir el siguiente. Si no basta, o quedan claves pendientes de una caída, registra un solo `WARNING` con el número de claves (sin ellas; cuenta claves y no órdenes, así que puede ser mucho menor que lo que no se envió): Valkey puede conservar sus valores viejos hasta `ttl`. Un cambio que llega después (el bloque de un `write` que termina tras `close()`) no se envía y se avisa una vez, si `close()` no avisó ya. Un aviso a las demás instancias que no se puede publicar después de `close()` se registra también, una vez, si `close()` no avisó ya. La excepción es un `invalidate` o `put` de la fachada Java cuyo futuro se canceló y que no había empezado cuando se llamó a `close()`: no envía ni registra nada. Cerrar no activa el modo caído.
+**`close()`.** Before closing the client it waits, at most 5 s and blocking the thread, for what was already requested to reach Valkey. It is not always enough, not even with Valkey healthy: the waiting writes of a heavily written key go one at a time and may not all go out. Those that do not go out end without error. It counts all the keys of a `write` from the moment it starts invalidating: their `DEL`s are all requested at once, without waiting for the answer of one to request the next. If it is not enough, or pending keys from an outage remain, it logs a single `WARNING` with the number of keys (without them; it counts keys and not orders, so it can be much smaller than what was not sent): Valkey may keep their old values up to `ttl`. A change that arrives afterwards (the block of a `write` that ends after `close()`) is not sent and is logged once, if `close()` had not already logged it. A notice to the other instances that cannot be published after `close()` is also logged, once, if `close()` had not already logged it. The exception is an `invalidate` or `put` of the Java facade whose future was cancelled and that had not started when `close()` was called: it sends and logs nothing. Closing does not activate outage mode.
 
-| Operación | `tiered` | `remote` |
+| Operation | `tiered` | `remote` |
 |---|---|---|
-| `get` | L1; si no está, la fuente, y se guarda en L1 con `outageTtl` | La fuente, con una sola carga por clave. Si se fijó `outageTtl`, igual que `tiered` (decisión F) |
-| `put` | Guarda en L1 con `outageTtl` y anota la clave como pendiente | Anota la clave como pendiente; guarda en memoria solo si se fijó `outageTtl` |
-| `invalidate`, y `write` tras escribir en la fuente | Borra de L1 y anota la clave como pendiente | Borra de memoria, si la hay, y anota la clave como pendiente |
+| `get` | L1; if it is not there, the source, and it is stored in L1 with `outageTtl` | The source, with a single load per key. If `outageTtl` was set, same as `tiered` (decision F) |
+| `put` | Stores in L1 with `outageTtl` and notes the key as pending | Notes the key as pending; stores in memory only if `outageTtl` was set |
+| `invalidate`, and `write` after writing to the source | Deletes from L1 and notes the key as pending | Deletes from memory, if there is one, and notes the key as pending |
 
-Lo que ya estaba en L1 conserva su `localTtl`. Mientras dura la caída no hay avisos: otra instancia puede servir el valor anterior hasta que venza en su memoria. En `remote`, la memoria solo existe si se fijó `outageTtl` y solo se lee durante la caída.
+What was already in L1 keeps its `localTtl`. While the outage lasts there are no notices: another instance may serve the previous value until it expires in its memory. In `remote`, the memory only exists if `outageTtl` was set and is only read during the outage.
 
-**Recuperación**, en este orden:
+**Recovery**, in this order:
 
-1. Borrar de L2 las claves pendientes y publicar sus avisos. Se borran, no se reescriben: otra instancia pudo cambiar el dato después, y la siguiente lectura trae el valor bueno de la fuente.
-2. Incrementar todos los `marks`, cada uno bajo el cerrojo de su marca, y después vaciar la memoria, para que una carga iniciada durante la caída no guarde nada.
-3. Volver al modo normal, solo si no han entrado claves pendientes nuevas; si las hay, repetir desde 1. Comprobar que no quedan y cambiar de modo es una sola operación bajo el mismo cerrojo que usa quien anota. Si algo falla, se sigue en modo caído y se conservan las pendientes.
+1. Delete the pending keys from L2 and publish their notices. They are deleted, not rewritten: another instance may have changed the datum afterwards, and the next read brings the good value from the source.
+2. Increment all the `marks`, each under the lock of its mark, and then empty the memory, so that a load started during the outage stores nothing.
+3. Return to normal mode, only if no new pending keys have come in; if there are any, repeat from 1. Checking that none remain and changing mode is a single operation under the same lock used by whoever notes them. If something fails, it stays in outage mode and the pending ones are kept.
 
-Si la instancia arrancó caída, en `tiered` se suscribe en la recuperación, después del `PING` y antes del paso 1. Si la suscripción falla, sigue caída. En cluster arrancado caído, el cliente se crea en la recuperación, cuando contesta una semilla. En el paso 1, si Valkey no responde, se para y las claves que faltan vuelven a pendientes. Si rechaza el `DEL` o el aviso de una clave (permisos), se registra y esa clave se da por terminada: en modo normal fallaría igual.
+If the instance started down, in `tiered` it subscribes at recovery, after the `PING` and before step 1. If the subscription fails, it stays down. In a cluster started down, the client is created at recovery, when a seed replies. In step 1, if Valkey does not answer, it stops and the remaining keys go back to pending. If it refuses the `DEL` or the notice of a key (permissions), it is logged and that key is taken as finished: in normal mode it would fail the same way.
 
-**Un solo primario caído en cluster** (medido con GLIDE 2.6.0, tres primarios sin réplicas):
-- Las órdenes a las claves de ese primario vencen (`TimeoutException`), así que la instancia entera entra en modo caído. A los pocos segundos el cluster pasa a `CLUSTERDOWN` y vencen las de todos los primarios.
-- Las lecturas van a memoria y a la fuente. `put`, `invalidate` y `write` terminan sin error y sus claves quedan pendientes.
-- El `PING` de la prueba sigue respondiendo, así que la recuperación lo intenta cada 5 s. Mientras haya claves pendientes de ese primario, su `DEL` vence y la instancia sigue caída; sin pendientes, vuelve a modo normal y entra de nuevo con la siguiente orden que venza: un aviso al entrar y otro al salir por cada vez.
-- Cuando el primario vuelve, la recuperación borra las pendientes. La ventana de dato viejo es la de cualquier caída (§3.3).
-- Si en lugar de vencer una orden diera `RequestException` con las semillas contestando, sería un fallo de esa orden. El llamante recibe `SmartCacheException`, la clave no queda pendiente (en `tiered` se publica el aviso igualmente) y L2 puede conservar el valor viejo hasta `ttl` (y otra instancia servirlo hasta `ttl` + `localTtl`). Lo cubren pruebas con dobles; con Valkey real no se observó.
+**A single primary down in cluster** (measured with GLIDE 2.6.0, three primaries without replicas):
+- Orders to the keys of that primary expire (`TimeoutException`), so the whole instance enters outage mode. After a few seconds the cluster goes to `CLUSTERDOWN` and those of all primaries expire.
+- Reads go to memory and to the source. `put`, `invalidate` and `write` end without error and their keys are left pending.
+- The `PING` of the probe keeps answering, so the recovery tries every 5 s. While there are pending keys of that primary, their `DEL` expires and the instance stays down; without pending ones, it returns to normal mode and enters again with the next order that expires: one notice on entering and another on leaving each time.
+- When the primary comes back, the recovery deletes the pending ones. The stale data window is that of any outage (§3.3).
+- If instead of expiring an order gave `RequestException` with the seeds replying, it would be a failure of that order. The caller receives `SmartCacheException`, the key is not left pending (in `tiered` the notice is published anyway) and L2 may keep the old value up to `ttl` (and another instance serve it up to `ttl` + `localTtl`). Tests with doubles cover it; with a real Valkey it was not observed.
 
-**Límites de las claves pendientes.** Viven en memoria, hasta 100 000 por instancia. Si la instancia se reinicia durante la caída, o supera ese número (se avisa en el log), L2 puede conservar el valor viejo hasta `ttl`.
+**Limits of the pending keys.** They live in memory, up to 100 000 per instance. If the instance restarts during the outage, or goes over that number (a notice in the log), L2 may keep the old value up to `ttl`.
 
-**La recuperación puede no terminar con escrituras sostenidas.** Las pendientes se borran una a una (`DEL` y aviso) y, mientras entren otras nuevas, se repite el paso 1. Medido en `tiered`, con un objetivo de 1 000 invalidaciones por segundo: la instancia seguía caída 40 s después de volver Valkey, con L1 vaciándose en cada vuelta, y se recuperó en los 8 s siguientes a parar las escrituras. No se midió en `remote` ni con otros ritmos. En 0.1.0 se deja así.
+**The recovery may not finish under sustained writes.** The pending ones are deleted one by one (`DEL` and notice) and, while new ones come in, step 1 is repeated. Measured in `tiered`, with a target of 1 000 invalidations per second: the instance was still down 40 s after Valkey came back, with L1 emptying on each round, and it recovered within the 8 s after the writes stopped. It was not measured in `remote` or with other rates. In 0.1.0 it is left this way.
 
-### 3.3 Qué se garantiza
+### 3.3 What is guaranteed
 
-- **Se puede leer un dato viejo**, y siempre está acotado: hasta `localTtl` si se pierde un aviso, y hasta `ttl` + `localTtl` si una carga coincide con un `invalidate` (sobre todo de otra instancia) y vuelve a escribir el valor anterior en L2.
-- Con Valkey caído, otra instancia puede servir el valor anterior hasta que venza en su memoria (`localTtl` u `outageTtl`).
-- Tras un cambio hecho con Valkey caído, L2 conserva el valor viejo hasta que la instancia que hizo el cambio se recupera (unos 5 s después de volver Valkey), o hasta `ttl` si esa instancia se reinició antes.
-- La pérdida de avisos es real: en una reconexión de GLIDE se midieron unos 3 s sin entregas.
-- Un cambio hecho **sin pasar por `write` ni `invalidate`** (otra aplicación, o la propia API externa) no se detecta: se ve cuando vence el TTL, como mucho `ttl` + `localTtl`. Con APIs externas, `ttl` es el retraso que el servicio acepta.
-- **Un `put` puede perderse** si en L2 había bytes ilegibles: la carga que los encontró hace `SET` sin `NX` y, si su `SET` llega después del del `put` (de otra instancia, o de la misma si la carga ya había comprobado su marca), L2 guarda el valor que la carga leyó de la fuente en lugar del del `put`, hasta `ttl`. En `tiered`, esa carga no lo deja en L1 (si es de la instancia del `put`, su marca cambió; si es de otra, el aviso del `put` lo borra, salvo que se pierda), pero cualquier instancia, también la de la carga y la del `put`, puede leerlo después de L2 y servirlo de L1: en total, hasta `ttl` + `localTtl`. Lo fijan pruebas de regresión en `remote` y `tiered`.
-- Si se usa `invalidate` directamente, debe llamarse **después** de confirmar el cambio en la fuente.
-- Si el dato no admite estas ventanas, esta librería no es la adecuada para él.
+- **Stale data can be read**, and it is always bounded: up to `localTtl` if a notice is lost, and up to `ttl` + `localTtl` if a load coincides with an `invalidate` (above all from another instance) and writes the previous value to L2 again.
+- With Valkey down, another instance may serve the previous value until it expires in its memory (`localTtl` or `outageTtl`).
+- After a change made with Valkey down, L2 keeps the old value until the instance that made the change recovers (about 5 s after Valkey comes back), or up to `ttl` if that instance restarted before.
+- The loss of notices is real: on a GLIDE reconnection about 3 s without deliveries were measured.
+- A change made **without going through `write` or `invalidate`** (another application, or the external API itself) is not detected: it is seen when the TTL expires, at most `ttl` + `localTtl`. With external APIs, `ttl` is the delay the service accepts.
+- **A `put` can be lost** if there were unreadable bytes in L2: the load that found them does `SET` without `NX` and, if its `SET` arrives after that of the `put` (from another instance, or from the same one if the load had already checked its mark), L2 stores the value the load read from the source instead of that of the `put`, up to `ttl`. In `tiered`, that load does not leave it in L1 (if it belongs to the instance of the `put`, its mark changed; if it belongs to another, the notice of the `put` deletes it, unless it is lost), but any instance, also that of the load and that of the `put`, can read it afterwards from L2 and serve it from L1: in total, up to `ttl` + `localTtl`. Regression tests in `remote` and `tiered` pin it.
+- If `invalidate` is used directly, it must be called **after** committing the change to the source.
+- If the datum does not tolerate these windows, this library is not the right one for it.
 
-### 3.4 Riesgos aceptados
+### 3.4 Accepted risks
 
-Además de las ventanas de §3.3, vienen del plan anterior y siguen vigentes:
+Besides the windows of §3.3, these come from the previous plan and are still in force:
 
-- **Seguridad de Valkey:** los valores se guardan en claro, y quien pueda escribir en las claves o en el canal de este `prefix` puede falsear datos o avisos. Se limita con TLS y permisos (ACL) por servicio, a cargo de quien opera Valkey.
-- **Cambio de servidor primario en Valkey:** puede perderse el último borrado, y el valor viejo reaparece hasta `ttl`.
-- **Valores con caracteres UTF-16 sueltos:** protobuf los guarda como `?`. Solo afecta a los valores: las claves con un *surrogate* suelto se rechazan (§2).
-- **Sin revisión externa del código:** hay un solo mantenedor.
+- **Valkey security:** values are stored in the clear, and whoever can write to the keys or the channel of this `prefix` can forge data or notices. It is limited with TLS and permissions (ACL) per service, at the charge of whoever operates Valkey.
+- **Primary server failover in Valkey:** the last deletion may be lost, and the old value reappears up to `ttl`.
+- **Values with lone UTF-16 characters:** protobuf stores them as `?`. It only affects values: keys with a lone *surrogate* are rejected (§2).
+- **No external review of the code:** there is a single maintainer.
 
-## 4. Decisiones
+## 4. Decisions
 
-**Decididas por el mantenedor:** A, B, C, D, E, F, G y H, y el límite de tráfico (§1). A, B, C, D, F y H se confirmaron el 2026-12-21, al lanzar la tarea 1; E y G, el mismo día. No hay decisiones pendientes.
+**Decided by the maintainer:** A, B, C, D, E, F, G and H, and the rate limit (§1). A, B, C, D, F and H were confirmed on 2026-12-21, when task 1 was launched; E and G, the same day. There are no pending decisions.
 
-**A. Avisos: pub/sub propio o caché de cliente de GLIDE: decidida por el mantenedor (2026-12-21).** Decisión: **pub/sub propio**.
+**A. Notices: own pub/sub or GLIDE client-side cache: decided by the maintainer (2026-12-21).** Decision: **own pub/sub**.
 
-| | Pub/sub propio | GLIDE `serverAssisted` |
+| | Own pub/sub | GLIDE `serverAssisted` |
 |---|---|---|
-| Modo `local` | Misma L1 (Caffeine) en los tres modos | No existe: haría falta Caffeine igualmente |
-| Qué guarda en memoria | Objetos ya decodificados | Respuestas crudas: se decodifica en cada lectura |
-| Cambios hechos fuera de la librería | No se detectan | Sí se detectan |
-| Tráfico de avisos | Solo los de este `prefix` | Todas las escrituras del servidor; el filtro por prefijo sigue abierto ([PR 7636](https://github.com/valkey-io/valkey-glide/pull/7636)) |
-| Corte de conexión | Dato viejo hasta `localTtl` | Vacía la caché desde 2.7.0 ([PR 7493](https://github.com/valkey-io/valkey-glide/pull/7493)) |
-| Código nuestro | Tarea 5 | Menos código |
+| `local` mode | Same L1 (Caffeine) in the three modes | Does not exist: Caffeine would be needed anyway |
+| What it keeps in memory | Already decoded objects | Raw responses: decoded on each read |
+| Changes made outside the library | Not detected | Detected |
+| Notice traffic | Only that of this `prefix` | All the writes of the server; the filter by prefix is still open ([PR 7636](https://github.com/valkey-io/valkey-glide/pull/7636)) |
+| Connection cut | Stale data up to `localTtl` | Empties the cache since 2.7.0 ([PR 7493](https://github.com/valkey-io/valkey-glide/pull/7493)) |
+| Our code | Task 5 | Less code |
 
-Se elegiría `serverAssisted` si importara más detectar cambios externos que la velocidad de lectura. Exige GLIDE 2.7.0 y RESP3.
+`serverAssisted` would be chosen if detecting external changes mattered more than read speed. It requires GLIDE 2.7.0 and RESP3.
 
-**B. Clases Java corrientes en L2: decidida por el mantenedor (2026-12-21).** Decisión: **no en la primera versión**. En Java se usan clases generadas por `protoc`. Admitir cualquier POJO exigiría otra librería por reflexión (`protostuff-runtime`, última versión de 2022), con números de campo ligados al orden de declaración.
+**B. Plain Java classes in L2: decided by the maintainer (2026-12-21).** Decision: **not in the first version**. In Java, classes generated by `protoc` are used. Accepting any POJO would require another reflection library (`protostuff-runtime`, latest version from 2022), with field numbers tied to the order of declaration.
 
-**C. Un solo módulo: decidida por el mantenedor (2026-12-21).** Decisión: **sí**. El coste: el JAR de GLIDE ocupa 44 MB y también lo arrastra quien solo use `local`. Si molesta, se separa después sin cambiar la API.
+**C. A single module: decided by the maintainer (2026-12-21).** Decision: **yes**. The cost: the GLIDE JAR takes 44 MB and whoever only uses `local` also drags it in. If it is a nuisance, it is split later without changing the API.
 
-**D. Verificación de dependencias: decidida por el mantenedor (2026-12-21).** Decisión: conservar las sumas SHA-256 y quitar las firmas PGP, su llavero y sus scripts. La versión 0.1.0 se publica así, con las dependencias verificadas solo con SHA-256.
+**D. Dependency verification: decided by the maintainer (2026-12-21).** Decision: keep the SHA-256 checksums and remove the PGP signatures, their keyring and their scripts. Version 0.1.0 is published this way, with the dependencies verified with SHA-256 only.
 
-**E. Escritura en la fuente de la verdad: decidida por el mantenedor (2026-12-21).** `put` no escribe en la fuente. Quien define la escritura es el servicio, y después se invalidan L1 y L2 con aviso por pub/sub (decisión G).
+**E. Writing to the source of truth: decided by the maintainer (2026-12-21).** `put` does not write to the source. The service is who defines the write, and afterwards L1 and L2 are invalidated with a notice over pub/sub (decision G).
 
-**F. Modo `remote` con Valkey caído: decidida por el mantenedor (2026-12-21).** Decisión: **ir a la fuente sin guardar en memoria**, salvo que quien implementa fije `outageTtl`. Quien elige `remote` suele hacerlo para que todas las instancias vean lo mismo. El coste: durante la caída, la fuente recibe todas las lecturas; si es una API externa con límite de peticiones, conviene fijar `outageTtl`.
+**F. `remote` mode with Valkey down: decided by the maintainer (2026-12-21).** Decision: **go to the source without storing in memory**, unless whoever implements sets `outageTtl`. Whoever chooses `remote` usually does so for all instances to see the same thing. The cost: during the outage, the source receives all the reads; if it is an external API with a request limit, it is advisable to set `outageTtl`.
 
-**G. Operación `write`: decidida por el mantenedor (2026-12-21).** La librería debe conocer las escrituras para invalidar antes de que venza el TTL. Su comportamiento está en §2.
+**G. `write` operation: decided by the maintainer (2026-12-21).** The library must know about writes in order to invalidate before the TTL expires. Its behavior is in §2.
 
-**H. Claves compuestas: decidida por el mantenedor (2026-12-21).** Decisión: `String`, `Int`, `Long` y `UUID` se convierten solos; para cualquier otro tipo, quien crea la caché debe dar una función `key`.
+**H. Composite keys: decided by the maintainer (2026-12-21).** Decision: `String`, `Int`, `Long` and `UUID` are converted on their own; for any other type, whoever creates the cache must give a `key` function.
 
 ```kotlin
 caches.cache<UserKey, User>("users", key = { "${it.tenant}:${it.id}" }, source = { … }) { ttl = 10.minutes }
 ```
 
-Sin esa función, la caché no se crea. No se usa `toString()` de una clase propia, porque puede cambiar al editarla o incluir datos personales, ni sus bytes protobuf, porque la codificación no está garantizada como estable. Dos claves distintas deben dar textos distintos.
+Without that function, the cache is not created. The `toString()` of an own class is not used, because it may change when editing it or include personal data, nor its protobuf bytes, because the encoding is not guaranteed to be stable. Two different keys must give different texts.
 
-## 5. Tareas
+## 5. Tasks
 
-Una tarea = una rama desde `develop` y un PR. Las pruebas se escriben dentro de su tarea, antes del código; desaparecen la fase de pruebas en rojo, `verifyRedIsRed` y la trazabilidad. Está terminada cuando sus pruebas y `./gradlew build` pasan, el volcado ABI está al día y los commits llevan `Signed-off-by`. Si falta un dato, se corrige este archivo en el mismo PR.
+One task = one branch from `develop` and one PR. Tests are written inside their task, before the code; the red-test phase, `verifyRedIsRed` and traceability disappear. It is finished when its tests and `./gradlew build` pass, the ABI dump is up to date and the commits carry `Signed-off-by`. If a datum is missing, this file is corrected in the same PR.
 
-Tamaño nominal: S = 0,5 días-persona, M = 1, L = 2,5.
+Nominal size: S = 0.5 person-days, M = 1, L = 2.5.
 
-| # | Tarea | Depende | Tamaño |
+| # | Task | Depends on | Size |
 |---|---|---|---|
-| 1 | Limpieza | — | M |
-| 2 | API y modo `local` | 1 | M |
-| 3 | Protobuf automático | 1 | S |
-| 4 | Modo `remote` | 2, 3 | M |
-| 5 | Modo `tiered` con pub/sub | 4 | L |
-| 6 | Valkey caído | 5 | L |
-| 6.1 | Prueba funcional con dos instancias | 6 | M |
-| 7 | Fachada Java | 2, 3 | S |
-| 8 | README y ejemplos | 6, 7 | S |
-| 9 | Publicación 0.1.0 | 6.1, 8 | L |
-| 9.1 | Límite de peticiones en vuelo de GLIDE | 9 | M |
-| 9.2 | Correcciones antes de publicar 0.1.0 | 9.1 | M |
-| 9.3 | Documentación del repositorio en inglés | 9.2 | M |
+| 1 | Cleanup | — | M |
+| 2 | API and `local` mode | 1 | M |
+| 3 | Automatic protobuf | 1 | S |
+| 4 | `remote` mode | 2, 3 | M |
+| 5 | `tiered` mode with pub/sub | 4 | L |
+| 6 | Valkey down | 5 | L |
+| 6.1 | Functional test with two instances | 6 | M |
+| 7 | Java facade | 2, 3 | S |
+| 8 | README and examples | 6, 7 | S |
+| 9 | Publication of 0.1.0 | 6.1, 8 | L |
+| 9.1 | GLIDE limit of requests in flight | 9 | M |
+| 9.2 | Fixes before publishing 0.1.0 | 9.1 | M |
+| 9.3 | Repository documentation in English | 9.2 | M |
 
-Se ejecutan en orden, de una en una. El detalle y los criterios de cada una están en §7.
+They are run in order, one at a time. The detail and criteria of each are in §7.
 
-Total nominal: 14 días-persona. Con el factor 1,7 del plan anterior, unos 24; aquel plan calculaba 72 y 122. La estimación no está contrastada con tareas ya hechas.
+Nominal total: 14 person-days. With the factor 1.7 of the previous plan, about 24; that plan calculated 72 and 122. The estimate is not checked against tasks already done.
 
-**Camino corto:** tras la tarea 2 ya hay una caché en memoria utilizable; tras la 6, los tres modos completos.
+**Short path:** after task 2 there is already a usable in-memory cache; after 6, the three complete modes.
 
-Las pruebas con Valkey real usan Docker y son dos tareas de Gradle aparte: `valkeyTest` (§7, tarea 4) y `functionalTest`, con dos instancias completas (§7, tarea 6.1). Sin Docker fallan, no se omiten. La versión 0.1.0 no se publica sin las dos en verde, ni antes de terminar las tareas 9.1 y 9.2. Las de tiempo usan `runTest` y un `Ticker` derivado de su planificador.
+Tests with a real Valkey use Docker and are two separate Gradle tasks: `valkeyTest` (§7, task 4) and `functionalTest`, with two complete instances (§7, task 6.1). Without Docker they fail, they are not skipped. Version 0.1.0 is not published without both green, nor before finishing tasks 9.1 and 9.2. The timing ones use `runTest` and a `Ticker` derived from its scheduler.
 
-### 5.1 Datos ya medidos que ahorran trabajo
+### 5.1 Already measured data that saves work
 
-GLIDE 2.6.0 contra Valkey 9.2.1, medido el 2026-11-28:
+GLIDE 2.6.0 against Valkey 9.2.1, measured on 2026-11-28:
 
-- `SET NX PX` devuelve `OK` la primera vez y `null` la segunda. `GlideString` conserva los bytes exactos.
-- `publish` recibe primero el mensaje y después el canal.
-- Tras un corte, la suscripción se recupera sola y no repite mensajes.
-- Por encima de `inflightRequestsLimit` (1 000 si no se fija), la orden falla con `RequestException` antes de enviarse (medido el 2026-12-23, solo y en cluster). Una petición ocupa su hueco hasta que se completa por respuesta o por `requestTimeout`; cancelar el `CompletableFuture` devuelto no lo libera.
-- GLIDE 2.6.0 no conserva el orden de las llamadas, tampoco las hechas una tras otra desde un hilo (medido el 2026-12-23, Valkey 9.2.1): de 50 000 pares `SET` y `DEL` de una clave pedidos sin esperar, quedaron 729 claves.
-- Cargar la clase `BaseClient` carga la librería nativa: el modo `local` no debe tocarla, y no se puede simular con mockk.
-- *Polling* y *callback* no se mezclan: aquí se usa *callback*, que debe ser breve y puede ejecutarse en paralelo.
+- `SET NX PX` returns `OK` the first time and `null` the second. `GlideString` keeps the exact bytes.
+- `publish` receives the message first and then the channel.
+- After a cut, the subscription recovers on its own and does not repeat messages.
+- Above `inflightRequestsLimit` (1 000 if not set), the order fails with `RequestException` before being sent (measured on 2026-12-23, standalone and in cluster). A request holds its slot until it is completed by an answer or by `requestTimeout`; cancelling the returned `CompletableFuture` does not release it.
+- GLIDE 2.6.0 does not keep the order of calls, not even of those made one after another from one thread (measured on 2026-12-23, Valkey 9.2.1): of 50 000 `SET` and `DEL` pairs of one key requested without waiting, 729 keys remained.
+- Loading the `BaseClient` class loads the native library: `local` mode must not touch it, and it cannot be simulated with mockk.
+- *Polling* and *callback* are not mixed: *callback* is used here, which must be brief and may run in parallel.
 
-**Prototipo (2026-12-21, fuera del repositorio):** el algoritmo de §3 y los tipos de §2.1 funcionaron en los tres modos con L2 y bus en memoria. En 3 000 rondas que forzaban la carrera entre carga e `invalidate`, L1 nunca quedó con un valor viejo que no estuviera también en L2; L2 conservó el valor viejo en 199. Es la segunda ventana de §3.3. No cubre el modo caído, GLIDE real, tiempos de expiración ni `loadTimeout`.
+**Prototype (2026-12-21, outside the repository):** the algorithm of §3 and the types of §2.1 worked in the three modes with in-memory L2 and bus. In 3 000 rounds that forced the race between load and `invalidate`, L1 was never left with an old value that was not also in L2; L2 kept the old value in 199. It is the second window of §3.3. It does not cover outage mode, real GLIDE, expiry times or `loadTimeout`.
 
-## 6. Qué pasa con lo que ya existe
+## 6. What happens with what already exists
 
-Nada se borra hasta la tarea 1. Todo seguirá en el historial de git.
+Nothing is deleted until task 1. Everything will stay in the git history.
 
-### Se conserva
+### Kept
 
-| Qué | Archivos |
+| What | Files |
 |---|---|
-| Proyecto abierto | `LICENSE`, `NOTICE`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `bug_report.md`, `config.yml`, `CODEOWNERS`, `dependabot.yml` |
-| Base de Gradle | *Wrapper*, `gradle.properties`, Spotless, Kover, validación de ABI |
-| Reglas útiles | En `build-logic`: cabecera SPDX, higiene de datos personales, seguridad y matriz de *workflows* y bytecode de Java 11, con sus pruebas y su lista `allowed-doc-hosts.txt` |
-| Decisiones | ADR 000, 004, 009, 010, 014, 031 y 032 |
-| Utilidades de prueba | `assertThrowsSuspend`, `UserDto` |
+| Open project | `LICENSE`, `NOTICE`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `bug_report.md`, `config.yml`, `CODEOWNERS`, `dependabot.yml` |
+| Gradle base | *Wrapper*, `gradle.properties`, Spotless, Kover, ABI validation |
+| Useful rules | In `build-logic`: SPDX header, personal data hygiene, safety and matrix of *workflows* and Java 11 bytecode, with their tests and their list `allowed-doc-hosts.txt` |
+| Decisions | ADR 000, 004, 009, 010, 014, 031 and 032 |
+| Test utilities | `assertThrowsSuspend`, `UserDto` |
 
-### Se adapta
+### Adapted
 
-| Qué | Cambio | Tarea |
+| What | Change | Task |
 |---|---|---|
-| `smart-cache-core` | Se renombra a `smart-cache`, el único módulo. La tarea 1 retira también los esqueletos de esta tabla: cada tarea los consulta con `git show 71f5797:<ruta>` y escribe la versión simple | 1 |
-| Catálogo de versiones, `settings.gradle.kts`, `build.gradle.kts`, convención de Kotlin, `.gitignore` | Solo lo que usa un módulo; añadir Caffeine, protobuf y `.kotlin/` | 1 |
-| `ci.yml` | JDK 11, 17 y 21; fuera los jobs `jackson3` y `verify`; ejecutar también al fusionar en `develop` | 1 |
-| `verification-metadata.xml` y su script | Decisión D | 1 |
-| `CONTRIBUTING.md`, `SECURITY.md`, `MAINTAINERS.md`, plantilla de PR, `feature_request.md`, `check-ci-governance.sh`, `check-oss-docs.sh` y su prueba, ADR 007 y 027 | Quitar referencias al proceso anterior | 1 |
-| `SmartCacheApi.kt`, `Config.kt`, `Exceptions.kt`, `AsyncApi.kt` | Reducir a §2 | 2 y 7 |
-| `CaffeineLocalCache.kt`; `SingleFlight` e `InvalidationTracker` de `InternalApi.kt` | Implementar en su versión simple | 2 |
-| `L2Store` e `InvalidationBus` de `Spi.kt` | Pasan a internos, sin `deleteByPrefix` | 4 y 5 |
-| `ValkeyConnection.kt`, `ValkeyPort.kt` | Se reducen a `ValkeyConfig` y un adaptador | 4 |
-| `InMemoryL2Store`, `InMemoryBusHub`, `FaultyL2Store` | Dobles internos de prueba, sin módulo propio | 4, 5 y 6 |
-| `FakeSourceOfTruth`, `VirtualClock`, `ManagerFixtures` | Un único harness con reloj derivado de `runTest` | 2 |
+| `smart-cache-core` | Renamed to `smart-cache`, the only module. Task 1 also removes the skeletons in this table: each task consults them with `git show 71f5797:<path>` and writes the simple version | 1 |
+| Version catalog, `settings.gradle.kts`, `build.gradle.kts`, Kotlin convention, `.gitignore` | Only what one module uses; add Caffeine, protobuf and `.kotlin/` | 1 |
+| `ci.yml` | JDK 11, 17 and 21; the `jackson3` and `verify` jobs out; also run on merge into `develop` | 1 |
+| `verification-metadata.xml` and its script | Decision D | 1 |
+| `CONTRIBUTING.md`, `SECURITY.md`, `MAINTAINERS.md`, PR template, `feature_request.md`, `check-ci-governance.sh`, `check-oss-docs.sh` and its test, ADR 007 and 027 | Remove references to the previous process | 1 |
+| `SmartCacheApi.kt`, `Config.kt`, `Exceptions.kt`, `AsyncApi.kt` | Reduce to §2 | 2 and 7 |
+| `CaffeineLocalCache.kt`; `SingleFlight` and `InvalidationTracker` of `InternalApi.kt` | Implement in their simple version | 2 |
+| `L2Store` and `InvalidationBus` of `Spi.kt` | Become internal, without `deleteByPrefix` | 4 and 5 |
+| `ValkeyConnection.kt`, `ValkeyPort.kt` | Reduced to `ValkeyConfig` and an adapter | 4 |
+| `InMemoryL2Store`, `InMemoryBusHub`, `FaultyL2Store` | Internal test doubles, without their own module | 4, 5 and 6 |
+| `FakeSourceOfTruth`, `VirtualClock`, `ManagerFixtures` | A single harness with a clock derived from `runTest` | 2 |
 
-Pruebas en rojo que se reescriben sobre la API nueva (la idea sirve; el código cambia):
+Red tests that are rewritten on the new API (the idea is useful; the code changes):
 
-| Tarea | Pruebas |
+| Task | Tests |
 |---|---|
 | 2 | AT-K01, K03, K04, K05, K06, K07, K08, K14; AT-C01, C02, C03; INV-I6; UT-LOCALCACHE, UT-SINGLEFLIGHT, UT-TRACKER |
 | 3 | AT-K11, UT-CODECS |
-| 4 | AT-K15, K17 (solo bytes ilegibles), K18; INV-I8; CT-L2-IM |
+| 4 | AT-K15, K17 (unreadable bytes only), K18; INV-I8; CT-L2-IM |
 | 5 | INV-I1b, CT-BUS-IM |
 | 6 | AT-D01 |
 | 7 | UT-JAVA-FACADE, AT-J05, J06, J07 |
 
-De ellas, AT-K05, AT-C02 e INV-I1b tienen los defectos que encontró la auditoría: se corrigen al reescribirlas.
+Of them, AT-K05, AT-C02 and INV-I1b have the defects the audit found: they are fixed when rewriting them.
 
-### Se elimina (tarea 1)
+### Removed (task 1)
 
-| Qué | Motivo |
+| What | Reason |
 |---|---|
-| Módulos `bom`, `jackson2`, `jackson3`, `kotlinx`, `compression`, `opentelemetry`; y `valkey` y `testkit` tras mover lo aprovechable | Un solo módulo y un solo formato |
-| `Events.kt`, `Stats.kt`, `Codecs.kt`, `SmartCacheDefaults.kt` y el resto de `InternalApi.kt` (coordinador, latidos, sobre, formato de cable, publicador) | Funciones fuera de alcance |
-| Las demás pruebas en rojo y sus fixtures: coordinador, publicador, sobre, cable y su corpus, perfiles, compresión, configuración por archivo, peso, degradación, `FAIL_CLOSED` | Prueban funciones fuera de alcance |
-| En `build-logic`: reglas de varios módulos, POM, tamaño del JAR y pruebas en rojo | Vigilaban una estructura que desaparece |
-| `check-traceability.sh`, `expand-gradle-trust.sh`, `flaky-check.sh` y sus pruebas; llavero PGP | Proceso anterior; decisión D |
-| `ACCEPTANCE-TESTS.md`, `TRACEABILITY.md`, `RISKS.md`, `unsigned-dependencies.md`, plantilla `plan_defect.md` | Sustituidos por §3.3, §3.4, §4 y §5 |
-| Los 35 `PLAN-DEFECT` | Ver abajo |
-
-**Defectos abiertos del plan anterior:** los nueve pendientes (003, 004, 012, 014, 015, 024, 026, 027 y los supuestos de 006) y las notas (a) a (e) del último estado se cierran sin decisión, porque desaparece lo que discutían. Solo dos dejan algo vigente: 006 queda resuelto en §2 y decisión H (`String`, `Int`, `Long` y `UUID` usan `toString()`; los demás tipos exigen `key`), y 012 en la tarea 7 (la fachada Java envuelve una caché ya creada).
-
-## 7. Detalle de las tareas
-
-Los títulos usan la palabra inglesa «Task» porque el orquestador la necesita para extraer cada apartado. **Antes de empezar cualquiera, leer §1 a §4 de `PLAN.md` y `CLAUDE.md`**: el contrato está allí y aquí no se repite.
-
-### Task 1: Limpieza
-
-**Objetivo:** dejar un único módulo que compila y sin restos del plan anterior. No implementa ninguna función de la caché.
-
-**Pasos**
-1. En §4, marcar A, B, C, D, F y H como decididas por el mantenedor, con la fecha del día.
-2. Renombrar `smart-cache-core` a `smart-cache` con `git mv`. Quitar los demás módulos de `settings.gradle.kts` y del disco.
-3. Borrar lo listado en §6, «Se elimina», y los esqueletos de «Se adapta». En el módulo quedan `SmartCacheException` y `LoadTimeoutException` como código, y `assertThrowsSuspend` y `UserDto` en `src/test`, con una prueba mínima de cada utilidad que quede.
-4. Dependencias, en el catálogo: Caffeine 3.3.1, `kotlinx-serialization-protobuf` 1.11.0, `protobuf-java` 4.36.2, `kotlinx-coroutines-core-jvm` 1.11.0 y GLIDE 2.6.0, más las de pruebas. Caffeine, kotlinx y GLIDE van como `implementation`; `protobuf-java`, como `compileOnly` y `testImplementation`. El plugin de serialización de Kotlin se aplica solo para compilar pruebas.
-5. Verificación de dependencias (decisión D), en la raíz y en `build-logic`: regenerar con `--write-verification-metadata sha256`, `verify-signatures` en `false`, sin claves ni llaveros. Adaptar `check-gradle-verification.sh`, su prueba y el ADR-027. Comprobar las sumas de las dependencias nuevas contra las que publica Maven Central.
-6. Convención de Kotlin: quitar pruebas en rojo, `testFixtures`, `integrationTest` y `acceptanceTest`. `checkKotlinAbi` pasa a formar parte de `check`.
-7. `build-logic`: conservar `AtOs02`, `AtOs08`, `AtOs09`, `AtOs10` y `AtM09`, adaptadas a un módulo, y borrar el resto con sus reglas.
-8. CI: `build` con JDK 11, 17 y 21; pruebas de `build-logic` y scripts dentro del job `ci`; ejecución en PR y en `push` a `develop`. Se mantienen `codeql` y `dependency-review`, las acciones fijadas por SHA y los permisos mínimos.
-9. Documentos: actualizar los de «Se adapta». La plantilla de PR refleja los criterios de §5. `SECURITY.md` apunta a §3.4. Añadir `.kotlin/` a `.gitignore`. Quitar la nota inicial de `PLAN.md` sobre controles en rojo.
-
-**Terminada cuando**
-- `./gradlew clean build`, `./gradlew -p build-logic cleanTest test`, `scripts/check-*.sh` y `scripts/test/*.sh` pasan.
-- `./gradlew projects` muestra un solo módulo y no existe ningún archivo de «Se elimina».
-- `git grep -nE 'TODO\("T-|PLAN-DEFECT|ACCEPTANCE-TESTS|verifyRedIsRed'` solo devuelve líneas de `PLAN.md`, `CLAUDE.md` o los ADR.
-
-**No tocar:** `.claude/`, los archivos ignorados por git y el historial.
-
-### Task 2: API y modo `local`
-
-**Objetivo:** una caché en memoria utilizable, con el contrato definitivo.
-
-**Archivos:** `SmartCaches.kt`, `SmartCache.kt`, `CacheOptionsBuilder.kt` (`CacheOptions.kt` queda para la clase Java de la tarea 7) y, en `internal/`, `LocalCache.kt` (Caffeine), `SingleFlight.kt`, `Marks.kt`, `CacheRuntime.kt` (reloj, *dispatcher*, *executor* y puntos de control de pruebas) y `DefaultSmartCache.kt`. Se pueden unir si quedan pequeños.
-
-**Detalle**
-- Firmas de §2.2, sin `remote`, `tiered` ni `asAsync`. La función `inline` llama a otra `@PublishedApi internal` que recibe los `KType`.
-- Caffeine con expiración variable por entrada (`expireVariably`): las tareas 5 y 6 guardan con vencimientos distintos. El `Ticker`, el *dispatcher* y los puntos de control de las pruebas entran por un constructor `internal`.
-- La carga corre en un *scope* propio con `SupervisorJob`, que `close()` cancela.
-- `loadTimeout` se convierte en `LoadTimeoutException` antes de llegar a quien espera: `TimeoutCancellationException` parecería una cancelación suya.
-- `write` invalida dentro de `NonCancellable`. Si la escritura falla y la invalidación también, el segundo error se añade con `addSuppressed`.
-- `localTtl` y `outageTtl` se rechazan en `local`.
-- `SmartCacheException` no tiene hoy un constructor de un argumento que Java pueda usar (falta `@JvmOverloads`). Se corrige al reducir la API a §2.2; la tarea 7 lo comprueba desde Java.
-
-**Pruebas**
-- Un `get` sin dato consulta la fuente y el siguiente no. 1 000 lecturas simultáneas de una clave hacen una sola carga.
-- `null` y excepción de la fuente no se guardan, y el siguiente `get` vuelve a consultarla.
-- Vence `loadTimeout`: todos reciben `LoadTimeoutException` y la clave queda libre.
-- Cancelar a uno de los que esperan no afecta al resto ni a la carga.
-- Expira al cumplirse `ttl` y no antes. Se respeta `maxEntries`.
-- Un `invalidate` durante la carga impide guardar. Una lectura posterior al `invalidate` no se une a la carga anterior.
-- `write` ejecuta la escritura una vez, devuelve su resultado e invalida todas sus claves si termina bien, falla o se cancela. Conserva el error original.
-- `put` durante una carga gana a la carga.
-- Claves: los cuatro tipos directos, una compuesta con `key`, y rechazo sin ella.
-- Se rechazan opciones, nombres y nombres repetidos inválidos. `close()` repetido y uso posterior.
-
-**Terminada cuando** pasan las pruebas y `./gradlew build`, y el volcado ABI coincide con §2.2.
-
-### Task 3: Protobuf automático
-
-**Objetivo:** convertir valores a bytes y al revés sin que el usuario escriba un códec (§2.1).
-
-**Archivos:** `internal/ValueCodec.kt`.
-
-**Detalle**
-- Una función `internal` recibe el `KType` y devuelve el códec, o lanza `IllegalArgumentException` con las dos opciones válidas y el nombre del tipo.
-- Orden: `String` y `ByteArray`; clase de `protoc` (`MessageLite`, con el *parser* de `getDefaultInstance`); serializador de kotlinx.
-- `protobuf-java` puede no estar en la aplicación: se detecta sin provocar `NoClassDefFoundError`.
-- Todavía no se conecta a ninguna caché: lo hace la tarea 4. `local` nunca lo usa.
-
-**Pruebas**
-- Ida y vuelta de cada tipo de la tabla de §2.1, de `List<User>` y de una clase con propiedad nulable. Como clase de `protoc` sirve `Timestamp`, incluida en `protobuf-java`.
-- Un campo nuevo con valor por defecto se lee en ambos sentidos.
-- Se rechaza un tipo no admitido. Bytes ilegibles producen un error que no contiene los bytes.
-- Funciona sin `protobuf-java` en el *classpath*.
-
-**Terminada cuando** pasan las pruebas y `./gradlew build`.
-
-### Task 4: Modo `remote`
-
-**Objetivo:** guardar en Valkey, sin memoria local.
-
-**Archivos:** `ValkeyConfig.kt` y, en `internal/`, `L2Store.kt` (puerto), `GlideL2Store.kt` (único archivo que usa GLIDE hasta la tarea 5), `RemoteSmartCache.kt` (la caché de `remote`; la tarea 5 la une con `DefaultSmartCache` o la reutiliza) y `ManagedCache.kt` (lo que `SmartCaches` pide a cada caché). En pruebas, un `L2Store` en memoria con fallos programables y, en `src/valkeyTest`, el ayudante de Docker (`Docker.kt`).
-
-**Detalle**
-- Puerto: leer, escribir con TTL y con o sin `NX`, borrar y cerrar. Todo `suspend`.
-- *Standalone* y cluster según `cluster`. TLS activo salvo `withTls(false)`. El cliente se crea al llamar a `remote`.
-- Si Valkey no responde, al arrancar o en una operación: §3.2 (tarea 6). Si rechaza una orden: §3.1.
-- Un tipo no admitido por §2.1 se rechaza al crear la caché.
-- El códec de valores se construye una vez por caché, al crearla, no en cada operación.
-- Los `ByteArray` no se copian: la KDoc documenta que no deben modificarse después de `put` ni tras leerlos.
-- `valkeyTest`: tarea de Gradle con su propio *source set*, fuera de `check`. Usa Docker con la imagen oficial `valkey/valkey` 9.2.1, fijada por *digest*, y llama a la orden `docker` desde un ayudante de pruebas, sin dependencias nuevas.
-- El ayudante arranca un servidor solo o un cluster de tres primarios, y sabe pararlo y volver a arrancarlo con los mismos datos (`appendonly yes`), en el mismo puerto o en otro libre. Publica solo en puertos libres de `127.0.0.1`. El cluster va en un único contenedor, con los mismos puertos dentro y fuera, para que las direcciones que anuncian los nodos sirvan desde la máquina.
-- Los contenedores llevan una etiqueta propia de la ejecución y se borran siempre, también si la prueba falla. No se toca ningún otro contenedor, imagen ni volumen.
-- CI: job `valkey` con JDK 21, que ejecuta `valkeyTest` con el Docker del *runner*. Se añade a `needs` del job `ci`.
-- En `ci.yml`, el job `ci` ejecutaba `./gradlew classes` antes de las pruebas de `build-logic` porque AT-M09 lee el bytecode compilado: una dependencia de orden que no se veía. Hecho: se quitó ese paso y la tarea `test` de `build-logic` compila el módulo antes (`compileModuleForBytecodeTest`).
-- `ValkeyConfig` solo expone `host`, los `with...` y `toString()`; sus campos son `internal`. No se puede fijar un usuario sin contraseña. `remote` espera hasta 30 s a conectar (un cliente que conecta después se cierra) y, si lanza, `SmartCacheException` lleva el nombre de la clase del error de GLIDE, nunca su mensaje. `outageTtl` se valida (> 0 y ≤ `ttl`). Una contraseña errónea lanza al arrancar (§2, "Arranque").
-
-**Pruebas**
-- Con dobles: carga una vez y la segunda lectura sale de L2; `NX` que encuentra otro valor devuelve lo cargado y no lo pisa; bytes ilegibles se recargan y se sobrescriben; un valor que no se puede codificar se devuelve sin guardarse; formato exacto de la clave en Valkey.
-- Con Valkey real, solo y en cluster: escribir, leer, `NX`, vencimiento y borrado. Dos instancias comparten el dato.
-- `toString()` de `ValkeyConfig`, los logs y las excepciones no muestran la contraseña, tampoco con una errónea.
-- Crear una caché `local` no carga la clase `BaseClient`.
-
-**Terminada cuando** pasan `./gradlew build` y `./gradlew valkeyTest`.
-
-### Task 5: Modo `tiered` con pub/sub
-
-**Objetivo:** L1 y L2 juntos, con aviso a las demás instancias.
-
-**Archivos:** en `internal/`, `InvalidationBus.kt` (puerto), `GlideInvalidationBus.kt` e `InvalidationMessage.kt`. En pruebas, un bus en memoria que permite perder, retrasar y duplicar mensajes.
-
-**Detalle**
-- Canal y mensaje de §3. Al leerlo se separa en tres partes como máximo: la clave puede contener saltos de línea.
-- `originId` es un UUID por cada `SmartCaches`. Un solo canal para todas sus cachés.
-- Se usa *callback*, nunca *polling*. Comprobar en GLIDE 2.6.0 si un mismo cliente puede suscribirse y enviar comandos; si no, dos clientes. Hecho: con RESP3 un solo cliente hace las dos cosas (lo prueba `GlideInvalidationBusTest`, solo y en cluster), y `tiered` usa uno por instancia.
-- `tiered` no termina de arrancar hasta tener la suscripción activa.
-- Se avisa después de escribir o borrar en L2. Un fallo al avisar se registra y no hace fallar la operación.
-- L1 guarda con `localTtl`.
-- Con bytes ilegibles en L2, una carga hace `SET` sin `NX` y puede pisar un `put`. Pasa con un `put` de otra instancia B (las marcas no se comparten y en `remote` no hay avisos) y también con uno de la misma instancia: el `put` incrementa la marca antes de su `SET`, pero una carga que ya comprobó su marca y aún no ha enviado su `SET` (entre la comprobación y el envío) lo sobrescribe después del `put`. Lo fija una prueba de regresión con un punto de control antes del `SET` de la carga, en `remote` y en `tiered` (en `tiered`, L1 no guarda ese valor porque la marca cambió). GLIDE 2.6.0 admite `SET … IFEQ` con su API tipada (`conditionalSetOnlyIfEqualTo`), pero exige Valkey ≥ 8.1 y no se adopta. Decidido por Edgar: la ventana se acepta y §3.3 la acota.
-- `loadTimeout` mide solo la fuente. Antes y después de ella, una carga solo está acotada por el `requestTimeout` de GLIDE. El `GET` a L2 en `tiered` debe conservar ese límite: ninguna llamada a L2 sin límite, y `requestTimeout` no se sustituye.
-- En `SmartCaches.remote`, si construir `SmartCaches` o su *runtime* falla después de que `connect` tenga éxito, el cliente no se cierra. Cerrar el almacén en ese camino al tocar ese constructor. Hecho, en `remote` y en `tiered`.
-
-**Pruebas**
-- Con dobles: un `write` o `invalidate` en A borra L2 y la L1 de A y de B, y el siguiente `get` en B consulta la fuente. `put` en A hace que B lea el valor nuevo.
-- Se ignora un aviso propio, mal formado o de una caché desconocida. Uno duplicado no hace daño.
-- Un aviso durante la carga impide guardar en L1, forzado con un punto de control en cada paso de §3.
-- Un aviso perdido deja el dato viejo como máximo `localTtl`.
-- Dos `put` simultáneos no dejan en L1 un valor distinto del de L2.
-- Con Valkey real, solo y en cluster: dos instancias; y siguen recibiendo avisos después de `CLIENT KILL TYPE pubsub`.
-
-**Terminada cuando** pasan `./gradlew build` y `./gradlew valkeyTest`.
-
-### Task 6: Valkey caído
-
-**Objetivo:** el comportamiento de §3.2, en `tiered` y `remote`. Sustituye al provisional de la tarea 4.
-
-**Archivos:** en `internal/`, `OutageMode.kt` (estado, claves pendientes y recuperación) y su uso en `RemoteSmartCache.kt` y `SmartCaches.kt`, que sirven a `remote` y `tiered` desde las tareas 4 y 5. `GlideErrors.kt` clasifica los errores de GLIDE y hace la prueba TCP de las semillas.
-
-**Detalle**
-- Un estado por cada `SmartCaches`, compartido por sus cachés. Las pendientes son un conjunto de (caché, clave).
-- Entran en modo caído los errores de conexión y los vencimientos. Un error de datos o de permisos no: se registra y se trata como fallo de esa operación.
-- Anotar una pendiente y pasar a modo normal usan el mismo cerrojo. No se llama a Valkey ni a la fuente con el cerrojo tomado.
-- Un `put`, `invalidate` o `write` cuya orden a L2 vence queda pendiente: pudo aplicarse o no.
-- Arranque con Valkey parado: se entra en modo caído y se sigue intentando conectar. Una contraseña o configuración errónea lanza. Comprobar que GLIDE los distingue; si no, parar y consultar a Edgar.
-- Un único aviso en el log al entrar y otro al salir.
-- `L2StoreException` guarda solo el nombre de la clase: hay que distinguir errores de conexión o vencimiento de errores de datos o permisos con un campo que se rellene al traducir los errores de GLIDE, no comparando nombres.
-- El puerto `L2Store` no tiene una prueba de conexión para el chequeo cada 5 s: añadirla.
-- `GlideL2Store` relanza cualquier `CancellationException`, también la de un `CompletableFuture` cancelado por otro. Debe relanzarla solo si la corrutina está cancelada; si no, traducirla a `L2StoreException`.
-- El modo caído depende de que `requestTimeout` sea finito, para que ninguna operación espere a Valkey sin límite: mantenerlo validado > 0 y nunca sin límite.
-- Todo incremento de `marks`, también el de la recuperación, se hace bajo el cerrojo de su marca. En la recuperación: incrementar todos los `marks`, cada uno bajo el cerrojo de su marca, y después vaciar la memoria. Al revés, una carga de la caída que compruebe su marca aún sin cambiar guarda entre el vaciado y el incremento, y su valor sobrevive.
-- Regla de la tarea 5: en `tiered` y en modo normal, L1 guarda un valor cargado solo si L2 lo tiene (no si Valkey rechaza el `SET` ni si `NX` encuentra otro valor). No vale en modo caído: §3.2 guarda en L1 con `outageTtl`.
-- Los puntos de control no significan lo mismo en cada modo: `beforeStore` va antes del `SET` en L2 en `remote` y `tiered` (en `local`, antes de guardar en L1); `afterStore` va tras el `SET` en `remote` y tras guardar en L1 en `tiered`, donde no se ejecuta si el `SET` no escribió. Las pruebas que fuercen un paso usan un punto con el mismo sentido en ambos modos (por ejemplo, uno propio para el `SET` en L2).
-
-**Pruebas**
-- Con dobles y tiempo virtual: `tiered` lee y escribe en memoria, y vence en `outageTtl`. Lo que ya estaba en L1 conserva `localTtl`.
-- En modo caído no se llama a Valkey salvo la prueba cada 5 s.
-- Al volver: se borran las pendientes de L2, se avisa y se vacía L1, en ese orden. El siguiente `get` consulta la fuente.
-- Una carga iniciada durante la caída no guarda nada después. Un `write` en cada paso de la recuperación no pierde su clave.
-- Si falla la recuperación, sigue caído y conserva las pendientes. Al pasar de 100 000, avisa en el log y no crece.
-- `remote` sin `outageTtl` va siempre a la fuente con carga única; con él, se comporta como `tiered`.
-- Con Valkey real: parar y arrancar el servidor con dos instancias, y arrancar la aplicación con el servidor parado.
-
-**Terminada cuando** pasan `./gradlew build` y `./gradlew valkeyTest`, y no queda ninguna mención al comportamiento provisional.
-
-### Task 6.1: Prueba funcional con dos instancias
-
-**Objetivo:** comprobar la librería como la usaría un servicio: dos procesos, Valkey real y una API externa. Es requisito para publicar 0.1.0.
-
-**Archivos:** *source set* `functionalTest` con su tarea de Gradle, fuera de `check`. Reutiliza el ayudante de Docker de la tarea 4 (`src/valkeyTest/.../Docker.kt`: `StandaloneValkey.restart(onPort)`, `Docker.freePort()` y `awaitCondition`); `functionalTest` debe poder verlo, asociando su compilación a la de `valkeyTest` o moviendo el ayudante a un *source set* compartido. No cambia el código de la librería: si aparece un fallo, se escribe la prueba que lo reproduce y se corrige en esta misma rama.
-
-**Detalle**
-- **API falsa:** un `HttpServer` del JDK dentro de la prueba, con un valor por clave. Admite GET y POST, cuenta las lecturas por clave y puede retrasar respuestas.
-- **Instancia:** una aplicación mínima en modo `tiered`, con `get` y `write` contra la API falsa. La prueba arranca dos procesos de Java, A y B, y les habla por HTTP en `127.0.0.1`. Son procesos separados para poder matar uno de verdad.
-- **Tiempos:** `localTtl` y `outageTtl` se eligen por escenario. Donde se comprueba un aviso o la recuperación son mucho más largos que la espera máxima, para que el vencimiento no oculte un fallo. Por eso cada instancia tiene dos cachés: una con memoria de 3 s (el vencimiento del escenario 4) y otra de 20 min (todo lo demás). Los escenarios 4 y 5 son una sola prueba, porque el 5 continúa la caída del 4.
-- **Esperas:** se consulta una condición hasta un plazo máximo, con mensaje de error claro. Sin pausas fijas y sin repetir la prueba hasta que pase.
-- Cada escenario usa claves nuevas. Los procesos y contenedores se cierran siempre.
-- CI: se ejecuta en el job `valkey`, después de `valkeyTest`.
-
-**Pruebas**
-1. **Lectura fría y caliente:** la primera lectura en A consulta la API una vez. La segunda en A y la primera en B no la consultan.
-2. **Escribir en una y leer en la otra:** con el dato en la L1 de ambas, un `write` en A hace que B devuelva el valor nuevo por el aviso, antes de `localTtl`.
-3. **Ráfaga sobre una clave:** 200 lecturas simultáneas de un dato ausente, repartidas entre A y B, con la API retrasada. Todas reciben el valor y la API recibe como máximo una lectura por instancia.
-4. **Valkey apagado:** A y B siguen respondiendo. Un `write` en A llega a la API y A devuelve el valor nuevo. B puede conservar el viejo hasta que venza su memoria, y después lee el nuevo de la API.
-5. **Valkey recuperado:** antes de que A pueda reconectarse, la prueba arranca Valkey con los datos de antes de la caída en otro puerto libre, que A y B no usan, confirma que el valor viejo de la clave escrita en el escenario 4 seguía guardado y lo para; sin eso no probaría nada. Así la lectura no compite con la recuperación de A, que borra sus pendientes. Solo entonces Valkey vuelve, con esos datos, en el puerto de A y B. La prueba no lee en B hasta comprobar que la clave ya no está en L2, es decir, hasta que A se ha recuperado y ha ejecutado su `DEL`: si B se recuperara primero y perdiera el aviso de A mientras se resuscribe, leería el valor viejo de L2 y lo conservaría durante `localTtl`. Después, A y B devuelven el nuevo, y un `write` posterior en B vuelve a avisar a A.
-6. **Reinicio de una instancia:** con Valkey en marcha se mata A sin cerrarla. B sigue funcionando. A arranca de nuevo, lee de L2 sin consultar la API y recibe los avisos de B.
-
-**Fuera de esta prueba:** carga, rendimiento y cluster, que ya cubre `valkeyTest`. Tampoco se comprueba matar una instancia durante la caída: perder sus claves pendientes es un límite aceptado (§3.2).
-
-**Terminada cuando** pasan `./gradlew build`, `./gradlew valkeyTest` y `./gradlew functionalTest`, también en CI.
-
-### Task 7: Fachada Java
-
-**Objetivo:** usar todo desde Java sin tipos de Kotlin.
-
-**Archivos:** `SmartCachesAsync.kt`, `SmartCacheAsync.kt` y `CacheOptions.kt`, en el mismo paquete que el resto y con las firmas de §2.2.
-
-**Detalle**
-- Envuelve `SmartCaches` y no repite lógica. Los `Class<K>` y `Class<V>` se convierten en `KType`.
-- El error llega como causa de `CompletionException`, sin `CancellationException` inventadas.
-- Los `Duration` de Kotlin y los constructores que Java no puede usar quedan ocultos con `@JvmSynthetic`.
-- Las pruebas con JDK 11 y 17 no se han ejecutado nunca en local (la tarea 1 solo pudo probar el 21): se confirman en CI.
-- Se comprueba desde Java que `SmartCacheException` se puede construir con un solo argumento (ver la tarea 2).
-
-**Pruebas** (escritas en Java, en `src/test/java`)
-- Los ejemplos Java de §2, en los tres modos con dobles.
-- La excepción de la fuente llega como causa. Una fuente que lanza antes de devolver el `CompletionStage` se trata igual.
-- Cancelar el futuro de un `get` no cancela la carga compartida. Cancelar un `write` invalida igualmente. Cancelar el futuro de `invalidate` o `put` nada más recibirlo no impide la orden, en los tres modos y en modo caído.
-- Clase generada por `protoc` en `remote`. Un POJO se rechaza en `remote` y se acepta en `local`.
-
-**Terminada cuando** pasan `./gradlew build` y las pruebas con JDK 11, 17 y 21.
-
-### Task 8: README y ejemplos
+| Modules `bom`, `jackson2`, `jackson3`, `kotlinx`, `compression`, `opentelemetry`; and `valkey` and `testkit` after moving what is usable | A single module and a single format |
+| `Events.kt`, `Stats.kt`, `Codecs.kt`, `SmartCacheDefaults.kt` and the rest of `InternalApi.kt` (coordinator, heartbeats, envelope, wire format, publisher) | Features out of scope |
+| The other red tests and their fixtures: coordinator, publisher, envelope, wire and its corpus, profiles, compression, configuration by file, weight, degradation, `FAIL_CLOSED` | They test features out of scope |
+| In `build-logic`: rules for several modules, POM, JAR size and red tests | They watched a structure that disappears |
+| `check-traceability.sh`, `expand-gradle-trust.sh`, `flaky-check.sh` and their tests; PGP keyring | Previous process; decision D |
+| `ACCEPTANCE-TESTS.md`, `TRACEABILITY.md`, `RISKS.md`, `unsigned-dependencies.md`, template `plan_defect.md` | Replaced by §3.3, §3.4, §4 and §5 |
+| The 35 `PLAN-DEFECT` | See below |
+
+**Open defects of the previous plan:** the nine pending ones (003, 004, 012, 014, 015, 024, 026, 027 and the assumptions of 006) and the notes (a) to (e) of the last state are closed without a decision, because what they discussed disappears. Only two leave something in force: 006 is resolved in §2 and decision H (`String`, `Int`, `Long` and `UUID` use `toString()`; the other types require `key`), and 012 in task 7 (the Java facade wraps an already created cache).
+
+## 7. Detail of the tasks
+
+The headings use the word "Task" because the orchestrator needs it to extract each section. **Before starting any of them, read §1 to §4 of `PLAN.md` and `CLAUDE.md`**: the contract is there and is not repeated here.
+
+### Task 1: Cleanup
+
+**Goal:** leave a single module that compiles and without remains of the previous plan. It implements no cache function.
+
+**Steps**
+1. In §4, mark A, B, C, D, F and H as decided by the maintainer, with the day's date.
+2. Rename `smart-cache-core` to `smart-cache` with `git mv`. Remove the other modules from `settings.gradle.kts` and from disk.
+3. Delete what is listed in §6, "Removed", and the skeletons of "Adapted". In the module, `SmartCacheException` and `LoadTimeoutException` remain as code, and `assertThrowsSuspend` and `UserDto` in `src/test`, with a minimal test of each utility that remains.
+4. Dependencies, in the catalog: Caffeine 3.3.1, `kotlinx-serialization-protobuf` 1.11.0, `protobuf-java` 4.36.2, `kotlinx-coroutines-core-jvm` 1.11.0 and GLIDE 2.6.0, plus those for tests. Caffeine, kotlinx and GLIDE go as `implementation`; `protobuf-java`, as `compileOnly` and `testImplementation`. The Kotlin serialization plugin is applied only to compile tests.
+5. Dependency verification (decision D), at the root and in `build-logic`: regenerate with `--write-verification-metadata sha256`, `verify-signatures` at `false`, without keys or keyrings. Adapt `check-gradle-verification.sh`, its test and ADR-027. Check the checksums of the new dependencies against those Maven Central publishes.
+6. Kotlin convention: remove red tests, `testFixtures`, `integrationTest` and `acceptanceTest`. `checkKotlinAbi` becomes part of `check`.
+7. `build-logic`: keep `AtOs02`, `AtOs08`, `AtOs09`, `AtOs10` and `AtM09`, adapted to one module, and delete the rest with their rules.
+8. CI: `build` with JDK 11, 17 and 21; `build-logic` tests and scripts inside the `ci` job; run on PR and on `push` to `develop`. `codeql` and `dependency-review`, the actions pinned by SHA and the minimal permissions are kept.
+9. Documents: update those of "Adapted". The PR template reflects the criteria of §5. `SECURITY.md` points to §3.4. Add `.kotlin/` to `.gitignore`. Remove the opening note of `PLAN.md` about red controls.
+
+**Done when**
+- `./gradlew clean build`, `./gradlew -p build-logic cleanTest test`, `scripts/check-*.sh` and `scripts/test/*.sh` pass.
+- `./gradlew projects` shows a single module and no file of "Removed" exists.
+- `git grep -nE 'TODO\("T-|PLAN-DEFECT|ACCEPTANCE-TESTS|verifyRedIsRed'` only returns lines of `PLAN.md`, `CLAUDE.md` or the ADRs.
+
+**Do not touch:** `.claude/`, the files ignored by git and the history.
+
+### Task 2: API and `local` mode
+
+**Goal:** a usable in-memory cache, with the definitive contract.
+
+**Files:** `SmartCaches.kt`, `SmartCache.kt`, `CacheOptionsBuilder.kt` (`CacheOptions.kt` is left for the Java class of task 7) and, in `internal/`, `LocalCache.kt` (Caffeine), `SingleFlight.kt`, `Marks.kt`, `CacheRuntime.kt` (clock, *dispatcher*, *executor* and test checkpoints) and `DefaultSmartCache.kt`. They may be merged if they end up small.
+
+**Detail**
+- Signatures of §2.2, without `remote`, `tiered` or `asAsync`. The `inline` function calls another `@PublishedApi internal` one that receives the `KType`s.
+- Caffeine with variable expiry per entry (`expireVariably`): tasks 5 and 6 store with different expiries. The `Ticker`, the *dispatcher* and the test checkpoints come in through an `internal` constructor.
+- The load runs in its own *scope* with `SupervisorJob`, which `close()` cancels.
+- `loadTimeout` is turned into `LoadTimeoutException` before reaching the waiter: `TimeoutCancellationException` would look like a cancellation of its own.
+- `write` invalidates inside `NonCancellable`. If the write fails and the invalidation too, the second error is added with `addSuppressed`.
+- `localTtl` and `outageTtl` are rejected in `local`.
+- `SmartCacheException` has today no one-argument constructor that Java can use (`@JvmOverloads` is missing). It is fixed when reducing the API to §2.2; task 7 checks it from Java.
+
+**Tests**
+- A `get` without the datum queries the source and the next one does not. 1 000 simultaneous reads of a key do a single load.
+- `null` and an exception from the source are not stored, and the next `get` queries it again.
+- `loadTimeout` expires: all receive `LoadTimeoutException` and the key is left free.
+- Cancelling one of the waiters affects neither the rest nor the load.
+- It expires when `ttl` is reached and not before. `maxEntries` is respected.
+- An `invalidate` during the load prevents storing. A read after the `invalidate` does not join the earlier load.
+- `write` runs the write once, returns its result and invalidates all its keys if it ends well, fails or is cancelled. It keeps the original error.
+- `put` during a load beats the load.
+- Keys: the four direct types, a composite one with `key`, and rejection without it.
+- Invalid options, names and repeated names are rejected. Repeated `close()` and later use.
+
+**Done when** the tests and `./gradlew build` pass, and the ABI dump matches §2.2.
+
+### Task 3: Automatic protobuf
+
+**Goal:** convert values to bytes and back without the user writing a codec (§2.1).
+
+**Files:** `internal/ValueCodec.kt`.
+
+**Detail**
+- An `internal` function receives the `KType` and returns the codec, or throws `IllegalArgumentException` with the two valid options and the name of the type.
+- Order: `String` and `ByteArray`; `protoc` class (`MessageLite`, with the *parser* of `getDefaultInstance`); kotlinx serializer.
+- `protobuf-java` may not be in the application: it is detected without causing `NoClassDefFoundError`.
+- It is not connected to any cache yet: task 4 does that. `local` never uses it.
+
+**Tests**
+- Round trip of each type of the table of §2.1, of `List<User>` and of a class with a nullable property. `Timestamp`, included in `protobuf-java`, serves as the `protoc` class.
+- A new field with a default value is read in both directions.
+- A type not accepted is rejected. Unreadable bytes produce an error that does not contain the bytes.
+- It works without `protobuf-java` on the *classpath*.
+
+**Done when** the tests and `./gradlew build` pass.
+
+### Task 4: `remote` mode
+
+**Goal:** store in Valkey, without local memory.
+
+**Files:** `ValkeyConfig.kt` and, in `internal/`, `L2Store.kt` (port), `GlideL2Store.kt` (the only file that uses GLIDE until task 5), `RemoteSmartCache.kt` (the cache of `remote`; task 5 merges it with `DefaultSmartCache` or reuses it) and `ManagedCache.kt` (what `SmartCaches` asks of each cache). In tests, an in-memory `L2Store` with programmable failures and, in `src/valkeyTest`, the Docker helper (`Docker.kt`).
+
+**Detail**
+- Port: read, write with TTL and with or without `NX`, delete and close. All `suspend`.
+- *Standalone* and cluster according to `cluster`. TLS on unless `withTls(false)`. The client is created when calling `remote`.
+- If Valkey does not answer, at startup or in an operation: §3.2 (task 6). If it refuses an order: §3.1.
+- A type not accepted by §2.1 is rejected when creating the cache.
+- The value codec is built once per cache, when creating it, not on each operation.
+- `ByteArray`s are not copied: the KDoc documents that they must not be modified after `put` or after reading them.
+- `valkeyTest`: Gradle task with its own *source set*, outside `check`. It uses Docker with the official image `valkey/valkey` 9.2.1, pinned by *digest*, and calls the `docker` command from a test helper, without new dependencies.
+- The helper starts a single server or a cluster of three primaries, and knows how to stop it and start it again with the same data (`appendonly yes`), on the same port or on another free one. It publishes only on free ports of `127.0.0.1`. The cluster goes in a single container, with the same ports inside and outside, so that the addresses the nodes announce work from the machine.
+- The containers carry a label of their own for the run and are always deleted, also if the test fails. No other container, image or volume is touched.
+- CI: job `valkey` with JDK 21, which runs `valkeyTest` with the Docker of the *runner*. It is added to `needs` of the `ci` job.
+- In `ci.yml`, the `ci` job ran `./gradlew classes` before the `build-logic` tests because AT-M09 reads the compiled bytecode: an order dependency that was not visible. Done: that step was removed and the `test` task of `build-logic` compiles the module first (`compileModuleForBytecodeTest`).
+- `ValkeyConfig` only exposes `host`, the `with...` and `toString()`; its fields are `internal`. A user without a password cannot be set. `remote` waits up to 30 s to connect (a client that connects afterwards is closed) and, if it throws, `SmartCacheException` carries the class name of the GLIDE error, never its message. `outageTtl` is validated (> 0 and ≤ `ttl`). A wrong password throws at startup (§2, "Startup").
+
+**Tests**
+- With doubles: it loads once and the second read comes out of L2; `NX` that finds another value returns what was loaded and does not overwrite it; unreadable bytes are reloaded and overwritten; a value that cannot be encoded is returned without being stored; exact format of the key in Valkey.
+- With a real Valkey, standalone and in cluster: write, read, `NX`, expiry and deletion. Two instances share the datum.
+- `toString()` of `ValkeyConfig`, the logs and the exceptions do not show the password, not even with a wrong one.
+- Creating a `local` cache does not load the `BaseClient` class.
+
+**Done when** `./gradlew build` and `./gradlew valkeyTest` pass.
+
+### Task 5: `tiered` mode with pub/sub
+
+**Goal:** L1 and L2 together, with a notice to the other instances.
+
+**Files:** in `internal/`, `InvalidationBus.kt` (port), `GlideInvalidationBus.kt` and `InvalidationMessage.kt`. In tests, an in-memory bus that allows losing, delaying and duplicating messages.
+
+**Detail**
+- Channel and message of §3. On reading it, it is split into three parts at most: the key may contain line breaks.
+- `originId` is a UUID per `SmartCaches`. A single channel for all its caches.
+- *Callback* is used, never *polling*. Check in GLIDE 2.6.0 whether one same client can subscribe and send commands; if not, two clients. Done: with RESP3 a single client does both things (`GlideInvalidationBusTest` proves it, standalone and in cluster), and `tiered` uses one per instance.
+- `tiered` does not finish starting until it has the subscription active.
+- The notice is sent after writing or deleting in L2. A failure to notify is logged and does not make the operation fail.
+- L1 stores with `localTtl`.
+- With unreadable bytes in L2, a load does `SET` without `NX` and may overwrite a `put`. It happens with a `put` from another instance B (the marks are not shared and in `remote` there are no notices) and also with one from the same instance: the `put` increments the mark before its `SET`, but a load that already checked its mark and has not yet sent its `SET` (between the check and the send) overwrites it after the `put`. A regression test with a checkpoint before the `SET` of the load pins it, in `remote` and in `tiered` (in `tiered`, L1 does not store that value because the mark changed). GLIDE 2.6.0 accepts `SET … IFEQ` with its typed API (`conditionalSetOnlyIfEqualTo`), but it requires Valkey ≥ 8.1 and is not adopted. Decided by Edgar: the window is accepted and §3.3 bounds it.
+- `loadTimeout` measures only the source. Before and after it, a load is bounded only by GLIDE's `requestTimeout`. The `GET` to L2 in `tiered` must keep that limit: no call to L2 without a limit, and `requestTimeout` is not replaced.
+- In `SmartCaches.remote`, if building `SmartCaches` or its *runtime* fails after `connect` succeeds, the client is not closed. Close the store on that path when touching that constructor. Done, in `remote` and in `tiered`.
+
+**Tests**
+- With doubles: a `write` or `invalidate` on A deletes L2 and the L1 of A and of B, and the next `get` on B queries the source. `put` on A makes B read the new value.
+- One's own notice, a malformed one or one of an unknown cache is ignored. A duplicated one does no harm.
+- A notice during the load prevents storing in L1, forced with a checkpoint at each step of §3.
+- A lost notice leaves the stale datum at most `localTtl`.
+- Two simultaneous `put`s do not leave in L1 a value different from that of L2.
+- With a real Valkey, standalone and in cluster: two instances; and they keep receiving notices after `CLIENT KILL TYPE pubsub`.
+
+**Done when** `./gradlew build` and `./gradlew valkeyTest` pass.
+
+### Task 6: Valkey down
+
+**Goal:** the behavior of §3.2, in `tiered` and `remote`. It replaces the provisional one of task 4.
+
+**Files:** in `internal/`, `OutageMode.kt` (state, pending keys and recovery) and its use in `RemoteSmartCache.kt` and `SmartCaches.kt`, which serve `remote` and `tiered` since tasks 4 and 5. `GlideErrors.kt` classifies the GLIDE errors and runs the TCP probe of the seeds.
+
+**Detail**
+- One state per `SmartCaches`, shared by its caches. The pending ones are a set of (cache, key).
+- Connection errors and expiries enter outage mode. A data or permission error does not: it is logged and treated as a failure of that operation.
+- Noting a pending one and switching to normal mode use the same lock. Valkey and the source are not called with the lock held.
+- A `put`, `invalidate` or `write` whose order to L2 expires is left pending: it may or may not have been applied.
+- Startup with Valkey stopped: it enters outage mode and keeps trying to connect. A wrong password or configuration throws. Check that GLIDE tells them apart; if not, stop and consult Edgar.
+- A single notice in the log on entering and another on leaving.
+- `L2StoreException` keeps only the class name: connection or expiry errors must be told apart from data or permission errors with a field filled in when translating the GLIDE errors, not by comparing names.
+- The `L2Store` port has no connection probe for the check every 5 s: add it.
+- `GlideL2Store` rethrows any `CancellationException`, also that of a `CompletableFuture` cancelled by someone else. It must rethrow it only if the coroutine is cancelled; if not, translate it to `L2StoreException`.
+- Outage mode depends on `requestTimeout` being finite, so that no operation waits for Valkey without limit: keep it validated > 0 and never without limit.
+- Every increment of `marks`, that of the recovery included, is done under the lock of its mark. In the recovery: increment all the `marks`, each under the lock of its mark, and then empty the memory. The other way round, a load of the outage that checks its mark still unchanged stores between the emptying and the increment, and its value survives.
+- Rule of task 5: in `tiered` and in normal mode, L1 stores a loaded value only if L2 has it (not if Valkey refuses the `SET` or if `NX` finds another value). It does not hold in outage mode: §3.2 stores in L1 with `outageTtl`.
+- The checkpoints do not mean the same in each mode: `beforeStore` goes before the `SET` in L2 in `remote` and `tiered` (in `local`, before storing in L1); `afterStore` goes after the `SET` in `remote` and after storing in L1 in `tiered`, where it does not run if the `SET` did not write. Tests that force a step use a point with the same meaning in both modes (for example, one of their own for the `SET` in L2).
+
+**Tests**
+- With doubles and virtual time: `tiered` reads and writes in memory, and expires at `outageTtl`. What was already in L1 keeps `localTtl`.
+- In outage mode Valkey is not called except for the probe every 5 s.
+- On return: the pending ones are deleted from L2, the notice is sent and L1 is emptied, in that order. The next `get` queries the source.
+- A load started during the outage stores nothing afterwards. A `write` at each step of the recovery does not lose its key.
+- If the recovery fails, it stays down and keeps the pending ones. On going over 100 000, it warns in the log and does not grow.
+- `remote` without `outageTtl` always goes to the source with a single load; with it, it behaves like `tiered`.
+- With a real Valkey: stop and start the server with two instances, and start the application with the server stopped.
+
+**Done when** `./gradlew build` and `./gradlew valkeyTest` pass, and no mention of the provisional behavior remains.
+
+### Task 6.1: Functional test with two instances
+
+**Goal:** check the library as a service would use it: two processes, a real Valkey and an external API. It is a requirement to publish 0.1.0.
+
+**Files:** *source set* `functionalTest` with its Gradle task, outside `check`. It reuses the Docker helper of task 4 (`src/valkeyTest/.../Docker.kt`: `StandaloneValkey.restart(onPort)`, `Docker.freePort()` and `awaitCondition`); `functionalTest` must be able to see it, associating its compilation with that of `valkeyTest` or moving the helper to a shared *source set*. It does not change the code of the library: if a failure appears, the test that reproduces it is written and it is fixed in this same branch.
+
+**Detail**
+- **Fake API:** a JDK `HttpServer` inside the test, with one value per key. It accepts GET and POST, counts the reads per key and can delay responses.
+- **Instance:** a minimal application in `tiered` mode, with `get` and `write` against the fake API. The test starts two Java processes, A and B, and talks to them over HTTP on `127.0.0.1`. They are separate processes so that one can really be killed.
+- **Times:** `localTtl` and `outageTtl` are chosen per scenario. Where a notice or the recovery is checked they are much longer than the maximum wait, so that expiry does not hide a failure. That is why each instance has two caches: one with a memory of 3 s (the expiry of scenario 4) and another of 20 min (everything else). Scenarios 4 and 5 are a single test, because 5 continues the outage of 4.
+- **Waits:** a condition is polled up to a maximum deadline, with a clear error message. No fixed pauses and no repeating the test until it passes.
+- Each scenario uses new keys. Processes and containers are always closed.
+- CI: it runs in the `valkey` job, after `valkeyTest`.
+
+**Tests**
+1. **Cold and hot read:** the first read on A queries the API once. The second on A and the first on B do not query it.
+2. **Write in one and read in the other:** with the datum in the L1 of both, a `write` on A makes B return the new value because of the notice, before `localTtl`.
+3. **Burst on one key:** 200 simultaneous reads of an absent datum, split between A and B, with the API delayed. All receive the value and the API receives at most one read per instance.
+4. **Valkey switched off:** A and B keep answering. A `write` on A reaches the API and A returns the new value. B may keep the old one until its memory expires, and afterwards reads the new one from the API.
+5. **Valkey recovered:** before A can reconnect, the test starts Valkey with the data from before the outage on another free port, which A and B do not use, confirms that the old value of the key written in scenario 4 was still stored and stops it; without that it would prove nothing. This way the read does not compete with A's recovery, which deletes its pending ones. Only then does Valkey come back, with that data, on the port of A and B. The test does not read on B until it checks that the key is no longer in L2, that is, until A has recovered and run its `DEL`: if B recovered first and missed A's notice while resubscribing, it would read the old value from L2 and keep it during `localTtl`. Afterwards, A and B return the new one, and a later `write` on B notifies A again.
+6. **Restart of an instance:** with Valkey running, A is killed without closing it. B keeps working. A starts again, reads from L2 without querying the API and receives the notices from B.
+
+**Out of this test:** load, performance and cluster, which `valkeyTest` already covers. Killing an instance during the outage is not checked either: losing its pending keys is an accepted limit (§3.2).
+
+**Done when** `./gradlew build`, `./gradlew valkeyTest` and `./gradlew functionalTest` pass, also in CI.
+
+### Task 7: Java facade
+
+**Goal:** use everything from Java without Kotlin types.
+
+**Files:** `SmartCachesAsync.kt`, `SmartCacheAsync.kt` and `CacheOptions.kt`, in the same package as the rest and with the signatures of §2.2.
+
+**Detail**
+- It wraps `SmartCaches` and repeats no logic. The `Class<K>` and `Class<V>` are turned into `KType`.
+- The error arrives as the cause of `CompletionException`, without made-up `CancellationException`s.
+- The Kotlin `Duration`s and the constructors Java cannot use are hidden with `@JvmSynthetic`.
+- The tests with JDK 11 and 17 have never been run locally (task 1 could only test 21): they are confirmed in CI.
+- It is checked from Java that `SmartCacheException` can be built with a single argument (see task 2).
+
+**Tests** (written in Java, in `src/test/java`)
+- The Java examples of §2, in the three modes with doubles.
+- The source's exception arrives as cause. A source that throws before returning the `CompletionStage` is treated the same.
+- Cancelling the future of a `get` does not cancel the shared load. Cancelling a `write` invalidates anyway. Cancelling the future of `invalidate` or `put` as soon as it is received does not prevent the order, in the three modes and in outage mode.
+- A class generated by `protoc` in `remote`. A POJO is rejected in `remote` and accepted in `local`.
+
+**Done when** `./gradlew build` and the tests with JDK 11, 17 and 21 pass.
+
+### Task 8: README and examples
 
-**Objetivo:** que alguien empiece en cinco minutos.
-
-**Detalle**
-- README en inglés: qué es, instalación, un ejemplo por modo en Kotlin y en Java, `write` frente a `invalidate`, qué ocurre con Valkey caído, garantías de §3.3 y riesgos de §3.4 en lenguaje claro, y cómo evolucionar una clase guardada.
-- Comparación breve con JetCache, Redisson y la caché de cliente de GLIDE. Cada dato se comprueba en su documentación oficial ese día y la enlaza. Los dominios nuevos se añaden a `allowed-doc-hosts.txt`.
-- Los ejemplos viven en `src/test` como pruebas; una comprobación asegura que el texto del README coincide con ellos.
-- Decir que `kotlinx-serialization-protobuf` es experimental según su documentación.
-- Explicar en el README que renombrar una subclase de una clase `sealed`, o reordenar campos sin `@ProtoNumber`, cambia el formato guardado.
-- Avisar de que las cargas corren por defecto en `Dispatchers.Default`: una fuente que bloquea (JDBC, un cliente HTTP bloqueante) ocupa sus hilos. Hay que envolverla en `withContext(Dispatchers.IO)` o usar un cliente no bloqueante. `loadTimeout` libera la clave igualmente, porque su temporizador corre en un hilo propio.
-- Decir que el *logger* nativo de GLIDE escribe por la salida estándar y puede mostrar direcciones, y que quien usa la librería lo configura con `glide.api.logging.Logger`: la librería no lo cambia. La comprobación de que no se filtra la contraseña cubre el nivel de log por defecto de GLIDE; quien active su log de depuración o traza lo hace bajo su responsabilidad.
-- Avisar de que `withTls(false)` con contraseña envía la contraseña en claro.
-- Con un primario de cluster caído, la instancia puede alternar entre modo normal y caído cada 5 s: vacía L1 en cada vuelta y escribe dos líneas de log por vuelta (§3.2).
-- Durante el reinicio normal de un cluster arrancado caído puede salir una vez el `WARNING` de «no es una caída, revisa credenciales y configuración», si una semilla acepta TCP antes de que el cluster esté listo. La instancia sigue reintentando.
-- Los permisos ACL que pide §2.
-- Sección Java del README:
-  - Desde Java, `source` y el bloque de `write` corren en hilos de la librería (`Dispatchers.Default`) y no deben bloquear; el trabajo bloqueante va en un *executor* propio.
-  - Con `-ea`, el error puede llegar como una copia de la misma clase cuya causa es la original: comparar por tipo o recorrer las causas.
-  - Cancelar el futuro de `write`/`writeAll` lo cancela en el acto para quien llama, pero la invalidación ocurre cuando termina la etapa del consumidor; si esa etapa no termina nunca, no se invalida. `close()` con una etapa pendiente puede no enviar el `DEL` (L2 conserva el valor hasta `ttl`).
-- Corregir la KDoc de `maxEntries` en `CacheOptionsBuilder.kt` («`remote` keeps no entries in memory» ya no es cierto con `outageTtl`) y el comentario de `GlideErrors.kt` que cita el informe de la tarea 6, que no está versionado.
+**Goal:** that someone gets started in five minutes.
+
+**Detail**
+- README in English: what it is, installation, one example per mode in Kotlin and in Java, `write` versus `invalidate`, what happens with Valkey down, guarantees of §3.3 and risks of §3.4 in plain language, and how to evolve a stored class.
+- Brief comparison with JetCache, Redisson and the GLIDE client-side cache. Each datum is checked in their official documentation that day and links to it. The new domains are added to `allowed-doc-hosts.txt`.
+- The examples live in `src/test` as tests; a check ensures that the text of the README matches them.
+- Say that `kotlinx-serialization-protobuf` is experimental according to its documentation.
+- Explain in the README that renaming a subclass of a `sealed` class, or reordering fields without `@ProtoNumber`, changes the stored format.
+- Warn that loads run by default on `Dispatchers.Default`: a blocking source (JDBC, a blocking HTTP client) occupies its threads. It must be wrapped in `withContext(Dispatchers.IO)` or use a non-blocking client. `loadTimeout` releases the key anyway, because its timer runs on a thread of its own.
+- Say that GLIDE's native *logger* writes to standard output and may show addresses, and that whoever uses the library configures it with `glide.api.logging.Logger`: the library does not change it. The check that the password does not leak covers GLIDE's default log level; whoever turns on its debug or trace log does so under their own responsibility.
+- Warn that `withTls(false)` with a password sends the password in the clear.
+- With a cluster primary down, the instance may alternate between normal and outage mode every 5 s: it empties L1 on each round and writes two log lines per round (§3.2).
+- During the normal restart of a cluster started down, the "this is not an outage, check credentials and configuration" `WARNING` may appear once, if a seed accepts TCP before the cluster is ready. The instance keeps retrying.
+- The ACL permissions §2 asks for.
+- Java section of the README:
+  - From Java, `source` and the block of `write` run on library threads (`Dispatchers.Default`) and must not block; blocking work goes to an *executor* of its own.
+  - With `-ea`, the error may arrive as a copy of the same class whose cause is the original: compare by type or walk the causes.
+  - Cancelling the future of `write`/`writeAll` cancels it at once for the caller, but the invalidation happens when the consumer's stage ends; if that stage never ends, nothing is invalidated. `close()` with a pending stage may not send the `DEL` (L2 keeps the value up to `ttl`).
+- Correct the KDoc of `maxEntries` in `CacheOptionsBuilder.kt` ("`remote` keeps no entries in memory" is no longer true with `outageTtl`) and the comment of `GlideErrors.kt` that cites the report of task 6, which is not versioned.
 
-**Terminada cuando** los ejemplos se ejecutan en `./gradlew build` y pasan `check-oss-docs.sh` y las pruebas de `build-logic`.
+**Done when** the examples run in `./gradlew build` and `check-oss-docs.sh` and the `build-logic` tests pass.
 
-### Task 9: Publicación 0.1.0
+### Task 9: Publication of 0.1.0
 
-**Objetivo:** dejar lista la versión. **Publicar, hacer público el repositorio y crear la etiqueta los hace Edgar**, después de la tarea 9.1.
-
-**Decidido por Edgar**
-- Se publica desde la máquina de Edgar. No hay atestación de procedencia del build: `SECURITY.md` no la promete y la verificación es la firma GPG.
-- `maven-publish` y `signing` de Gradle, y subida del *bundle* desde la web de Central Portal. Sin *plugins* de la comunidad ni dependencias nuevas.
-- Coordenadas: `io.github.edgar2701:smart-cache:0.1.0`. El paquete del código sigue siendo `io.github.edgar2701.smartcache`.
-- 0.1.0 sale con las dependencias verificadas solo con SHA-256 (decisión D), sin Dokka, sin SBOM y con las versiones actuales de las dependencias.
-- La identidad de la clave que firma GLIDE 2.6.0, sin fuente oficial, se acepta también para 0.1.0. Se pedirá a sus mantenedores que publiquen la huella (ADR-032); 0.1.0 no espera a la respuesta.
+**Goal:** leave the version ready. **Edgar does the publishing, making the repository public and creating the tag**, after task 9.1.
+
+**Decided by Edgar**
+- It is published from Edgar's machine. There is no provenance attestation of the build: `SECURITY.md` does not promise it and the verification is the GPG signature.
+- Gradle's `maven-publish` and `signing`, and upload of the *bundle* from the Central Portal web. No community *plugins* or new dependencies.
+- Coordinates: `io.github.edgar2701:smart-cache:0.1.0`. The package of the code is still `io.github.edgar2701.smartcache`.
+- 0.1.0 goes out with the dependencies verified with SHA-256 only (decision D), without Dokka, without SBOM and with the current versions of the dependencies.
+- The identity of the key that signs GLIDE 2.6.0, without an official source, is also accepted for 0.1.0. Its maintainers will be asked to publish the fingerprint (ADR-032); 0.1.0 does not wait for the answer.
 
-**Preparación por el agente, en la rama**
-- Al fijar `group` y versión, `README.md` (coordenadas y estado) y `ReadmeTest` quedan coherentes. Hoy, cambiar solo `smartcache.group` deja `:smart-cache:test` en `UP-TO-DATE`: los valores de `gradle.properties` deben ser entrada de la tarea `test`.
-- `maven-publish` y `signing` con las credenciales fuera del repositorio. POM con licencia, SCM y desarrollador con dirección *noreply*. JAR de fuentes y de documentación (este, sin documentación generada: un `README.txt` que remite a las fuentes, porque Dokka sería una dependencia nueva).
-- El *bundle* se construye con `releaseBundle`, con `gpg` y `gpg-agent`; el único repositorio de publicación es un directorio bajo `build/`. Su prueba es `scripts/test/test-release-bundle.sh`; la del proyecto externo, `release/consumer-check/run.sh`. Antes de subir y después de publicar, `release/verify-signatures.sh` comprueba que firma la clave de `SECURITY.md` (prueba: `scripts/test/test-verify-signatures.sh`). Los pasos de Edgar están en `docs/publicacion.md`.
-- Revisar las versiones de GLIDE, Kotlin y kotlinx, y proponer cambios si hay arreglos relevantes.
-- Revisar también la versión del plugin de Kover: el actual provoca el aviso de Gradle `Configuration.setVisible(boolean)`, que se elimina en Gradle 11. Buscar una versión que lo arregle.
-- Contrastar la identidad de los firmantes de las dependencias de ejecución, que el ADR-032 dejó sin contrastar; el resultado se anota en él.
-- Publicar en un repositorio local y usarlo desde un proyecto externo limpio, en Kotlin y en Java, en los tres modos.
-- `CHANGELOG.md` y una lista de pasos manuales para Edgar: repositorio público, protección de `main` y comprobaciones pendientes del ADR-031, claves, publicación y etiqueta. Las comprobaciones manuales de `docs/publicacion.md` sustituyen a `scripts/verify-repo-protection.sh`, que no existe.
+**Preparation by the agent, on the branch**
+- On fixing `group` and version, `README.md` (coordinates and status) and `ReadmeTest` stay coherent. Today, changing only `smartcache.group` leaves `:smart-cache:test` `UP-TO-DATE`: the values of `gradle.properties` must be an input of the `test` task.
+- `maven-publish` and `signing` with the credentials outside the repository. POM with license, SCM and developer with a *noreply* address. Sources and documentation JARs (the latter, without generated documentation: a `README.txt` that refers to the sources, because Dokka would be a new dependency).
+- The *bundle* is built with `releaseBundle`, with `gpg` and `gpg-agent`; the only publishing repository is a directory under `build/`. Its test is `scripts/test/test-release-bundle.sh`; that of the external project, `release/consumer-check/run.sh`. Before uploading and after publishing, `release/verify-signatures.sh` checks that the key of `SECURITY.md` signs (test: `scripts/test/test-verify-signatures.sh`). Edgar's steps are in `docs/publishing.md`.
+- Review the versions of GLIDE, Kotlin and kotlinx, and propose changes if there are relevant fixes.
+- Also review the version of the Kover plugin: the current one causes the Gradle warning `Configuration.setVisible(boolean)`, which is removed in Gradle 11. Find a version that fixes it.
+- Cross-check the identity of the signers of the runtime dependencies, which ADR-032 left not cross-checked; the result is noted in it.
+- Publish to a local repository and use it from a clean external project, in Kotlin and in Java, in the three modes.
+- `CHANGELOG.md` and a list of manual steps for Edgar: public repository, protection of `main` and pending checks of ADR-031, keys, publication and tag. The manual checks of `docs/publishing.md` replace `scripts/verify-repo-protection.sh`, which does not exist.
 
-**Terminada cuando** `valkeyTest` y `functionalTest` pasan en el commit que se va a publicar, el proyecto externo funciona con la versión local y Edgar tiene la lista. Después de publicar, se repite con la versión de Maven Central.
+**Done when** `valkeyTest` and `functionalTest` pass on the commit that is going to be published, the external project works with the local version and Edgar has the list. After publishing, it is repeated with the version from Maven Central.
 
-### Task 9.1: Límite de peticiones en vuelo de GLIDE
+### Task 9.1: GLIDE limit of requests in flight
 
-**Objetivo:** que §3.1 se cumpla también bajo carga. Es requisito para publicar 0.1.0. Va en su propia rama, después de fusionar la tarea 9.
+**Goal:** that §3.1 holds also under load. It is a requirement to publish 0.1.0. It goes in its own branch, after merging task 9.
 
-**El fallo** (medido con GLIDE 2.6.0 y Valkey 9.2.1, en `remote`): por encima de su límite de peticiones en vuelo, GLIDE rechaza las nuevas con `RequestException`, que hoy se trata como una orden rechazada por Valkey. Con Valkey colgado y 2 000 lecturas a la vez, un `write` lanzó `SmartCacheException`, la clave no quedó pendiente y L2 conservó el valor viejo. Con Valkey sano, de 3 000 `invalidate` a la vez fallaron 179, y de 6 000, 496; con 500 y 1 500, ninguno. Cada carga rechazada escribe hasta dos líneas de log.
+**The failure** (measured with GLIDE 2.6.0 and Valkey 9.2.1, in `remote`): above its limit of requests in flight, GLIDE refuses the new ones with `RequestException`, which today is treated as an order refused by Valkey. With Valkey hung and 2 000 reads at once, a `write` threw `SmartCacheException`, the key was not left pending and L2 kept the old value. With Valkey healthy, of 3 000 `invalidate` at once 179 failed, and of 6 000, 496; with 500 and 1 500, none. Each refused load writes up to two log lines.
 
-**Archivos:** en `internal/`, `GlideL2Store.kt` y `DefaultSmartCache.kt`; además, `SmartCache.kt`.
+**Files:** in `internal/`, `GlideL2Store.kt` and `DefaultSmartCache.kt`; also, `SmartCache.kt`.
 
-**Detalle**
-- Limitar en `GlideConnection.call` las peticiones simultáneas por debajo del límite de GLIDE, que se fija de forma explícita. Tras esperar turno, volver a mirar el modo caído, para que las operaciones en cola no esperen cada una un vencimiento. Subir solo el límite no basta: mueve el umbral.
-- Si aun así se rechaza un borrado, la clave queda pendiente. GLIDE usa el mismo tipo de error que para un rechazo por permisos y el mensaje no se lee: si cumplirlo obliga a cambiar §3.1, §3.2 o §3.3, preguntar a Edgar antes.
-- `ttl = Duration.INFINITE` se rechaza al crear la caché con `IllegalArgumentException`: hoy se acepta y no puede funcionar en L2 (razonado, no medido).
-- La KDoc de `write`, `invalidate` y `put` dice que lanzan `SmartCacheException` cuando Valkey rechaza la orden y, en `write`, que el bloque ya se ha ejecutado.
-- Hecho: el límite está descrito en §3.2. Medido con Valkey colgado y `requestTimeout` de 1 s, solo y en cluster: 2 000 lecturas, un `write` entre ellas o 6 000 `invalidate` terminan en algo más de 1 s, con una sola línea de log al entrar en modo caído.
+**Detail**
+- Keep the simultaneous requests in `GlideConnection.call` below GLIDE's limit, which is set explicitly. After waiting for a turn, look at outage mode again, so that queued operations do not each wait for an expiry. Only raising the limit is not enough: it moves the threshold.
+- If a deletion is still refused, the key is left pending. GLIDE uses the same error type as for a permissions refusal and the message is not read: if meeting it forces changing §3.1, §3.2 or §3.3, ask Edgar first.
+- `ttl = Duration.INFINITE` is rejected when creating the cache with `IllegalArgumentException`: today it is accepted and cannot work in L2 (reasoned, not measured).
+- The KDoc of `write`, `invalidate` and `put` says that they throw `SmartCacheException` when Valkey refuses the order and, in `write`, that the block has already run.
+- Done: the limit is described in §3.2. Measured with Valkey hung and `requestTimeout` of 1 s, standalone and in cluster: 2 000 reads, a `write` among them or 6 000 `invalidate` end in a little more than 1 s, with a single log line on entering outage mode.
 
-- **Pendiente, sin resolver:** en la primera ejecución de `valkeyTest` de esta tarea, el cluster de `ReadmeAclTest` no quedó sano en 90 s (nodo del puerto 38133); la siguiente pasó. No se guardaron los otros puertos ni los logs de los nodos. Dos puertos separados 10 000 (uno es el puerto de bus del otro) reproducen el síntoma, y la ayuda de las pruebas ya no los elige, pero es una causa posible demostrada, no la causa probada de aquel fallo. 60 arranques con puertos al azar no lo repitieron. Si reaparece, el mensaje de la prueba trae los puertos y los logs de los nodos.
-- **Menores abiertos:**
-  - Posible mejora después de 0.1.0, sin cambio de API: un `DEL` que espera comparte el envío de otro `DEL` de la misma clave que ya esté esperando.
-  - La cola de espera no tiene límite de tamaño.
-  - La marca de una carga no se vuelve a leer tras esperar turno, y su `SET NX` no se retiene por clave (lo cubre §3.3).
+- **Pending, unresolved:** in the first run of `valkeyTest` of this task, the cluster of `ReadmeAclTest` did not become healthy in 90 s (node on port 38133); the next one passed. The other ports and the node logs were not saved. Two ports 10 000 apart (one is the bus port of the other) reproduce the symptom, and the test helper no longer chooses them, but it is a demonstrated possible cause, not the proven cause of that failure. 60 startups with random ports did not repeat it. If it reappears, the test message brings the ports and the node logs.
+- **Open minor findings:**
+  - Possible improvement after 0.1.0, without API change: a `DEL` that waits shares the send of another `DEL` of the same key that is already waiting.
+  - The waiting queue has no size limit.
+  - The mark of a load is not read again after waiting for a turn, and its `SET NX` is not held per key (§3.3 covers it).
 
-**Pruebas**
-- `valkeyTest`, en `remote` y `tiered`, con Valkey sano: una orden cancelada mientras espera turno llega a Valkey, y `close()` envía las que están en cola; con Valkey colgado, `close()` termina y avisa una vez.
-- `valkeyTest`, en `remote` y `tiered`, con Valkey colgado bajo carga: un `write` en medio de 2 000 lecturas termina sin error y, al recuperarse, L2 no conserva el valor viejo.
-- `valkeyTest`, en `remote` y `tiered`, con Valkey sano: en una ráfaga de 6 000 `invalidate` no falla ninguno.
-- Se rechaza `ttl = Duration.INFINITE`.
+**Tests**
+- `valkeyTest`, in `remote` and `tiered`, with Valkey healthy: an order cancelled while waiting for a turn reaches Valkey, and `close()` sends those in the queue; with Valkey hung, `close()` ends and warns once.
+- `valkeyTest`, in `remote` and `tiered`, with Valkey hung under load: a `write` in the middle of 2 000 reads ends without error and, on recovering, L2 does not keep the old value.
+- `valkeyTest`, in `remote` and `tiered`, with Valkey healthy: in a burst of 6 000 `invalidate` none fails.
+- `ttl = Duration.INFINITE` is rejected.
 
-**Terminada cuando** pasan `./gradlew build`, `./gradlew valkeyTest` y `./gradlew functionalTest`. La versión que se publica es un commit que ya la incluye.
+**Done when** `./gradlew build`, `./gradlew valkeyTest` and `./gradlew functionalTest` pass. The version that is published is a commit that already includes it.
 
-### Task 9.2: Correcciones antes de publicar 0.1.0
+### Task 9.2: Fixes before publishing 0.1.0
 
-**Objetivo:** corregir lo que salió al integrar la librería en otro proyecto y los menores de las revisiones que afectan a quien la usa. Es requisito para publicar 0.1.0. El *bundle* ya validado en Central se descarta (*Drop*) y se repite `docs/publicacion.md` desde el paso 7.
+**Goal:** fix what came out when integrating the library in another project and the minor findings of the reviews that affect whoever uses it. It is a requirement to publish 0.1.0. The *bundle* already validated on Central is discarded (*Drop*) and `docs/publishing.md` is repeated from step 7.
 
-**Ampliación de Edgar (antes de publicar):** A) sección del README sobre llamadas desde código bloqueante (punto 5) y ejemplo de `write` que captura la excepción (punto 7); B) lista *Before production* y cómo probar una caché `tiered`, con un ejemplo verificado; C) README reordenado, con inicio rápido primero y clústeres, permisos y comparativa en `docs/cluster.md`, `docs/permissions.md` y `docs/comparison.md`, con `ReadmeTest` sobre todas; D) `InvalidationFailedException`, sin `result`.
+**Extension by Edgar (before publishing):** A) README section about calls from blocking code (point 5) and `write` example that catches the exception (point 7); B) *Before production* list and how to test a `tiered` cache, with a verified example; C) README reordered, with quick start first and clusters, permissions and comparison in `docs/cluster.md`, `docs/permissions.md` and `docs/comparison.md`, with `ReadmeTest` over all of them; D) `InvalidationFailedException`, without `result`.
 
-**Resultado.** Los puntos 1 a 4 se reprodujeron y están corregidos; A a D, hechos. Del punto 1, la causa era la hipótesis: al soltar el cliente, GLIDE vacía las suscripciones actuales, conserva la deseada e intenta resuscribir. Sin el permiso `UNSUBSCRIBE` queda una línea `ERROR` por cierre (documentado).
+**Result.** Points 1 to 4 were reproduced and are fixed; A to D, done. For point 1, the cause was the hypothesis: on releasing the client, GLIDE empties the current subscriptions, keeps the desired one and tries to resubscribe. Without the `UNSUBSCRIBE` permission an `ERROR` line remains per close (documented).
 
-**Ronda 2 (Edgar):** corregido el arranque *standalone* con `requestTimeout` ≥ 3 s y Valkey rechazando la conexión, que lanzaba en vez de arrancar en modo caído (§2); `UNSUBSCRIBE` pasa a estar en el `ACL SETUSER` de ejemplo; los ejemplos de `write` solo capturan la excepción si su bloque terminó; y un `write` de Java cuyo *future* ya se completó (`orTimeout`) registra los borrados rechazados.
+**Round 2 (Edgar):** fixed the *standalone* startup with `requestTimeout` ≥ 3 s and Valkey refusing the connection, which threw instead of starting in outage mode (§2); `UNSUBSCRIBE` is now in the example `ACL SETUSER`; the `write` examples only catch the exception if their block ended; and a Java `write` whose *future* already completed (`orTimeout`) logs the refused deletions.
 
-**Encontrado al hacerla, sin corregir:**
-- Quien espera con `runBlocking` en todos los hilos de `Dispatchers.Default` deja las cargas sin arrancar, y `loadTimeout` no salta: la llamada no termina. El README lo advierte.
+**Found while doing it, not fixed:**
+- Whoever waits with `runBlocking` on all the threads of `Dispatchers.Default` leaves the loads unstarted, and `loadTimeout` does not fire: the call does not end. The README warns about it.
 
-**Revisores:** el de la tarea, `cache-consistency-reviewer`, `ecc:silent-failure-hunter` y `ecc:security-reviewer`.
+**Reviewers:** the task's, `cache-consistency-reviewer`, `ecc:silent-failure-hunter` and `ecc:security-reviewer`.
 
-**Código.** Cada punto se reproduce primero con una prueba que falla; si no se reproduce, se anota aquí y no se cambia nada.
+**Code.** Each point is first reproduced with a failing test; if it is not reproduced, it is noted here and nothing is changed.
 
-1. **`ERROR` de GLIDE en cada cierre de `tiered`**, con Valkey sano: `Failed to subscribe Exact channels: Internal client has been dropped`, en la salida estándar. Se reproduce con `SmartCaches.tiered(config, prefix).use { Thread.sleep(1000) }`. Causa sin investigar; hipótesis: `GlideConnection.close()` cierra el cliente con la suscripción activa. Si no se puede evitar sin cambiar el registro de GLIDE de la aplicación, se documenta en el README.
-2. **`ValkeyConfig.withRequestTimeout` con una duración negativa enorme** lanza `ArithmeticException` en vez de `IllegalArgumentException`: `requestTimeoutMillis` se calcula antes del `require`.
-3. **Getters `internal` de `ValkeyConfig`, contraseña incluida**, visibles desde Java con su nombre alterado. Ocultarlos con `@get:JvmSynthetic`, sin cambiar la API pública, y probarlo desde Java.
-4. **Fallos sin registro en un *future* cancelado** (`internal/OutageMode.kt`): una orden de `invalidate` o `put` que termina de inmediato con un `Error` de la JVM no deja log, y tampoco la cancelación que llega entre la comprobación y la entrega del resultado. No se conoce un caso real con GLIDE.
+1. **GLIDE `ERROR` on each close of `tiered`**, with Valkey healthy: `Failed to subscribe Exact channels: Internal client has been dropped`, on standard output. It reproduces with `SmartCaches.tiered(config, prefix).use { Thread.sleep(1000) }`. Cause not investigated; hypothesis: `GlideConnection.close()` closes the client with the subscription active. If it cannot be avoided without changing the application's GLIDE logging, it is documented in the README.
+2. **`ValkeyConfig.withRequestTimeout` with a huge negative duration** throws `ArithmeticException` instead of `IllegalArgumentException`: `requestTimeoutMillis` is computed before the `require`.
+3. **`internal` getters of `ValkeyConfig`, password included**, visible from Java with their mangled name. Hide them with `@get:JvmSynthetic`, without changing the public API, and test it from Java.
+4. **Failures not logged in a cancelled *future*** (`internal/OutageMode.kt`): an `invalidate` or `put` order that ends immediately with a JVM `Error` leaves no log, and neither does the cancellation that arrives between the check and the delivery of the result. No real case with GLIDE is known.
 
-**Documentación** (en inglés, en `README.md`)
+**Documentation** (in English, in `README.md`)
 
-5. Quien llama no debe esperar bloqueado (`runBlocking`, `join()`) en los hilos que usa la fuente: con 100 llamadas en `Dispatchers.IO`, 64 fallaron con `LoadTimeoutException`; desde Java, igual con el *executor* de la fuente. Dar a la fuente sus propios hilos (`Dispatchers.IO.limitedParallelism(n)` o un *executor* propio).
-6. Cómo llevar los avisos a SLF4J: `org.slf4j:slf4j-jdk-platform-logging`, dependencia de quien usa la librería, no de ella.
-7. Ejemplo de `write` cuando Valkey rechaza el borrado: guardar el resultado dentro del bloque, porque `write` lanza aunque el bloque haya terminado.
-8. Siempre se usa la base de datos 0 de Valkey.
-9. En Kotlin, el bloque de `write` corre en la corrutina de quien llama.
-10. En los ejemplos con usuario ACL, `System.getenv("VALKEY_PASSWORD")` sin definir da un `NullPointerException` poco claro: mostrar el error de configuración de forma explícita.
+5. The caller must not wait blocked (`runBlocking`, `join()`) on the threads the source uses: with 100 calls on `Dispatchers.IO`, 64 failed with `LoadTimeoutException`; from Java, the same with the source's *executor*. Give the source its own threads (`Dispatchers.IO.limitedParallelism(n)` or an *executor* of its own).
+6. How to send the library's log to SLF4J: `org.slf4j:slf4j-jdk-platform-logging`, a dependency of whoever uses the library, not of the library.
+7. Example of `write` when Valkey refuses the deletion: save the result inside the block, because `write` throws even if the block ended.
+8. Valkey database 0 is always used.
+9. In Kotlin, the block of `write` runs in the caller's coroutine.
+10. In the examples with an ACL user, an undefined `System.getenv("VALKEY_PASSWORD")` gives an unclear `NullPointerException`: show the configuration error explicitly.
 
-**Publicación**
+**Publication**
 
-- Si se publica otro día, cambiar la fecha de 0.1.0 en `CHANGELOG.md`, y anotar en él lo que cambie para quien usa la librería.
-- La etiqueta `v0.1.0` va sobre el commit de `main` desde el que se construya el *bundle* nuevo.
+- If it is published another day, change the date of 0.1.0 in `CHANGELOG.md`, and note in it what changes for whoever uses the library.
+- The tag `v0.1.0` goes on the commit of `main` from which the new *bundle* is built.
 
-**Ronda 3 (Edgar: los menores conocidos entran en 0.1.0):** `TwoInstancesExample` falla con `IllegalStateException`, también dentro de un `launch`, y carga en las dos instancias; los ejemplos de `write` registran la excepción; `close()` deja una línea `DEBUG` si no se confirma la retirada; un aviso perdido después de `close()` se registra; la KDoc de `ValkeyConfig` dice que no se serialice; el job `valkey` del CI ejecuta el proyecto externo con Kotlin 2.2 (2.2.0 pasa y 2.1.0 no compila, medido); el README dice qué opciones rechaza cada modo. No cambia qué opciones acepta cada modo, y siguen sin decidir el límite de la cola de espera y unir los `DEL` repetidos (Task 9.1).
+**Round 3 (Edgar: the known minor findings go into 0.1.0):** `TwoInstancesExample` fails with `IllegalStateException`, also inside a `launch`, and loads in both instances; the `write` examples log the exception; `close()` leaves a `DEBUG` line if the removal is not confirmed; a notice lost after `close()` is logged; the KDoc of `ValkeyConfig` says it should not be serialized; the `valkey` job of CI runs the external project with Kotlin 2.2 (2.2.0 passes and 2.1.0 does not compile, measured); the README says which options each mode rejects. It does not change which options each mode accepts, and the limit of the waiting queue and merging repeated `DEL`s are still undecided (Task 9.1).
 
-**Última corrección:** el arranque *standalone* con Valkey colgado y `requestTimeout` de 2 s o más lanzaba a los 2 s en vez de arrancar en modo caído; corregido con el `connectionTimeout` del cliente (§2). Desde ahí, solo un Critical o una pérdida de datos frena la 0.1.0.
+**Last fix:** the *standalone* startup with Valkey hung and `requestTimeout` of 2 s or more threw at 2 s instead of starting in outage mode; fixed with the client's `connectionTimeout` (§2). From there on, only a Critical or a data loss stops 0.1.0.
 
-**Queda para después de 0.1.0** (0.1.1, sin corregir):
+**Left for after 0.1.0** (0.1.1, not fixed):
 
-- Un `SUBSCRIBE` en curso al cerrar puede dejar la línea `ERROR` de GLIDE.
-- `release/consumer-check` se ejecuta sin verificación de dependencias.
-- La KDoc de `write` no advierte del `write` anidado.
-- `TwoInstancesExample` puede pasar sin probar los avisos si al usuario le falta `SET`.
-- La KDoc que dice que un TLS erróneo arranca en modo caído no vale con plazos largos.
-- La comprobación TCP puede alargar el arranque *standalone*.
-- La KDoc de `tiered` no menciona `UNSUBSCRIBE`.
-- Las dos pruebas de `BlockingCaller` exigen un solo fallo en vez de todos.
-- `assertFailsTheCheck` acepta cualquier `IllegalStateException` que no sea una cancelación.
+- A `SUBSCRIBE` in progress at close may leave GLIDE's `ERROR` line.
+- `release/consumer-check` runs without dependency verification.
+- The KDoc of `write` does not warn about nested `write`.
+- `TwoInstancesExample` may pass without testing the notices if the user lacks `SET`.
+- The KDoc that says that a wrong TLS starts in outage mode does not hold with long deadlines.
+- The TCP check may lengthen the *standalone* startup.
+- The KDoc of `tiered` does not mention `UNSUBSCRIBE`.
+- The two tests of `BlockingCaller` require a single failure instead of all.
+- `assertFailsTheCheck` accepts any `IllegalStateException` that is not a cancellation.
 
-**Terminada cuando** pasan los comandos de `CLAUDE.md` y el proyecto externo (`release/consumer-check/run.sh`), y el README cubre los puntos 5 a 10.
+**Done when** the commands of `CLAUDE.md` and the external project (`release/consumer-check/run.sh`) pass, and the README covers points 5 to 10.
 
-Añadido tras la última revisión, también para después de 0.1.0:
+Added after the last review, also for after 0.1.0:
 
-- Con `requestTimeout` menor de 1 s, el plazo de conexión *standalone* queda por debajo de los 2 s de GLIDE; no debería bajar de 2 000 ms. Con plazos largos, una reconexión puede tardar más y alargar el modo caído (§3.3 habla de unos 5 s).
-- `CHANGELOG.md` no recoge en *Known issues* la línea `ERROR` de un `SUBSCRIBE` en curso al cerrar.
+- With `requestTimeout` below 1 s, the *standalone* connection deadline is below GLIDE's 2 s; it should not go under 2 000 ms. With long deadlines, a reconnection may take longer and lengthen outage mode (§3.3 speaks of about 5 s).
+- `CHANGELOG.md` does not list in *Known issues* the `ERROR` line of a `SUBSCRIBE` in progress at close.
 
-### Task 9.3: Documentación del repositorio en inglés
+### Task 9.3: Repository documentation in English
 
-**Objetivo:** que lo versionado esté en inglés. Empieza cuando el PR de la tarea 9.2 esté fusionado y termina antes de construir el *bundle* (decidido por el mantenedor, 2026-12-24).
+**Goal:** that what is versioned is in English. It starts when the PR of task 9.2 is merged and ends before building the *bundle* (decided by the maintainer, 2026-12-24).
 
-**Alcance:** solo traducir, y cambiar en `CLAUDE.md` la regla del idioma. No se cambian reglas, decisiones ni código, y no se reescribe el historial. Los resúmenes al mantenedor siguen en español.
+**Scope:** only translate, and change the language rule in `CLAUDE.md`. No rules, decisions or code are changed, and the history is not rewritten. Summaries to the maintainer stay in Spanish.
 
-**Archivos** (lista sacada por búsqueda automática; hay que repasarla): `PLAN.md`, `CLAUDE.md`, `.claude/agents/cache-consistency-reviewer.md`, `docs/publicacion.md`, `docs/adr/*.md` (contenido y nombres), y los comentarios y mensajes de `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.github/CODEOWNERS`, `.gitignore`, `gradle.properties`, `gradle/libs.versions.toml`, `docs/plan/allowed-doc-hosts.txt`, `build-logic/` y `scripts/`.
+**Files** (list obtained by automatic search; it must be reviewed): `PLAN.md`, `CLAUDE.md`, `.claude/agents/cache-consistency-reviewer.md`, `docs/publishing.md`, `docs/adr/*.md` (content and names), and the comments and messages of `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.github/CODEOWNERS`, `.gitignore`, `gradle.properties`, `gradle/libs.versions.toml`, `docs/plan/allowed-doc-hosts.txt`, `build-logic/` and `scripts/`.
 
-**Terminada cuando** pasan los comandos de `CLAUDE.md`, los enlaces siguen resolviendo y las comprobaciones que leen esos documentos siguen exigiendo lo mismo.
+**Done when** the commands of `CLAUDE.md` pass, the links still resolve and the checks that read those documents still require the same.

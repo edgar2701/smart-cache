@@ -16,7 +16,7 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * PLAN §2 "Arranque", with the default request timeout and with longer ones, around and above the 2 s after which
+ * PLAN §2 "Startup", with the default request timeout and with longer ones, around and above the 2 s after which
  * GLIDE gives up a connection by default: a server that refuses the connection or does not answer starts the outage
  * mode, and one that refuses the password or the user still makes the startup throw.
  */

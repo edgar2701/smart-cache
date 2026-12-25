@@ -2,8 +2,8 @@
 package smartcache.buildlogic
 
 /**
- * Reglas sobre los workflows de `.github/workflows/` (AT-OS08, AT-OS09). Son comprobaciones textuales, no un parser
- * de YAML: un job es un bloque que empieza en la línea `  <id>:` bajo `jobs:` y termina en el siguiente job.
+ * Rules about the workflows in `.github/workflows/` (AT-OS08, AT-OS09). They are textual checks, not a YAML
+ * parser: a job is a block that starts at the line `  <id>:` under `jobs:` and ends at the next job.
  */
 object WorkflowRules {
     private val JOB_HEADER = Regex("""^  ([A-Za-z0-9_-]+):\s*$""", RegexOption.MULTILINE)
@@ -12,7 +12,7 @@ object WorkflowRules {
     private val JOB_PERMISSIONS = Regex("""^    permissions:""", RegexOption.MULTILINE)
     private val SECURITY_EVENTS_WRITE = Regex("""security-events:\s*write""")
 
-    /** Patrones que ningún workflow de PR puede usar (AT-OS09). */
+    /** Patterns that no PR workflow may use (AT-OS09). */
     val FORBIDDEN_PATTERNS: List<String> = listOf(
         "pull_request_target",
         "workflow_run",
@@ -22,7 +22,7 @@ object WorkflowRules {
         "self-hosted",
     )
 
-    /** Bloque de cada job: id → texto del job, en orden de aparición. */
+    /** Block of each job: id → text of the job, in order of appearance. */
     fun jobs(text: String): Map<String, String> {
         val body = ("\n" + text).substringAfter("\njobs:", missingDelimiterValue = "")
         val headers = JOB_HEADER.findAll(body).toList()
@@ -32,32 +32,32 @@ object WorkflowRules {
         }.toMap()
     }
 
-    /** Patrones de [FORBIDDEN_PATTERNS] que aparecen en el texto. */
+    /** Patterns of [FORBIDDEN_PATTERNS] that appear in the text. */
     fun forbiddenPatternsIn(text: String): List<String> = FORBIDDEN_PATTERNS.filter { text.contains(it) }
 
-    /** Referencias `uses:` que no están fijadas a un SHA completo de 40 caracteres (las acciones locales `./` no cuentan). */
+    /** `uses:` references that are not pinned to a full 40-character SHA (local `./` actions do not count). */
     fun unpinnedActions(text: String): List<String> =
         USES_REF.findAll(text).map { it.groupValues[1] }
             .filterNot { it.startsWith("./") }
             .filterNot { FULL_SHA.matches(it.substringAfter('@', "")) }
             .toList()
 
-    /** Jobs sin `permissions:` declarado en el propio job. */
+    /** Jobs without `permissions:` declared in the job itself. */
     fun jobsWithoutPermissions(text: String): List<String> =
         jobs(text).filterValues { !JOB_PERMISSIONS.containsMatchIn(it) }.keys.toList()
 
-    /** Jobs que conceden `security-events: write`. */
+    /** Jobs that grant `security-events: write`. */
     fun jobsWithSecurityEventsWrite(text: String): List<String> =
         jobs(text).filterValues { SECURITY_EVENTS_WRITE.containsMatchIn(it) }.keys.toList()
 
-    /** Valores de la matriz `jdk:` del job indicado; vacío si el job no existe o no tiene matriz. */
+    /** Values of the `jdk:` matrix of the given job; empty if the job does not exist or has no matrix. */
     fun matrixJdks(text: String, job: String): List<Int> {
         val block = jobs(text)[job] ?: return emptyList()
         val values = Regex("""jdk:\s*\[([^\]]*)]""").find(block)?.groupValues?.get(1) ?: return emptyList()
         return values.split(",").mapNotNull { it.trim().toIntOrNull() }
     }
 
-    /** Jobs de `needs:` del job indicado, en forma de lista inline o de bloque. */
+    /** Jobs in `needs:` of the given job, as an inline or a block list. */
     fun needsOf(text: String, job: String): List<String> {
         val block = jobs(text)[job] ?: return emptyList()
         Regex("""needs:\s*\[([^\]]*)]""").find(block)?.let { inline ->

@@ -7,13 +7,13 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.io.File
 
-// AT-OS08 ciMatrixCoversSupportedJdks. ci.yml ejecuta el build en JDK 11, 17 y 21; el job agregador `ci` tiene `needs`
-// sobre todos los jobs requeridos, y se ejecuta en pull requests y en push a `develop`.
+// AT-OS08 ciMatrixCoversSupportedJdks. ci.yml runs the build on JDK 11, 17 and 21; the aggregator job `ci` has `needs`
+// on all the required jobs, and it runs on pull requests and on push to `develop`.
 
 /**
- * Disparadores del workflow: clave `pull_request` y `push` solo a la rama `develop`. Tolera el formato YAML (lista en
- * línea o de bloque, con o sin comillas), pero no lo que cambia el significado: la lista de ramas de `push` debe ser
- * exactamente `develop`.
+ * Triggers of the workflow: `pull_request` key and `push` only to the `develop` branch. It tolerates the YAML format
+ * (inline or block list, with or without quotes), but not what changes the meaning: the list of `push` branches must be
+ * exactly `develop`.
  */
 private object CI_TRIGGERS {
     private val PULL_REQUEST_KEY = Regex("""^\s*pull_request:""")
@@ -26,7 +26,7 @@ private object CI_TRIGGERS {
         return block.any { PULL_REQUEST_KEY.containsMatchIn(it) } && pushBranches(block) == listOf("develop")
     }
 
-    /** Ramas de `push`, o null si no hay `push` o no tiene `branches`. */
+    /** Branches of `push`, or null if there is no `push` or it has no `branches`. */
     private fun pushBranches(block: List<String>): List<String>? {
         val start = block.indexOfFirst { PUSH_KEY.containsMatchIn(it) }
         if (start < 0) return null
@@ -54,17 +54,17 @@ class AtOs08CiMatrixTest {
     @Test
     fun ciMatrixCoversSupportedJdks() {
         val ci = File(repoRoot(), ".github/workflows/ci.yml").readText()
-        // Guard: sin jobs leídos, las comprobaciones pasarían vacías.
-        assertTrue(WorkflowRules.jobs(ci).isNotEmpty(), "ci.yml no tiene jobs")
+        // Guard: with no jobs read, the checks would pass empty.
+        assertTrue(WorkflowRules.jobs(ci).isNotEmpty(), "ci.yml has no jobs")
         assertEquals(listOf(11, 17, 21), WorkflowRules.matrixJdks(ci, "build"))
         assertTrue(
             WorkflowRules.needsOf(ci, "ci").containsAll(REQUIRED_CI_NEEDS),
-            "el job ci no tiene needs sobre $REQUIRED_CI_NEEDS: ${WorkflowRules.needsOf(ci, "ci")}",
+            "the ci job has no needs on $REQUIRED_CI_NEEDS: ${WorkflowRules.needsOf(ci, "ci")}",
         )
-        assertTrue(CI_TRIGGERS.containsMatchIn(ci), "ci.yml no se ejecuta en pull_request y en push a develop")
+        assertTrue(CI_TRIGGERS.containsMatchIn(ci), "ci.yml does not run on pull_request and on push to develop")
     }
 
-    // NEG: una matriz sin JDK 21 y un agregador que no espera al job de build se reportan.
+    // NEG: a matrix without JDK 21 and an aggregator that does not wait for the build job are reported.
     @Test
     fun ciMatrixCoversSupportedJdks_neg() {
         val sinJdk21 = """
@@ -80,33 +80,33 @@ class AtOs08CiMatrixTest {
         assertTrue(!WorkflowRules.needsOf(sinJdk21, "ci").containsAll(REQUIRED_CI_NEEDS))
     }
 
-    // POS: formato YAML equivalente (comillas, rama en lista de bloque, orden distinto).
+    // POS: equivalent YAML format (quotes, branch in a block list, different order).
     @Test
-    fun ciMatrixCoversSupportedJdks_posFormatoAlternativo() {
+    fun ciMatrixCoversSupportedJdks_posAlternativeFormat() {
         val alternativo = "on:\n  push:\n    branches:\n      - 'develop'\n  pull_request:\npermissions:\n"
         assertTrue(CI_TRIGGERS.containsMatchIn(alternativo))
     }
 
-    // NEG: un workflow que solo se ejecuta en pull_request no cumple.
+    // NEG: a workflow that only runs on pull_request does not comply.
     @Test
     fun ciMatrixCoversSupportedJdks_negTriggers() {
         assertTrue(!CI_TRIGGERS.containsMatchIn("on:\n  pull_request:\npermissions:\n"))
         assertTrue(!CI_TRIGGERS.containsMatchIn("on:\n  pull_request:\n  push:\n    branches: [main]\n"))
     }
 
-    // NEG: la rama de push debe ser exactamente `develop`, no una lista que la incluya ni un nombre parecido.
+    // NEG: the push branch must be exactly `develop`, not a list that includes it nor a similar name.
     @Test
-    fun ciMatrixCoversSupportedJdks_negListaConMain() {
+    fun ciMatrixCoversSupportedJdks_negListWithMain() {
         assertTrue(!CI_TRIGGERS.containsMatchIn(triggers("branches: [main, develop]")))
     }
 
     @Test
-    fun ciMatrixCoversSupportedJdks_negNombreParecido() {
+    fun ciMatrixCoversSupportedJdks_negSimilarName() {
         assertTrue(!CI_TRIGGERS.containsMatchIn(triggers("branches: [develop-old]")))
     }
 
     @Test
-    fun ciMatrixCoversSupportedJdks_negPatron() {
+    fun ciMatrixCoversSupportedJdks_negPattern() {
         assertTrue(!CI_TRIGGERS.containsMatchIn(triggers("branches: ['develop/**']")))
     }
 
@@ -115,9 +115,9 @@ class AtOs08CiMatrixTest {
         assertTrue(!CI_TRIGGERS.containsMatchIn("on:\n  pull_request_target:\n  push:\n    branches: [develop]\n"))
     }
 
-    // POS: formatos equivalentes de la misma regla.
+    // POS: equivalent formats of the same rule.
     @Test
-    fun ciMatrixCoversSupportedJdks_posFormatos() {
+    fun ciMatrixCoversSupportedJdks_posFormats() {
         assertTrue(CI_TRIGGERS.containsMatchIn(triggers("branches: [develop]")))
         assertTrue(CI_TRIGGERS.containsMatchIn(triggers("branches: [ 'develop' ]")))
         assertTrue(CI_TRIGGERS.containsMatchIn(triggers("branches: \"develop\"")))

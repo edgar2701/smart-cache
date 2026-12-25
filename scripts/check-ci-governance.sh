@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Comprueba AT-OS17 (ciRunsGovernanceScripts): el job `ci` de ci.yml ejecuta
-# los scripts de gobernanza y ningún paso del workflow tolera fallos.
+# Checks AT-OS17 (ciRunsGovernanceScripts): the `ci` job of ci.yml runs
+# the governance scripts and no step of the workflow tolerates failures.
 #
-# Limitación: es una comprobación textual del archivo, no un parser de YAML.
+# Limitation: it is a textual check of the file, not a YAML parser.
 #
-# Usage: scripts/check-ci-governance.sh [ruta/a/ci.yml]
+# Usage: scripts/check-ci-governance.sh [path/to/ci.yml]
 
 set -u
 
@@ -21,16 +21,16 @@ err() {
 }
 
 if [ ! -f "$CI" ]; then
-  echo "ERROR: no existe $CI" >&2
+  echo "ERROR: $CI does not exist" >&2
   exit 1
 fi
 
-grep -q '^  ci:' "$CI" || err "falta el job ci"
-grep -q 'scripts/check-gradle-verification.sh' "$CI" || err "ci no ejecuta scripts/check-gradle-verification.sh"
-grep -q 'scripts/check-oss-docs.sh' "$CI" || err "ci no ejecuta scripts/check-oss-docs.sh"
-grep -q 'scripts/test/' "$CI" || err "ci no ejecuta scripts/test/*"
+grep -q '^  ci:' "$CI" || err "the ci job is missing"
+grep -q 'scripts/check-gradle-verification.sh' "$CI" || err "ci does not run scripts/check-gradle-verification.sh"
+grep -q 'scripts/check-oss-docs.sh' "$CI" || err "ci does not run scripts/check-oss-docs.sh"
+grep -q 'scripts/test/' "$CI" || err "ci does not run scripts/test/*"
 if grep -q 'continue-on-error' "$CI"; then
-  err "ci contiene continue-on-error: un fallo no tumbaría el job"
+  err "ci contains continue-on-error: a failure would not fail the job"
 fi
 
 if [ "$fail" -eq 0 ]; then

@@ -1,15 +1,15 @@
-# Registros de decisiones (ADR)
+# Decision records (ADR)
 
-Índice de ADR. Un ADR nuevo se crea en la tarea que toma la decisión, con estado **Propuesto**, y pasa a **Aceptado** cuando la tarea cierra. PLAN.md es la fuente de verdad del alcance y del contrato.
+Index of ADRs. A new ADR is created in the task that makes the decision, with status **Proposed**, and moves to **Accepted** when the task closes. PLAN.md is the source of truth for the scope and the contract.
 
-| ADR | Tema | Estado |
+| ADR | Subject | Status |
 |---|---|---|
-| [ADR-000](000-nombre-y-colisiones.md) | Nombre del proyecto y colisiones conocidas | Aceptado |
-| [ADR-004](004-java-minimo-junit-y-matriz.md) | Java mínimo por módulo, JUnit 5 vs 6 y matriz de CI | Aceptado |
-| [ADR-007](007-modularidad-y-comprobaciones-de-build.md) | Comprobaciones de build del repositorio (un solo módulo) | Aceptado |
-| [ADR-009](009-aprobacion-kotlinx-coroutines-test.md) | Aprobación de kotlinx-coroutines-test (DM-2) | Aceptado |
-| [ADR-010](010-herramientas-de-build.md) | Herramientas de build (DM-3 y DM-42) | Aceptado |
-| [ADR-014](014-uso-nominativo-valkey.md) | Uso nominativo de «Valkey» en artefactos | Aceptado |
-| [ADR-027](027-verificacion-dependencias-gradle.md) | Verificación de dependencias de Gradle (solo SHA-256) | Aceptado |
-| [ADR-031](031-excepcion-g0-repo-privado.md) | Excepción temporal a G0 mientras el repositorio es privado | Aceptado |
-| [ADR-032](032-aceptacion-valkey-glide-2-6-0.md) | Aceptación de io.valkey:valkey-glide 2.6.0 en la verificación de dependencias | Aceptado |
+| [ADR-000](000-name-and-collisions.md) | Project name and known collisions | Accepted |
+| [ADR-004](004-minimum-java-junit-and-matrix.md) | Minimum Java per module, JUnit 5 vs 6 and CI matrix | Accepted |
+| [ADR-007](007-modularity-and-build-checks.md) | Repository build checks (a single module) | Accepted |
+| [ADR-009](009-approval-kotlinx-coroutines-test.md) | Approval of kotlinx-coroutines-test (DM-2) | Accepted |
+| [ADR-010](010-build-tools.md) | Build tools (DM-3 and DM-42) | Accepted |
+| [ADR-014](014-nominative-use-of-valkey.md) | Nominative use of "Valkey" in artifacts | Accepted |
+| [ADR-027](027-gradle-dependency-verification.md) | Gradle dependency verification (SHA-256 only) | Accepted |
+| [ADR-031](031-g0-exception-private-repo.md) | Temporary exception to G0 while the repository is private | Accepted |
+| [ADR-032](032-acceptance-valkey-glide-2-6-0.md) | Acceptance of io.valkey:valkey-glide 2.6.0 in the dependency verification | Accepted |

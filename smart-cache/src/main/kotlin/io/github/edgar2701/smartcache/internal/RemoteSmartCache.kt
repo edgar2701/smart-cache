@@ -219,7 +219,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
 
     override fun hasThreadWaitingForMark(encoded: String): Boolean = marks.lockOf(encoded).hasQueuedThreads()
 
-    /** §3's "aviso recibido" for a notice of another instance: only `drop`. */
+    /** §3's "notice received" for a notice of another instance: only `drop`. */
     override fun onNotice(encoded: String) {
         drop(encoded)
     }
@@ -467,7 +467,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     }
 
     /**
-     * §3's `guardarEnL1(mark)`, with the lifetime [ttl] (`localTtl`, or `outageTtl` during an outage). Checking the mark and storing are one step under the lock of the mark,
+     * §3's `storeInL1(mark)`, with the lifetime [ttl] (`localTtl`, or `outageTtl` during an outage). Checking the mark and storing are one step under the lock of the mark,
      * which `drop` takes too, so a notice that arrives while the value is stored waits and then removes it: the second
      * check of the algorithm is not needed.
      */
