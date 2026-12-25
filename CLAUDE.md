@@ -36,7 +36,7 @@
 | `ecc:security-reviewer` | Only if credentials, permissions, dependencies or publishing change. |
 | Any other specialist | Only if Edgar asks for it. |
 
-Text-only tasks need only `redactor` and the orchestrator's verification. The ECC plugin and the agents are not uninstalled or deleted.
+Text-only tasks need only `redactor` and the orchestrator's verification. From `ecc:kotlin-reviewer` and `ecc:java-reviewer`, findings about Android, Compose, Spring or Quarkus are discarded: this is a JVM library. The ECC plugin and the agents are not uninstalled or deleted.
 
 Models: the orchestrator is Opus 5.6; `implementador` and `probador` Sonnet 5.6; `redactor` Haiku 5.5; `ecc:code-reviewer` and `ecc:security-reviewer` Sonnet; `cache-consistency-reviewer` Opus; in rounds 4 and 5, Opus. Always state the model when launching an agent. Only one agent writes at a time.
 
