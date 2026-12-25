@@ -21,7 +21,10 @@ internal interface OutageGate {
     }
 }
 
-/** Marks the coroutine that probes and recovers (§3.2): its requests take no turn, see [RequestLimiter.send]. */
+/**
+ * Marks the coroutine that probes and recovers, and the one that retries the undeleted keys (§3.2): its requests take no
+ * turn, see [RequestLimiter.send].
+ */
 internal object RecoveryTraffic : CoroutineContext.Element, CoroutineContext.Key<RecoveryTraffic> {
     override val key: CoroutineContext.Key<*> get() = this
 }
@@ -43,7 +46,8 @@ internal object RecoveryTraffic : CoroutineContext.Element, CoroutineContext.Key
  * instance in outage mode and fail at once, without being sent, instead of each waiting for its own timeout.
  *
  * **Recovery** ([RecoveryTraffic]) is one coroutine per instance, with one request at a time: it takes no turn and does
- * not wait in line, but its writes do wait behind the uncompleted write of their key. [GLIDE_LIMIT] leaves room for it.
+ * not wait in line, but its writes do wait behind the uncompleted write of their key. The retries of the undeleted keys
+ * are of the same kind, though they run in normal mode. [GLIDE_LIMIT] leaves room for it.
  *
  * **One uncompleted write per key.** GLIDE does not keep the order of its calls (measured with 2.6.0): a `DEL` handed
  * to it while a `SET` of the key is uncompleted may be applied first, and the value stays. So a write waits until the
@@ -136,8 +140,9 @@ internal class RequestLimiter(
     private fun <T> start(waiting: Waiting<T>) {
         waiting.request().whenComplete { value, failure ->
             try {
-                // The requests of the recovery run in outage mode already.
-                if (failure != null && !waiting.turnless) report(failure)
+                // Those of the recovery too: the retries of the undeleted keys run in normal mode. While the instance
+                // is down, the gate does nothing.
+                if (failure != null) report(failure)
             } finally {
                 // The next in line first: whoever waits for this outcome cannot hold the line.
                 finish(waiting)

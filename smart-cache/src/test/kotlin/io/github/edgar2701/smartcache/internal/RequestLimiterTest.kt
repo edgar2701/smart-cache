@@ -225,6 +225,27 @@ class RequestLimiterTest {
         }
 
     @Test
+    fun `a request of the recovery with no answer tells the gate before the write waiting behind it, which is not sent`() =
+        runTest {
+            val gate = Gate()
+            val limiter = RequestLimiter().also { it.gate = gate }
+            val sent = Sent()
+            backgroundScope.async(RecoveryTraffic) { runCatching { limiter.send("a", sent::request).await() } }
+            runCurrent()
+            val behind = backgroundScope.async { runCatching { limiter.send("a", sent::request).await() } }
+            runCurrent()
+            assertEquals(1, sent.futures.size, "the write waits behind the one of the recovery")
+
+            sent.futures[0].completeExceptionally(TimeoutException("t"))
+            runCurrent()
+
+            assertEquals(listOf("TimeoutException"), gate.reasons, "the outage mode is told")
+            assertEquals(1, sent.futures.size, "the waiting write is not sent, so it has no timeout of its own to wait")
+            val failure = behind.await().exceptionOrNull() as L2StoreException
+            assertTrue(failure.unavailable && failure.refusedByOutage, "its key stays pending")
+        }
+
+    @Test
     fun `after close, those that wait end without being sent`() =
         runTest {
             val limiter = RequestLimiter(1)

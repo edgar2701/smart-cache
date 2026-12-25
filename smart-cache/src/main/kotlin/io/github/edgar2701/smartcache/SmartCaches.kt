@@ -67,6 +67,7 @@ public class SmartCaches internal constructor(
                 caches = { synchronized(lock) { caches.values.toList() } },
                 checkpoints = runtime.checkpoints,
                 logger = runtime.logger,
+                ticker = runtime.ticker,
             ).also(store::follow)
         }
 
@@ -239,9 +240,10 @@ public class SmartCaches internal constructor(
          * enters outage mode and logs one warning: no operation waits for Valkey, which is probed every 5 s. Meanwhile
          * `get` goes to the source of truth (one load per key) and keeps nothing, unless the cache sets `outageTtl`: then
          * what it loads or `put`s stays in memory for `outageTtl`. `put`, `invalidate` and `write` end without error, and
-         * the keys they changed are deleted from Valkey when it answers again. A wrong host, port or TLS setting looks the
-         * same and starts the instance in outage mode; on a cluster, a wrong TLS setting throws instead, because a node
-         * answers.
+         * the keys they changed are deleted from Valkey when it answers again. A deletion that Valkey refuses then is tried
+         * again every 5 s until `ttl` passes, and meanwhile this instance asks the source for that key. A wrong host, port
+         * or TLS setting looks the same and starts the instance in outage mode; on a cluster, a wrong TLS setting throws
+         * instead, because a node answers.
          *
          * **When Valkey refuses an order** (permissions or data), only that operation fails: a load uses the source, and
          * `put`, `invalidate` and `write` throw [SmartCacheException] after trying ([InvalidationFailedException] from a
@@ -296,8 +298,9 @@ public class SmartCaches internal constructor(
          * and what was already in memory keeps its `localTtl`. No notices are sent meanwhile, so another instance can serve
          * an old value until it expires in its memory. When Valkey answers again the instance subscribes if it was not yet
          * subscribed, deletes from Valkey the keys changed meanwhile, publishes their notices, empties its memory and goes
-         * back to normal. A user without `SUBSCRIBE` or without access to the channel keeps the instance in outage mode,
-         * with the warning in the log.
+         * back to normal. A deletion that Valkey refuses then is tried again every 5 s until `ttl` passes, and meanwhile this
+         * instance asks the source for that key. A user without `SUBSCRIBE` or without access to the channel keeps the
+         * instance in outage mode, with the warning in the log.
          *
          * **When Valkey refuses an order**, as in [remote]; the notice of a failed `put` or `invalidate` is published all
          * the same. A notice that Valkey refuses is logged and the operation succeeds; one that gets no

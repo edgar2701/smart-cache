@@ -1,8 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.internal
 
+import kotlin.time.Duration
+
 /** What [io.github.edgar2701.smartcache.SmartCaches] needs from each of its caches, whatever the mode. */
 internal interface ManagedCache {
+    /** The name of the cache, for the undeleted keys of the outage mode; only caches with L2 have them. */
+    val name: String get() = ""
+
+    /** The `ttl` of the cache: how long the retries of an undeleted key of it last. */
+    val ttl: Duration get() = Duration.ZERO
+
+    /** §3's `drop` of one key, after a retried `DEL` of it was accepted. */
+    fun dropKey(encoded: String) = Unit
+
     /**
      * A notice from another instance said that [encoded] changed (§3, "notice received"): forget it here. Called on a
      * thread of the Valkey client; it never suspends. Only `tiered` caches receive notices.

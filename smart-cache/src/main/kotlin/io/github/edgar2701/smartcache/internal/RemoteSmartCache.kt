@@ -28,8 +28,8 @@ import kotlin.time.Duration
  * lasts no operation calls Valkey: `get` reads memory and then the source, and keeps what it loads in memory for
  * `outageTtl`; `put` keeps the value in memory for `outageTtl`; `put`, `invalidate` and `write` note their keys as
  * pending, which the recovery deletes from L2. In `remote` the memory exists only when `outageTtl` is set (decision F),
- * and it is read only during the outage. A `put`, `invalidate` or `write` whose order timed out is pending too: it may
- * have been applied or not.
+ * and it is read only during the outage, or for an undeleted key (§3.2). A `put`, `invalidate` or `write` whose order
+ * timed out is pending too: it may have been applied or not.
  *
  * **Valkey refuses an order** (data or permissions, not [L2StoreException.unavailable]): it is a failure of that
  * operation and of nothing else. A load logs it and goes on with the source; it keeps the loaded value in L1 only if
@@ -53,7 +53,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     /** Built once, when the cache is created. */
     private val codec: ValueCodec<V>,
     /** The name of the cache, for the pending keys of [outage]. */
-    private val name: String,
+    override val name: String,
     /** The outage mode of the instance, shared by its caches (§3.2). */
     private val outage: OutageMode,
     /**
@@ -65,12 +65,14 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     ManagedCache {
     private val marks = Marks()
 
+    override val ttl: Duration get() = options.ttl
+
     /** Whether this is `tiered`: L1 in normal mode too. */
     private val tiered = options.localTtl != null
 
     /**
      * The memory: L1 in `tiered` (entries live [ResolvedOptions.localTtl], or `outageTtl` when stored during an outage);
-     * in `remote` only with `outageTtl`, and used only during an outage.
+     * in `remote` only with `outageTtl`, and used only during an outage or for an undeleted key.
      */
     private val local: LocalCache? =
         if (tiered || options.outageTtl != null) LocalCache(options.maxEntries, runtime.ticker, runtime.executor) else null
@@ -93,7 +95,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
 
     override suspend fun get(key: K): V? {
         val encoded = encode(key)
-        if (tiered || outage.isDown) {
+        if (tiered || outage.skipsL2(name, encoded)) {
             @Suppress("UNCHECKED_CAST")
             (local?.getIfPresent(encoded) as V?)?.let { return it }
         }
@@ -221,6 +223,10 @@ internal class RemoteSmartCache<K : Any, V : Any>(
 
     /** §3's "notice received" for a notice of another instance: only `drop`. */
     override fun onNotice(encoded: String) {
+        drop(encoded)
+    }
+
+    override fun dropKey(encoded: String) {
         drop(encoded)
     }
 
@@ -358,8 +364,8 @@ internal class RemoteSmartCache<K : Any, V : Any>(
 
     /**
      * §3's `get` after the single flight: read L2; on a miss ask the source and store with `SET NX`; in `tiered`, keep
-     * in L1 what L2 holds if the mark did not change. During an outage, or once an order of this load gets no answer,
-     * §3.2's instead ([loadDuringOutage]).
+     * in L1 what L2 holds if the mark did not change. During an outage, for an undeleted key, or once an order of this
+     * load gets no answer, §3.2's instead ([loadDuringOutage]).
      */
     private suspend fun load(
         encoded: String,
@@ -368,7 +374,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     ): V? {
         val mark = marks.read(encoded)
         checkpoints.afterMark(encoded)
-        if (outage.isDown) return loadDuringOutage(encoded, key, deadline, mark)
+        if (outage.skipsL2(name, encoded)) return loadDuringOutage(encoded, key, deadline, mark)
         val l2Key = l2KeyPrefix + encoded
         var overwrite = false
         val cached =
@@ -443,7 +449,10 @@ internal class RemoteSmartCache<K : Any, V : Any>(
         return value
     }
 
-    /** §3.2's `get` during an outage: the source, and memory for `outageTtl` if there is memory. Never Valkey. */
+    /**
+     * §3.2's `get` during an outage, or for an undeleted key: the source, and memory for `outageTtl` if there is memory.
+     * Never Valkey.
+     */
     private suspend fun loadDuringOutage(
         encoded: String,
         key: K,
