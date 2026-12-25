@@ -2,11 +2,11 @@
 
 Edgar runs this list, in this order. The command blocks can be pasted into `zsh` or `bash`, from the root of the repository. Words in capitals such as `FINGERPRINT_WITHOUT_SPACES` are replaced before pasting. Where a block ends in `STOP`, something failed: do not continue. What is published to Maven Central **cannot be deleted or changed** ([immutability](https://central.sonatype.org/publish/requirements/immutability/)): a fault is fixed with another version.
 
-Starting state: the repository is private, `main` is the default branch and only has the initial commit, and branch protection is not available while it is private (ADR-031).
+Starting state (2026-12-24): the repository is public, `main` is the default branch and is protected (ADR-031), and it already has the merge of `develop` for 0.1.0 (PR #58, with a merge commit, before the protection). Steps 0 to 6 have been carried out, as far as the repository shows. The boxes that the repository cannot show (steps 1, 2 and 4, the test PR of step 5 and the email setting of step 6) are for Edgar to tick. The guide continues from step 7.
 
 ## 0. Before starting
 
-- [ ] Task 9.1 (PLAN.md §7) is merged into `develop`. **Nothing is published without it.**
+- [x] Task 9.1 (PLAN.md §7) is merged into `develop`. **Nothing is published without it.**
 - [ ] Publish in the GLIDE repository the request that they publish the fingerprint of their key, already drafted ([ADR-032](adr/032-acceptance-valkey-glide-2-6-0.md)). It does not block the publication.
 
 ## 1. Account on Central Portal
@@ -42,8 +42,8 @@ Where the credentials go: the private key, only in the `gpg` keyring; the passph
 
 They go **before** the PR to `main`: that way the tag `v0.1.0` contains the fingerprint, the fingerprint is public before the artifacts and `main` receives a single PR. It changes no artifact: `SECURITY.md` does not go into the JARs.
 
-- [ ] Merge the branch of task 9 into `develop`.
-- [ ] On a new branch: replace `<PGP-FINGERPRINT-PENDING>` in `SECURITY.md` with the fingerprint, remove the paragraph that warns that it is a placeholder and put the date in `## [0.1.0]` of `CHANGELOG.md` (`## [0.1.0] - YYYY-MM-DD`). PR to `develop`.
+- [x] Merge the branch of task 9 into `develop`.
+- [x] On a new branch: replace `<PGP-FINGERPRINT-PENDING>` in `SECURITY.md` with the fingerprint, remove the paragraph that warns that it is a placeholder and put the date in `## [0.1.0]` of `CHANGELOG.md` (`## [0.1.0] - YYYY-MM-DD`). PR to `develop`.
 
 ## 4. Before making the repository public
 
@@ -57,16 +57,16 @@ They go **before** the PR to `main`: that way the tag `v0.1.0` contains the fing
 
 No pauses between making it public and protecting the branches.
 
-- [ ] *Settings → General → Change visibility → Public*.
-- [ ] *Settings → Advanced Security* (or *Code security*): enable **Private vulnerability reporting** (`SECURITY.md` depends on it), *Secret scanning* and *Push protection*, *Dependabot alerts*. Do not enable the *default setup* of *code scanning*: CodeQL is already in `ci.yml`.
-- [ ] *Settings → Actions → General*: *Workflow permissions* read-only; *Fork pull request workflows*: require approval for all external collaborators.
-- [ ] *Settings → General → Pull Requests*: leave *squash merging* and *merge commits*, and remove *rebase merging*. *Merge commits* are removed after step 6.
-- [ ] *Settings → Rules → Rulesets*, ruleset of `main`: require a PR (0 approvals), required checks `ci` and `DCO`, block *force push* and deletion, no *bypass*. `DCO` can be chosen once it has run one time (next step).
-- [ ] Ruleset of `v*` tags: restrict update and deletion, no *bypass*.
-- [ ] Install the DCO2 app on the repository. Check how it treats *noreply* addresses (see `CONTRIBUTING.md`).
+- [x] *Settings → General → Change visibility → Public*.
+- [x] *Settings → Advanced Security* (or *Code security*): enable **Private vulnerability reporting** (`SECURITY.md` depends on it), *Secret scanning* and *Push protection*, *Dependabot alerts*. Do not enable the *default setup* of *code scanning*: CodeQL is already in `ci.yml`.
+- [x] *Settings → Actions → General*: *Workflow permissions* read-only; *Fork pull request workflows*: require approval for all external collaborators.
+- [x] *Settings → General → Pull Requests*: leave *squash merging* and *merge commits*, and remove *rebase merging*. *Merge commits* were removed after step 6.
+- [x] *Settings → Rules → Rulesets*, ruleset of `main`: require a PR (0 approvals), required checks `ci` and `DCO`, block *force push* and deletion, no *bypass*. `DCO` can be chosen once it has run one time (next step).
+- [x] Ruleset of `v*` tags: restrict update and deletion, no *bypass*.
+- [x] Install the DCO2 app on the repository. Check how it treats *noreply* addresses (see `CONTRIBUTING.md`).
 - [ ] Test PR to `main` (ADR-031, test 1): `ci` and `DCO` block until they pass and there is no *bypass*. It is closed without merging if it brings nothing useful.
 
-`codeql` and `dependency-review` are skipped on private repositories: **their first run is now** and `ci` depends on them. If they fail, they are fixed on `develop` before step 6. With dependency verification, Dependabot PRs for Gradle fail until the checksums are regenerated.
+`codeql` and `dependency-review` are skipped on private repositories. On the public repository they run, and `ci` depends on them: `codeql` passed on `develop` on 2026-12-24. If they fail, they are fixed on `develop`. With dependency verification, Dependabot PRs for Gradle fail until the checksums are regenerated.
 
 ### Checks (ADR-031)
 
@@ -89,14 +89,14 @@ RULESET_ID=RULESET_NUMBER
 gh api repos/edgar2701/smart-cache/rulesets/$RULESET_ID
 ```
 
-- [ ] Note the result in ADR-031. Its mentions of ADR-006 and ADR-008 belong to the previous plan: those ADRs no longer exist.
-- [ ] Update "Status of the DCO check" in `CONTRIBUTING.md`.
+- [x] Note the result in ADR-031. Its mentions of ADR-006 and ADR-008 belong to the previous plan: those ADRs no longer exist.
+- [x] Update "Status of the DCO check" in `CONTRIBUTING.md`.
 
 ## 6. PR `develop` → `main`
 
 - [ ] In *Settings → Emails* of the account, *Keep my email addresses private*, so that the merge commit uses the *noreply* address.
-- [ ] Open the PR, wait for `ci` and `DCO`, and merge with a *merge commit*, to keep the history, leaving `Signed-off-by` in the message. It is an exception to the *squash* rule, only for this PR.
-- [ ] *Settings → General → Pull Requests*: remove *merge commits*.
+- [x] Open the PR, wait for `ci` and `DCO`, and merge with a *merge commit*, to keep the history, leaving `Signed-off-by` in the message. It is an exception to the *squash* rule, only for this PR. (PR #58.)
+- [x] *Settings → General → Pull Requests*: remove *merge commits*.
 
 ## 7. Build and sign the *bundle*
 
