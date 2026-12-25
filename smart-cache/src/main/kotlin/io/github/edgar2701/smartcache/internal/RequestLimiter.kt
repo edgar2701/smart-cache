@@ -136,8 +136,9 @@ internal class RequestLimiter(
     private fun <T> start(waiting: Waiting<T>) {
         waiting.request().whenComplete { value, failure ->
             try {
-                // The requests of the recovery run in outage mode already.
-                if (failure != null && !waiting.turnless) report(failure)
+                // Those of the recovery too: the retries of the undeleted keys run in normal mode. While the instance
+                // is down, the gate does nothing.
+                if (failure != null) report(failure)
             } finally {
                 // The next in line first: whoever waits for this outcome cannot hold the line.
                 finish(waiting)

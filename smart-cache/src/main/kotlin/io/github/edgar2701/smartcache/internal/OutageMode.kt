@@ -129,7 +129,7 @@ internal class OutageMode(
     /** The keys that L2 may still hold because Valkey refused their `DEL`; guarded by [lock]. */
     private val undeleted = LinkedHashMap<Pending, Undeleted>()
 
-    /** How many keys ever entered [undeleted]; written with [lock] held. */
+    /** How many times a key entered [undeleted] or was renewed in it; written with [lock] held. */
     @Volatile private var refusals = 0L
 
     /** [down], or [undeleted] is not empty, in one value for [skipsL2]; written with [lock] held. */
@@ -446,7 +446,7 @@ internal class OutageMode(
         undeleted.clear()
     }
 
-    /** Takes [key] out of [undeleted], unless it entered it after the refusal number [upTo]. */
+    /** Takes [key] out of [undeleted], unless its last refusal came after the refusal number [upTo]. */
     private fun settleLocked(
         key: Pending,
         upTo: Long = Long.MAX_VALUE,
@@ -569,12 +569,16 @@ internal class OutageMode(
 
     private fun cacheOf(key: Pending): ManagedCache? = caches().firstOrNull { it.name == key.cache }
 
-    /** Keeps [key] as undeleted until the `ttl` of its cache passes; one already there keeps its deadline. */
+    /**
+     * Keeps [key] as undeleted until the `ttl` of its cache passes. One already there gets a new deadline and refusal
+     * number: the instance changed it again, and another one may have stored a value in between. The limit never rejects
+     * such a renewal.
+     */
     private fun keepUndeleted(key: Pending) {
         // Without its cache nothing of this instance can read the key, and there is no ttl to end its retries.
         val ttl = cacheOf(key)?.ttl ?: return
         synchronized(lock) {
-            if (key in undeleted || fullLocked(key)) return
+            if (fullLocked(key)) return
             undeleted[key] = Undeleted(ticker.read() + ttl.inWholeNanoseconds, ++refusals)
         }
     }
