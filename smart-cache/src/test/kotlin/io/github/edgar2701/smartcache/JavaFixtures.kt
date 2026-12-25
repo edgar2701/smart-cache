@@ -15,6 +15,9 @@ internal object JavaFixtures {
     fun newStore(): InMemoryL2Store = InMemoryL2Store()
 
     @JvmStatic
+    fun newStoreRefusingDeletes(): InMemoryL2Store = newStore().apply { failAll(L2Op.DELETE, InMemoryL2Store.rejected()) }
+
+    @JvmStatic
     fun newHub(): InMemoryBusHub = InMemoryBusHub()
 
     /** A `local` [SmartCachesAsync] that counts [joined] down when a `get` joins a load already in flight. */

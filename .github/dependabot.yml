@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Actualizaciones de dependencias: acciones de GitHub y Gradle.
+# Dependency updates: GitHub actions and Gradle.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -12,7 +12,7 @@ updates:
     target-branch: develop
     schedule:
       interval: weekly
-    # JUnit no sube de versión mayor: Jupiter, Platform y el BOM.
+    # JUnit does not move to a new major version: Jupiter, Platform and the BOM.
     ignore:
       - dependency-name: "org.junit*"
         update-types: ["version-update:semver-major"]

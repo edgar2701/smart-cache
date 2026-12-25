@@ -7,6 +7,7 @@ import glide.api.GlideClusterClient
 import glide.api.models.GlideString
 import glide.api.models.GlideString.gs
 import glide.api.models.commands.SetOptions
+import glide.api.models.configuration.AdvancedGlideClientConfiguration
 import glide.api.models.configuration.BaseClientConfiguration
 import glide.api.models.configuration.BaseSubscriptionConfiguration
 import glide.api.models.configuration.ClusterSubscriptionConfiguration
@@ -23,6 +24,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -46,6 +48,8 @@ internal class GlideConnection internal constructor(
     initial: BaseClient?,
     /** Every request of the client goes through it. */
     val limiter: RequestLimiter = RequestLimiter(),
+    /** Where the instance logs. */
+    private val logger: System.Logger = System.getLogger(CacheRuntime.LOGGER_NAME),
     /** Creates the cluster client on recovery; tests replace it. */
     private val connector: () -> BaseClient = { GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver) },
 ) {
@@ -89,14 +93,30 @@ internal class GlideConnection internal constructor(
 
     /** Sends `PING`. */
     suspend fun ping() {
-        call { current ->
-            when (current) {
-                is GlideClusterClient -> current.ping()
-                is GlideClient -> current.ping()
-                else -> throw IllegalStateException("unknown client")
+        noAnswerWithoutSeed {
+            call { current ->
+                when (current) {
+                    is GlideClusterClient -> current.ping()
+                    is GlideClient -> current.ping()
+                    else -> throw IllegalStateException("unknown client")
+                }
             }
         }
     }
+
+    /**
+     * For the orders of the startup and of the probe, the first of a lazy client. When it cannot open its connection,
+     * GLIDE 2.6.0 gives up after a few seconds: with a longer `requestTimeout` that ends in a `RequestException`, the type
+     * of a refusal. As in cluster, only the TCP check tells them apart: with no seed answering, it is a Valkey that does not
+     * answer. A refused password or permission comes from a server that answers, and stays a refusal.
+     */
+    suspend fun <T> noAnswerWithoutSeed(order: suspend () -> T): T =
+        try {
+            order()
+        } catch (failure: L2StoreException) {
+            if (failure.unavailable || cluster || seeds.anyAnswers()) throw failure
+            throw L2StoreException(failure.reason, unavailable = true)
+        }
 
     /**
      * Creates the cluster client that could not be created at startup, once a seed answers by TCP. Throws an
@@ -118,6 +138,49 @@ internal class GlideConnection internal constructor(
         }
     }
 
+    /**
+     * Withdraws the subscription to [channel], before [close]. Without it GLIDE 2.6.0, once the client is dropped, tries
+     * to subscribe again and writes an `ERROR` to standard output.
+     *
+     * GLIDE is told once to stop wanting the channel; then, with Valkey answering, this waits until GLIDE says it is not
+     * subscribed any more. GLIDE's blocking `unsubscribe` is not used: a user without the `UNSUBSCRIBE` permission (which
+     * the library does not require) would get an `ERROR` line per attempt. It takes no turn and does not wait in line,
+     * blocks for about [UNSUBSCRIBE_WAIT_MILLIS] at most and never throws: what it could not do is logged at `DEBUG`.
+     */
+    fun unsubscribe(channel: String) {
+        val current = client ?: return
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(UNSUBSCRIBE_WAIT_MILLIS)
+
+        fun <T> CompletableFuture<T>.within(): T = get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
+        try {
+            current.unsubscribeLazy(setOf(channel)).within()
+            if (limiter.gate.isDown) return
+            while (channel in subscribedChannels(current).within()) {
+                if (deadline - System.nanoTime() <= TimeUnit.MILLISECONDS.toNanos(2 * UNSUBSCRIBE_POLL_MILLIS)) {
+                    logger.log(
+                        System.Logger.Level.DEBUG,
+                        "Valkey did not confirm the unsubscription within $UNSUBSCRIBE_WAIT_MILLIS ms: closing all the same",
+                    )
+                    return
+                }
+                Thread.sleep(UNSUBSCRIBE_POLL_MILLIS)
+            }
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (failure: Exception) {
+            // Its message could hold the channel; closing goes on either way.
+            logger.log(System.Logger.Level.DEBUG, "Unsubscribing before closing failed: ${failure.javaClass.simpleName}")
+        }
+    }
+
+    /** The channels that GLIDE says it is subscribed to. It asks GLIDE's core, not Valkey. */
+    private fun subscribedChannels(current: BaseClient): CompletableFuture<List<String>> =
+        when (current) {
+            is GlideClusterClient -> current.subscriptions.thenApply { it.actualSubscriptions.values.flatten() }
+            is GlideClient -> current.subscriptions.thenApply { it.actualSubscriptions.values.flatten() }
+            else -> throw IllegalStateException("unknown client")
+        }
+
     fun close() {
         closed = true
         limiter.close()
@@ -125,10 +188,13 @@ internal class GlideConnection internal constructor(
     }
 
     companion object {
+        private const val UNSUBSCRIBE_WAIT_MILLIS = 500L
+        private const val UNSUBSCRIBE_POLL_MILLIS = 5L
+
         /**
          * Opens the connection of an instance and checks that Valkey answers: `PING`, and in `tiered` ([receiver]) the
          * subscription to [channel] too. Returns the connection and, when Valkey did not answer, the failure to start
-         * the outage mode with (PLAN §2 "Arranque").
+         * the outage mode with (PLAN §2 "Startup").
          *
          * @throws L2StoreException when Valkey refused the connection (a password or a permission) or, in cluster,
          * when a seed answers but the client cannot connect (for example, a wrong TLS setting).
@@ -146,7 +212,7 @@ internal class GlideConnection internal constructor(
                 } else {
                     GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver)
                 }
-            val connection = GlideConnection(config, receiver, seeds, client)
+            val connection = GlideConnection(config, receiver, seeds, client, logger = logger)
             val store = GlideL2Store(connection)
             val bus = channel?.let { GlideInvalidationBus(connection, it) }
             if (client == null) return Opened(store, bus, L2StoreException("ConnectException", unavailable = true))
@@ -270,11 +336,23 @@ internal class GlideL2Store internal constructor(
                     .inflightRequestsLimit(RequestLimiter.GLIDE_LIMIT)
                     .credentials(credentials)
                     .lazyConnect(true)
-                    .apply {
+                    // By default GLIDE gives up a connection attempt after 2 s and reports it as a refusal. Above
+                    // requestTimeout, a server that accepts and does not answer ends in a TimeoutException, as it should.
+                    .advancedConfiguration(
+                        AdvancedGlideClientConfiguration
+                            .builder()
+                            .connectionTimeout(connectionTimeoutMillis(config))
+                            .build(),
+                    ).apply {
                         onMessage?.let { subscriptionConfiguration(StandaloneSubscriptionConfiguration.builder().callback(it).build()) }
                     }.build()
             }
         }
+
+        private fun connectionTimeoutMillis(config: ValkeyConfig): Int =
+            (config.requestTimeoutMillis.toLong() + CONNECTION_MARGIN_MILLIS).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
+        private const val CONNECTION_MARGIN_MILLIS = 1_000L
 
         /**
          * A store whose Valkey answered, for the tests against a real server: unlike `remote`, it throws when Valkey

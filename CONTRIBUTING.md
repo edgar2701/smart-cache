@@ -4,7 +4,7 @@ Thank you for your interest in smart-cache. This document explains how to propos
 
 ## Before you start
 
-- Read [PLAN.md](PLAN.md). It is the only plan: scope, contract, decisions and the nine tasks that commit messages cite as `[Task N]`.
+- Read [PLAN.md](PLAN.md). It is the only plan: scope, contract, decisions and the tasks (sections 5 and 7) that commit messages cite as `[Task N]`.
 - For a bug or a feature idea, open an issue with the matching template first. A new idea is noted in an issue; it does not enter the plan by itself.
 - Report security problems privately, as described in [SECURITY.md](SECURITY.md). Do not open a public issue for them.
 
@@ -62,7 +62,7 @@ The `DCO` check, run by the DCO2 app, is a required status check on `main`: a pu
 4. Open a pull request against `develop`. The pull request template lists the criteria of PLAN.md section 5; complete every item.
 5. Wait for the `ci` check to pass. Maintainers merge with squash merge, and the final commit message keeps the `Signed-off-by` trailer.
 
-`main` does not receive merges during development.
+`main` does not receive merges during development. At release time it receives a single pull request, merged with squash, from a release branch that starts at `main` and carries the exact content of `develop`. The steps are in [docs/publishing.md](docs/publishing.md).
 
 ## Local checks
 

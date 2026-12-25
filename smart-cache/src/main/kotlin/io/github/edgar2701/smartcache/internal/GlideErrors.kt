@@ -30,7 +30,9 @@ import kotlin.coroutines.cancellation.CancellationException
 
 /*
  * How GLIDE 2.6.0 fails, measured against Valkey 9.2.1 (PLAN §2 and §3.2):
- * - standalone, server down: TimeoutException, at runtime and at the first command of a lazy client;
+ * - standalone, server down: TimeoutException, at runtime and at the first command of a lazy client; but a lazy client
+ *   whose connection fails gives a RequestException when GLIDE gives up before `requestTimeout`, so `PING` and
+ *   `SUBSCRIBE` also use the TCP check ([GlideConnection.noAnswerWithoutSeed]);
  * - a refused password, NOAUTH, a missing ACL permission, WRONGTYPE: RequestException;
  * - cluster, every node down (and right after one stops): RequestException ("connection in recovery"), the same type as
  *   a refused order. Only a TCP check of the seeds ([SeedCheck]) tells them apart; the message is never read.
@@ -102,7 +104,7 @@ internal suspend fun <T> awaitGlide(
     }
 
 /**
- * The TCP check of the seeds of a cluster: whether any address of the configured host answers on its port. Callers
+ * The TCP check of the seeds (of a cluster, or the one server of standalone): whether any address of the configured host answers on its port. Callers
  * that ask at the same time wait for the same check (one check in flight, never a storm of connections); a later call
  * checks again. A host that does not resolve counts as down.
  */

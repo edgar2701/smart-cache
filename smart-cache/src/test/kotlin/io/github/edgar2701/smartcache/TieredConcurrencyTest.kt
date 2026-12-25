@@ -17,7 +17,7 @@ import kotlin.time.Duration.Companion.minutes
 
 /**
  * Real threads: a notice that GLIDE hands over on its own thread while a load holds the lock of the mark, between
- * the check and the store in L1 (§3, `guardarEnL1`). The notice waits for the lock, then removes the stored value.
+ * the check and the store in L1 (§3, `storeInL1`). The notice waits for the lock, then removes the stored value.
  */
 class TieredConcurrencyTest {
     @Test

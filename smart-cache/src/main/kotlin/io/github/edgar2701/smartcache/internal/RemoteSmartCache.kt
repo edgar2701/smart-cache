@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.internal
 
+import io.github.edgar2701.smartcache.InvalidationFailedException
 import io.github.edgar2701.smartcache.LoadTimeoutException
 import io.github.edgar2701.smartcache.SmartCache
 import io.github.edgar2701.smartcache.SmartCacheException
@@ -33,7 +34,8 @@ import kotlin.time.Duration
  * **Valkey refuses an order** (data or permissions, not [L2StoreException.unavailable]): it is a failure of that
  * operation and of nothing else. A load logs it and goes on with the source; it keeps the loaded value in L1 only if
  * L2 has it (a value read from L2, or a SET that wrote). `put`, `invalidate` and `write` throw [SmartCacheException]
- * after trying, and in `tiered` the notice is published all the same.
+ * after trying ([InvalidationFailedException] from a `write` whose block completed), and in `tiered` the notice is
+ * published all the same.
  *
  * Nothing that reaches a log or an exception holds a key, a value or a password: of a failure only the class name
  * is kept, and the original is never attached.
@@ -115,8 +117,19 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                 invalidateAll(encoded)?.let { if (it !== failure) failure.addSuppressed(it) }
                 throw failure
             }
-        invalidateAll(encoded)?.let { throw it }
+        invalidateAll(encoded)?.let { throw afterCompletedBlock(it) }
         return result
+    }
+
+    /**
+     * The failure of the invalidation once the block of `write` completed: a refusal of Valkey becomes an
+     * [InvalidationFailedException], with the same suppressed failures; anything else (an `Error`) stays as it is.
+     */
+    private fun afterCompletedBlock(failure: Throwable): Throwable {
+        if (failure !is SmartCacheException) return failure
+        val completed = InvalidationFailedException("The write block completed, but invalidating failed. ${failure.message}")
+        failure.suppressed.forEach(completed::addSuppressed)
+        return completed
     }
 
     override suspend fun invalidate(key: K) {
@@ -206,7 +219,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
 
     override fun hasThreadWaitingForMark(encoded: String): Boolean = marks.lockOf(encoded).hasQueuedThreads()
 
-    /** §3's "aviso recibido" for a notice of another instance: only `drop`. */
+    /** §3's "notice received" for a notice of another instance: only `drop`. */
     override fun onNotice(encoded: String) {
         drop(encoded)
     }
@@ -296,11 +309,13 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     /**
      * Invalidates every key even if one fails; returns the first failure, with the rest suppressed. Every `DEL` is
      * ordered, and every key counted for close(), before the thread of the caller is needed again: none waits for the
-     * answer of another. If the caller was cancelled, nobody waits for the failures: each one is also logged.
+     * answer of another. If nobody waits for the failures, each one is also logged: here when the caller was cancelled,
+     * or, for the future of Java, by whoever finds that the future refuses the outcome ([OrderHandover]).
      */
     private suspend fun invalidateAll(encoded: List<String>): Throwable? {
         // Read here: inside NonCancellable the job is always active, so `apart` does not see the cancellation either.
         val caller = currentCoroutineContext()[Job]
+        val handover = currentCoroutineContext()[OrderHandover]
         // Caller's dispatcher kept: invalidation completes and `write` returns its result; a new dispatcher would not.
         return withContext(NonCancellable) {
             encoded.forEach { outage.count(name, it) }
@@ -314,12 +329,21 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                         }.awaitAll()
                 }
             var failure: Throwable? = null
-            val abandoned = caller?.isActive == false
-            for (error in failures.filterNotNull()) {
-                if (abandoned) {
+            val errors = failures.filterNotNull()
+
+            fun report() {
+                for (error in errors) {
                     val refusal = error as? SmartCacheException
                     outage.reportAbandoned(error.takeIf { refusal == null }, refusal)
                 }
+            }
+            // It replaces what each order left there: one line per failed key, and no more.
+            if (handover != null) {
+                handover.unclaimed = ::report
+            } else if (caller?.isActive == false) {
+                report()
+            }
+            for (error in errors) {
                 val first = failure
                 if (first == null) {
                     failure = error
@@ -327,6 +351,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                     first.addSuppressed(error)
                 }
             }
+            checkpoints.afterInvalidation()
             failure
         }
     }
@@ -442,7 +467,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     }
 
     /**
-     * §3's `guardarEnL1(mark)`, with the lifetime [ttl] (`localTtl`, or `outageTtl` during an outage). Checking the mark and storing are one step under the lock of the mark,
+     * §3's `storeInL1(mark)`, with the lifetime [ttl] (`localTtl`, or `outageTtl` during an outage). Checking the mark and storing are one step under the lock of the mark,
      * which `drop` takes too, so a notice that arrives while the value is stored waits and then removes it: the second
      * check of the algorithm is not needed.
      */

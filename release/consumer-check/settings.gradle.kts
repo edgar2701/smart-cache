@@ -54,10 +54,12 @@ dependencyResolutionManagement {
         }
         mavenCentral()
     }
-    // The versions of the build of the library, which are the ones its README asks for.
+    // The versions of the build of the library, which are the ones its README asks for; consumer.kotlin replaces the one of
+    // Kotlin, to use the library with an older compiler.
     versionCatalogs {
         create("libs") {
             from(files("../../gradle/libs.versions.toml"))
+            providers.gradleProperty("consumer.kotlin").orNull?.let { version("kotlin", it) }
         }
     }
 }

@@ -347,7 +347,7 @@ class OrderDeliveryTest {
         }
 
     @Test
-    fun `a notice that fails after close is not reported as a change that was not sent`() =
+    fun `a notice that fails after close is reported as a lost notice, not as a change that was not sent`() =
         runTest {
             val env = Env(this)
             env.users.write(1) {
@@ -356,7 +356,24 @@ class OrderDeliveryTest {
             }
 
             assertEquals(1, env.l2.deletes("app:users:1"))
-            assertEquals(emptyList<String>(), env.warnings)
+            // close() had already counted: without this line the lost notice would leave no trace.
+            val warning = env.warnings.single()
+            assertTrue("notice" in warning, warning)
+            assertFalse("was not sent" in warning, warning)
+        }
+
+    @Test
+    fun `notices that fail after close are logged once`() =
+        runTest {
+            val env = Env(this)
+            env.users.write(1) {
+                env.users.write(2) {
+                    env.caches.close()
+                    env.hub.publishFailure = InMemoryL2Store.unavailable()
+                }
+            }
+
+            assertEquals(1, env.warnings.count { "notice" in it }, env.warnings.toString())
         }
 
     /** A read without answer, which starts the outage mode while the probe keeps failing. */

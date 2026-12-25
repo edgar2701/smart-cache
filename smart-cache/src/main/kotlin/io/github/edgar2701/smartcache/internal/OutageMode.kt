@@ -13,6 +13,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -26,6 +28,18 @@ internal object OutageLimits {
 
     /** The most pending keys an instance keeps (§3.2). */
     const val PENDING_LIMIT = 100_000
+}
+
+/**
+ * In the context of an `invalidate`, `put` or `write` whose caller learns the outcome from something that can refuse it,
+ * the future of Java: it can be cancelled or completed from outside at any moment until the outcome is handed over, so
+ * nothing before that can decide whether to log a failure. [OutageMode.apart], and after it the invalidation of `write`,
+ * leave that in [unclaimed], for whoever finds the outcome refused.
+ */
+internal class OrderHandover : AbstractCoroutineContextElement(Key) {
+    var unclaimed: (() -> Unit)? = null
+
+    companion object Key : CoroutineContext.Key<OrderHandover>
 }
 
 /** How often `close()` looks whether what was under way reached Valkey. */
@@ -92,6 +106,9 @@ internal class OutageMode(
     /** Set at the end of [close], and whether its warning, or the one of a later change, was logged; guarded by [lock]. */
     private var closed = false
     private var warned = false
+
+    /** Whether the line of a notice lost after [close] was logged; guarded by [lock]. */
+    private var noticeLossLogged = false
 
     /** Where the orders run, so that cancelling a caller does not cancel what it already ordered ([apart]). */
     private val orders = CoroutineScope(SupervisorJob())
@@ -173,15 +190,34 @@ internal class OutageMode(
                     uncount(cache, encoded)
                 }
             }
+        val handover = currentCoroutineContext()[OrderHandover]
         try {
             order.await()
         } catch (cancelled: CancellationException) {
             if (!currentCoroutineContext().isActive) order.invokeOnCompletion { reportAbandoned(it, result) }
             throw cancelled
+        } catch (failure: Throwable) {
+            handOver(handover) { reportAbandoned(failure, null) }
+            throw failure
         }
-        // An order that was already over does not suspend `await`, which then does not see the cancellation.
-        if (!currentCoroutineContext().isActive) reportAbandoned(null, result)
+        handOver(handover) { reportAbandoned(null, result) }
+        checkpoints.afterOrder(encoded)
         return result
+    }
+
+    /**
+     * Leaves [report] to whoever hands the outcome to the caller ([OrderHandover]), or else runs it now if the caller is
+     * cancelled: an order that was already over does not suspend `await`, which then does not see the cancellation.
+     */
+    private suspend fun handOver(
+        handover: OrderHandover?,
+        report: () -> Unit,
+    ) {
+        if (handover != null) {
+            handover.unclaimed = report
+        } else if (!currentCoroutineContext().isActive) {
+            report()
+        }
     }
 
     /** Logs the failure of an order that nobody waits for: [thrown], or else [failure]; a cancellation is not one. */
@@ -326,12 +362,21 @@ internal class OutageMode(
         key: Pending,
         unsent: Boolean = true,
     ) {
-        if (unsent && closed && !warned) {
-            warned = true
-            logger.log(
-                System.Logger.Level.WARNING,
-                "A change made after close() was not sent to Valkey, which can keep the old value until ttl",
-            )
+        if (closed && !warned) {
+            if (unsent) {
+                warned = true
+                logger.log(
+                    System.Logger.Level.WARNING,
+                    "A change made after close() was not sent to Valkey, which can keep the old value until ttl",
+                )
+            } else if (!noticeLossLogged) {
+                noticeLossLogged = true
+                logger.log(
+                    System.Logger.Level.WARNING,
+                    "A notice of a change could not be published after close(): other instances can serve the old value " +
+                        "until it expires in their memory",
+                )
+            }
         }
         if (pending.size >= OutageLimits.PENDING_LIMIT && key !in pending) {
             if (!overflowLogged) {

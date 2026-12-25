@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# CI de smart-cache (AT-OS08, AT-OS09, AT-OS17). Se ejecuta en pull requests y al fusionar en develop.
-# Acciones fijadas por SHA. Ningún job usa secretos ni runners propios; cada job declara sus permisos.
+# CI of smart-cache (AT-OS08, AT-OS09, AT-OS17). It runs on pull requests and on merge into develop.
+# Actions pinned by SHA. No job uses secrets or runners of its own; each job declares its permissions.
 name: ci
 on:
   pull_request:
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # JDK de la matriz: solo para ejecutar las pruebas (-PtestJdk). Va antes que el JDK 21 para que Gradle corra con 21.
+      # Matrix JDK: only to run the tests (-PtestJdk). It comes before JDK 21 so that Gradle runs with 21.
       - id: jdk-test
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -54,16 +54,22 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      # Valkey real, standalone y cluster, con el Docker del runner (imagen fijada por digest en el ayudante de pruebas).
+      # Real Valkey, standalone and cluster, with the Docker of the runner (image pinned by digest in the test helper).
       - name: valkeyTest
         run: ./gradlew valkeyTest
-      # Dos procesos que usan la librería, Valkey real y una API falsa.
+      # Two processes that use the library, a real Valkey and a fake API.
       - name: functionalTest
         run: ./gradlew functionalTest
+      # An external project uses the library published to a local repository, unsigned, compiled with the oldest
+      # Kotlin the README supports (2.2).
+      - name: external project with Kotlin 2.2
+        run: |
+          ./gradlew :smart-cache:publishAllPublicationsToReleaseStagingRepository
+          release/consumer-check/run.sh "$(sed -n 's/^smartcache.version=//p' gradle.properties)" build/release/repository 2.2.0
 
   codeql:
     name: codeql
-    # Solo en repos públicos: code scanning requiere GitHub Advanced Security en repos privados.
+    # Public repos only: code scanning requires GitHub Advanced Security on private repos.
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -84,9 +90,9 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      # El extractor de CodeQL se ejecuta dentro del compilador de Kotlin: con la memoria por defecto de Gradle, que
-      # hereda el demonio de Kotlin, la compilación termina en OutOfMemoryError.
-      - name: compilar para CodeQL
+      # The CodeQL extractor runs inside the Kotlin compiler: with the default Gradle memory, which the Kotlin daemon
+      # inherits, the compilation ends in OutOfMemoryError.
+      - name: compile for CodeQL
         run: ./gradlew classes "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
@@ -94,8 +100,8 @@ jobs:
 
   dependency-review:
     name: dependency-review
-    # Solo en pull requests de repos públicos: la acción compara la base con la cabeza, y el grafo de dependencias
-    # requiere GitHub Advanced Security en repos privados.
+    # Pull requests of public repos only: the action compares the base with the head, and the dependency graph
+    # requires GitHub Advanced Security on private repos.
     if: ${{ github.event_name == 'pull_request' && !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -118,19 +124,19 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: todos los jobs requeridos en éxito
+      - name: all required jobs succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
           PRIVATE: ${{ github.event.repository.private }}
           EVENT: ${{ github.event_name }}
-        # codeql y dependency-review pueden omitirse en repos privados; dependency-review, también fuera de pull requests
-        # (ver sus `if`).
+        # codeql and dependency-review may be skipped on private repos; dependency-review, also outside pull requests
+        # (see their `if`).
         run: |
           echo "$NEEDS" | jq -e --argjson priv "$PRIVATE" --arg event "$EVENT" '
             to_entries | all(.value.result == "success" or
               ((.key == "codeql" or .key == "dependency-review") and .value.result == "skipped" and $priv) or
               (.key == "dependency-review" and .value.result == "skipped" and $event != "pull_request"))'
-      # El historial completo: AT-OS10 revisa las identidades de `git log`.
+      # The full history: AT-OS10 reviews the identities in `git log`.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -140,10 +146,10 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      # AT-M09 compila por su cuenta las clases del módulo que lee (tarea compileModuleForBytecodeTest de build-logic).
+      # AT-M09 compiles on its own the module classes it reads (task compileModuleForBytecodeTest of build-logic).
       - name: build-logic
         run: ./gradlew -p build-logic cleanTest test
-      # Scripts de gobernanza (AT-OS17): el job ci los ejecuta y falla si alguno falla.
+      # Governance scripts (AT-OS17): the ci job runs them and fails if any of them fails.
       - name: governance scripts
         run: |
           bash scripts/check-ci-governance.sh

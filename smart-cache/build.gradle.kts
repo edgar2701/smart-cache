@@ -62,7 +62,10 @@ tasks.named<Test>("test") {
     // change that leaves the compiled classes as they were.
     inputs.file(rootProject.file("README.md")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs
-        .files(fileTree("src/test") { include("**/examples/**") })
+        .files(rootProject.fileTree("docs") { include("*.md") })
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .files(fileTree("src") { include("*Test/**/examples/**", "test/**/examples/**") })
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 

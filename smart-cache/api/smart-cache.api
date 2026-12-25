@@ -25,6 +25,10 @@ public final class io/github/edgar2701/smartcache/CacheOptionsBuilder {
 	public final synthetic fun setTtl-BwNAW2A (Lkotlin/time/Duration;)V
 }
 
+public final class io/github/edgar2701/smartcache/InvalidationFailedException : io/github/edgar2701/smartcache/SmartCacheException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
 public final class io/github/edgar2701/smartcache/LoadTimeoutException : io/github/edgar2701/smartcache/SmartCacheException {
 	public fun <init> (Ljava/lang/String;)V
 }

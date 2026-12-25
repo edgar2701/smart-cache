@@ -79,19 +79,19 @@ internal class Checkpoints(
     /** In the load, right after the source returned a value. */
     val afterSource: suspend (key: String) -> Unit = {},
     /**
-     * In `local`, in `guardarEnL1`, after the first mark check and before storing. In `remote` and `tiered`, after the
+     * In `local`, in `storeInL1`, after the first mark check and before storing. In `remote` and `tiered`, after the
      * mark check of a load and before its SET in L2.
      */
     val beforeStore: suspend (key: String) -> Unit = {},
-    /** In `tiered`, in `guardarEnL1`, after the first mark check and before the lock. */
+    /** In `tiered`, in `storeInL1`, after the first mark check and before the lock. */
     val beforeLocalStore: suspend (key: String) -> Unit = {},
     /**
-     * In `local` and `tiered`, in `guardarEnL1`, after storing and after the lock of the mark is released. In `remote`,
+     * In `local` and `tiered`, in `storeInL1`, after storing and after the lock of the mark is released. In `remote`,
      * which has no L1, after the SET of a load.
      */
     val afterStore: suspend (key: String) -> Unit = {},
     /**
-     * In `guardarEnL1`, inside the lock of the mark, after the check and before the store. Not `suspend`: nothing may
+     * In `storeInL1`, inside the lock of the mark, after the check and before the store. Not `suspend`: nothing may
      * suspend while the lock is held. A test blocks here with a latch to hold the lock from a real thread.
      */
     val insideStore: (key: String) -> Unit = {},
@@ -104,6 +104,16 @@ internal class Checkpoints(
      * noting the key as pending under the lock.
      */
     val beforeNotePending: suspend (key: String) -> Unit = {},
+    /**
+     * In `put` and `invalidate` of `remote` and `tiered`, and in `write`'s invalidation, when the order is over and its
+     * outcome is about to be handed to the caller. Not `suspend`: a test cancels the caller here.
+     */
+    val afterOrder: (key: String) -> Unit = {},
+    /**
+     * In `write` of `remote` and `tiered`, when every key was invalidated and the outcome is about to be handed to the
+     * caller. Not `suspend`: a test cancels the caller here.
+     */
+    val afterInvalidation: () -> Unit = {},
     /** In the recovery of the outage mode (§3.2), right before each step. */
     val beforeRecoveryStep: suspend (step: RecoveryStep) -> Unit = {},
 ) {

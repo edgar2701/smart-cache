@@ -4,7 +4,7 @@ package io.github.edgar2701.smartcache.internal
 /** What [io.github.edgar2701.smartcache.SmartCaches] needs from each of its caches, whatever the mode. */
 internal interface ManagedCache {
     /**
-     * A notice from another instance said that [encoded] changed (§3, "aviso recibido"): forget it here. Called on a
+     * A notice from another instance said that [encoded] changed (§3, "notice received"): forget it here. Called on a
      * thread of the Valkey client; it never suspends. Only `tiered` caches receive notices.
      */
     fun onNotice(encoded: String) = Unit

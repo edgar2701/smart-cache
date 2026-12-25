@@ -9,9 +9,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-/** PLAN §2 "Arranque": with nothing listening, `remote` and `tiered` start in outage mode, and the password is nowhere. */
+/** PLAN §2 "Startup": with nothing listening, `remote` and `tiered` start in outage mode, and the password is nowhere. */
 class RemoteConnectTest {
     private companion object {
         const val CREDENTIAL = "hunter2-secret"
@@ -51,6 +52,14 @@ class RemoteConnectTest {
     @Test
     fun `tiered starts in outage mode when nothing listens`() {
         check { SmartCaches.connectTiered(config(), "app", it) }
+    }
+
+    /** With a long timeout GLIDE gives up the connection before the request times out, with the error type of a refusal. */
+    @Test
+    fun `remote and tiered start in outage mode when nothing listens, also with a long request timeout`() {
+        val long = Duration.ofSeconds(5)
+        check { SmartCaches.connectRemote(config().withRequestTimeout(long), "app", it) }
+        check { SmartCaches.connectTiered(config().withRequestTimeout(long), "app", it) }
     }
 
     @Test
