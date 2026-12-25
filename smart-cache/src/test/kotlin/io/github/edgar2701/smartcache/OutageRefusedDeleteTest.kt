@@ -2,6 +2,9 @@
 package io.github.edgar2701.smartcache
 
 import io.github.edgar2701.smartcache.internal.Checkpoints
+import io.github.edgar2701.smartcache.internal.InvalidationBus
+import io.github.edgar2701.smartcache.internal.RecoveryStep
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -23,6 +26,7 @@ import kotlin.time.Duration.Companion.seconds
 internal enum class RefusedMode { TIERED, REMOTE, REMOTE_WITH_OUTAGE_TTL }
 
 /** §3.2, a `DEL` that Valkey refuses during the recovery (task 10.1), with test doubles and virtual time. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class OutageRefusedDeleteTest {
     private class Env {
         val l2 = InMemoryL2Store()
@@ -592,6 +596,263 @@ class OutageRefusedDeleteTest {
                 val from = env.l2.events.size
                 users.get(1)
                 assertTrue("GET app:users:1" in env.l2.events.drop(from))
+            }
+        }
+
+    // 8. Races between the retries, the recovery and the orders of the callers.
+
+    @ParameterizedTest
+    @EnumSource(RefusedMode::class)
+    internal fun `a key refused again in the same recovery is kept until the ttl after its last refusal`(mode: RefusedMode) =
+        runTest {
+            val env = Env()
+            val gate = Gate()
+            var hold = true
+            val checkpoints =
+                Checkpoints(
+                    beforeRecoveryStep = { current ->
+                        if (current == RecoveryStep.BUMP_MARKS && hold) {
+                            hold = false
+                            gate.pass()
+                        }
+                    },
+                )
+            open(env, mode, checkpoints).use { caches ->
+                val users = caches.users(env, mode, life = 1.minutes)
+                // The first refusal is at 5 s, and the recovery stays before its step 2.
+                refuseOnRecovery(env, users)
+                assertTrue(gate.reached.isCompleted, "the recovery is held")
+                assertTrue(caches.isInOutage())
+
+                step(30.seconds)
+                users.invalidate(1)
+                val dels = env.dels(1)
+                gate.release.complete(Unit)
+                runCurrent()
+                // The second refusal, and the return to normal mode, are at 35 s.
+                assertEquals(dels + 1, env.dels(1), "deleted again, and refused: ${env.l2.events}")
+                assertFalse(caches.isInOutage())
+
+                assertKeptUntilTtlAfterRefusal(env, users, firstExpiry = 30.seconds, lastExpiry = 30.seconds)
+            }
+        }
+
+    @ParameterizedTest
+    @EnumSource(RefusedMode::class)
+    internal fun `a key refused again after a new outage is kept until the ttl after its last refusal`(mode: RefusedMode) =
+        runTest {
+            val env = Env()
+            open(env, mode).use { caches ->
+                val users = caches.users(env, mode, life = 1.minutes)
+                // The first refusal is at 5 s.
+                refuseOnRecovery(env, users)
+                step(30.seconds)
+                env.l2.goDown()
+                users.get(2)
+                assertTrue(caches.isInOutage())
+                env.l2.recover()
+                // The second one is at 40 s.
+                step(5.seconds)
+                assertFalse(caches.isInOutage())
+
+                assertKeptUntilTtlAfterRefusal(env, users, firstExpiry = 25.seconds, lastExpiry = 35.seconds)
+            }
+        }
+
+    /**
+     * With a `ttl` of 1 minute: after [firstExpiry], when the `ttl` since the first refusal has passed, key 1 still does
+     * not read L2; after [lastExpiry] more, when the `ttl` since the last one has, it does.
+     */
+    private suspend fun TestScope.assertKeptUntilTtlAfterRefusal(
+        env: Env,
+        users: SmartCache<Long, UserDto>,
+        firstExpiry: Duration,
+        lastExpiry: Duration,
+    ) {
+        step(firstExpiry)
+        var from = env.l2.events.size
+        assertEquals(UserDto("1", "new"), users.get(1))
+        assertFalse(
+            "GET app:users:1" in env.l2.events.drop(from),
+            "the ttl since the first refusal passed, not since the last one: ${env.l2.events.drop(from)}",
+        )
+
+        step(lastExpiry)
+        from = env.l2.events.size
+        users.get(1)
+        assertTrue("GET app:users:1" in env.l2.events.drop(from), "the ttl since the last refusal passed")
+    }
+
+    @Test
+    fun `a DEL given before the refusal and finishing after it does not take the key out of the set`() =
+        runTest {
+            val env = Env()
+            val gate = Gate()
+            var hold = false
+            env.l2.afterOp = { op, _ ->
+                if (op == L2Op.DELETE && hold) {
+                    hold = false
+                    gate.pass()
+                }
+            }
+            open(env).use { caches ->
+                val users = caches.users(env)
+                users.get(1)
+                val old = env.l2.peek("app:users:1")!!
+                hold = true
+                val early = async { runCatching { users.invalidate(1) } }
+                try {
+                    runCurrent()
+                    assertTrue(gate.reached.isCompleted, "the DEL was applied and has not returned")
+                    // Another instance loads the old value again, and the outage and the refusal come after.
+                    env.l2.seed("app:users:1", old)
+                    env.version = "new"
+                    env.l2.goDown()
+                    users.invalidate(1)
+                    env.refusals = Int.MAX_VALUE
+                    env.l2.recover()
+                    step(5.seconds)
+                    assertFalse(caches.isInOutage())
+
+                    gate.release.complete(Unit)
+                    runCurrent()
+                    early.await().getOrThrow()
+
+                    val from = env.l2.events.size
+                    assertEquals(UserDto("1", "new"), users.get(1), "the old value of L2 is not served")
+                    assertFalse("GET app:users:1" in env.l2.events.drop(from), "still set apart")
+                    val dels = env.dels(1)
+                    step(5.seconds)
+                    assertEquals(dels + 1, env.dels(1), "and still retried")
+                } finally {
+                    gate.release.complete(Unit)
+                }
+            }
+        }
+
+    @Test
+    fun `an outage that starts while the notice of a retry is being published does not lose it`() =
+        runTest {
+            val env = Env()
+            val gate = Gate()
+            var hold = false
+            val real = env.hub.bus()
+            val bus =
+                object : InvalidationBus by real {
+                    override suspend fun publish(message: String) {
+                        if (hold) {
+                            hold = false
+                            gate.pass()
+                            throw InMemoryL2Store.unavailable()
+                        }
+                        real.publish(message)
+                    }
+                }
+            tieredCaches(env.l2, bus, logger = env.logger).use { caches ->
+                val users = caches.users(env)
+                refuseOnRecovery(env, users, refusals = 1)
+                hold = true
+                step(5.seconds)
+                try {
+                    assertTrue(gate.reached.isCompleted, "the notice of the retry is being published")
+                    env.l2.goDown()
+                    users.get(2)
+                    assertTrue(caches.isInOutage())
+
+                    gate.release.complete(Unit)
+                    runCurrent()
+                    assertEquals(1, caches.pendingCount(), "the key of the notice is pending")
+
+                    val published = env.hub.published.size
+                    env.l2.recover()
+                    step(5.seconds)
+                    assertFalse(caches.isInOutage())
+                    assertEquals(published + 1, env.hub.published.size, "the recovery published its notice")
+                } finally {
+                    gate.release.complete(Unit)
+                }
+            }
+        }
+
+    @Test
+    fun `a notice of a retry that gets no answer enters outage mode and the recovery publishes it`() =
+        runTest {
+            val env = Env()
+            open(env).use { caches ->
+                val users = caches.users(env)
+                refuseOnRecovery(env, users, refusals = 1)
+                env.hub.publishFailure = InMemoryL2Store.unavailable()
+
+                step(5.seconds)
+
+                assertTrue(caches.isInOutage(), env.l2.events.toString())
+                assertEquals(1, caches.pendingCount())
+                env.hub.publishFailure = null
+                val published = env.hub.published.size
+                step(5.seconds)
+                assertFalse(caches.isInOutage())
+                assertEquals(published + 1, env.hub.published.size, "the recovery published its notice")
+            }
+        }
+
+    @Test
+    fun `keys changed while a recovery holds undeleted keys share the limit of 100 000 with them`() =
+        runTest {
+            val env = Env()
+            val gate = Gate()
+            val checkpoints =
+                Checkpoints(beforeRecoveryStep = { if (it == RecoveryStep.BUMP_MARKS) gate.pass() })
+            open(env, checkpoints = checkpoints).use { caches ->
+                val users = caches.users(env)
+                // The ten DELs are refused, and the recovery stays before its step 2, still in outage mode.
+                refuseOnRecovery(env, users, keys = (1L..10L).toList())
+                assertTrue(gate.reached.isCompleted)
+                assertTrue(caches.isInOutage())
+                assertEquals(0, caches.pendingCount(), "all ten are undeleted")
+
+                for (key in 1_000L until 1_000L + 99_995L) users.invalidate(key)
+
+                assertEquals(99_990, caches.pendingCount())
+                assertEquals(1, env.warnings().count { "100000" in it }, "one overflow warning")
+            }
+        }
+
+    @Test
+    fun `a recovery that fails after a refused DEL sends that DEL again in the next one`() =
+        runTest {
+            val env = Env()
+            var refuse = false
+            var silent = false
+            env.l2.hook = { op, key ->
+                if (op == L2Op.DELETE) {
+                    if (refuse && key == "app:users:1") throw InMemoryL2Store.rejected()
+                    if (silent && key == "app:users:2") throw InMemoryL2Store.unavailable()
+                }
+            }
+            open(env).use { caches ->
+                val users = caches.users(env)
+                users.get(1)
+                users.get(2)
+                env.l2.goDown()
+                users.invalidate(1)
+                users.invalidate(2)
+                refuse = true
+                silent = true
+                env.l2.recover()
+                val dels = env.dels(1)
+
+                step(5.seconds)
+
+                assertEquals(dels + 1, env.dels(1), "refused before the recovery failed: ${env.l2.events}")
+                assertTrue(caches.isInOutage())
+                assertEquals(2, caches.pendingCount(), "the refused key is pending again")
+                refuse = false
+                silent = false
+                step(5.seconds)
+                assertFalse(caches.isInOutage())
+                assertEquals(dels + 2, env.dels(1), env.l2.events.toString())
+                assertNull(env.l2.peek("app:users:1"))
+                assertNull(env.l2.peek("app:users:2"))
             }
         }
 
