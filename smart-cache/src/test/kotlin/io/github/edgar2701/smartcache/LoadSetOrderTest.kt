@@ -2,10 +2,12 @@
 package io.github.edgar2701.smartcache
 
 import io.github.edgar2701.smartcache.internal.Checkpoints
+import io.github.edgar2701.smartcache.internal.L2Store
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -14,7 +16,9 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 private const val KEY = "app:users:1"
 
@@ -28,25 +32,46 @@ class LoadSetOrderTest {
 
     internal enum class Change { WRITE, INVALIDATE, PUT }
 
-    /** An instance over [l2] whose source of truth holds [truth]. */
+    /** When the load of the recovery test checks its mark for the last time before its `SET`. */
+    internal enum class Checked { BEFORE_THE_OUTAGE, DURING_THE_OUTAGE }
+
+    /**
+     * [inner], stopped in [gate] once a `set` is over, so its key is free, and before its caller goes on: a `put` is
+     * then between its `SET` and its second drop. The `SET` of a load ([L2Store.setLoaded]) does not stop.
+     */
+    private class HeldAfterSet(
+        private val inner: L2Store,
+        private val gate: Gate,
+    ) : L2Store by inner {
+        override suspend fun set(
+            key: String,
+            value: ByteArray,
+            ttl: Duration,
+            onlyIfAbsent: Boolean,
+        ): Boolean = inner.set(key, value, ttl, onlyIfAbsent).also { gate.pass() }
+    }
+
+    /** An instance over [l2], behind [wrap], whose source of truth holds [truth]. */
     private class Env(
         scope: TestScope,
         mode: Mode,
         checkpoints: Checkpoints = Checkpoints.NONE,
+        val l2: InMemoryL2Store = InMemoryL2Store(),
+        val hub: InMemoryBusHub = InMemoryBusHub(),
+        wrap: (L2Store) -> L2Store = { it },
     ) {
-        val l2 = InMemoryL2Store()
         val logger = CapturingLogger()
         var truth = "old"
         val caches =
             when (mode) {
                 Mode.REMOTE -> {
-                    scope.remoteCaches(LimitedL2Store(l2), checkpoints = checkpoints, logger = logger)
+                    scope.remoteCaches(wrap(LimitedL2Store(l2)), checkpoints = checkpoints, logger = logger)
                 }
 
                 Mode.TIERED -> {
                     scope.tieredCaches(
-                        LimitedL2Store(l2),
-                        InMemoryBusHub().bus(),
+                        wrap(LimitedL2Store(l2)),
+                        hub.bus(),
                         checkpoints = checkpoints,
                         logger = logger,
                     )
@@ -221,6 +246,144 @@ class LoadSetOrderTest {
                 // A change cannot be cancelled: held, it would keep a failed test from ending.
                 answer.complete(Unit)
             }
+        }
+    }
+
+    /**
+     * With unreadable bytes in L2 the load stores without `NX`. Here its mark was read after the first drop of the
+     * `put`, and its `SET` finds the key free and the mark unchanged, because the second drop has not run yet.
+     */
+    @ParameterizedTest
+    @CsvSource("REMOTE", "TIERED")
+    internal fun `a load over unreadable bytes does not overwrite a put whose SET is over but not yet its second drop`(mode: Mode) =
+        runTest {
+            val beforePutSet = Gate()
+            val afterPutSet = Gate()
+            val beforeLoadSet = Gate()
+            val env =
+                Env(
+                    this,
+                    mode,
+                    Checkpoints(beforeStore = { beforeLoadSet.pass() }),
+                    wrap = { HeldAfterSet(it, afterPutSet) },
+                )
+            env.l2.seed(KEY, byteArrayOf(0xC3.toByte(), 0x28))
+            env.truth = "source"
+            var held = false
+            env.l2.hook = { op, _ ->
+                if (op == L2Op.SET && !held) {
+                    held = true
+                    beforePutSet.pass()
+                }
+            }
+            env.caches.use {
+                try {
+                    val putting = async { env.users.put(1, UserDto("1", "put")) }
+                    beforePutSet.reached.await()
+                    val loading = async { env.users.get(1) }
+                    beforeLoadSet.reached.await()
+                    beforePutSet.release.complete(Unit)
+                    afterPutSet.reached.await()
+                    beforeLoadSet.release.complete(Unit)
+                    runCurrent()
+
+                    assertTrue(loading.isCompleted, "the get does not wait for the put")
+                    assertEquals("source", loading.await()?.name, "the load returns what it read")
+                    val stored = env.l2.peek(KEY)?.decodeToString()
+                    assertTrue(stored != null && "put" in stored, "the load overwrote the put in L2: ${env.l2.events}")
+                    assertEquals(listOf("SET $KEY"), env.writes, "only the SET of the put is sent")
+                    assertEquals(0L, env.caches.localEntryCount("users"), "L1 does not hold the loaded value")
+                    assertEquals(emptyList<String>(), env.logger.messages)
+                    env.assertNoOutage()
+
+                    afterPutSet.release.complete(Unit)
+                    putting.await()
+                    assertEquals("put", env.users.get(1)?.name, "the next get")
+                    assertEquals(emptyList<String>(), env.logger.messages)
+                    env.assertNoOutage()
+                } finally {
+                    // A put cannot be cancelled: held, it would keep a failed test from ending.
+                    beforePutSet.release.complete(Unit)
+                    beforeLoadSet.release.complete(Unit)
+                    afterPutSet.release.complete(Unit)
+                }
+            }
+        }
+
+    @ParameterizedTest
+    @CsvSource("WRITE", "INVALIDATE", "PUT")
+    internal fun `a notice that arrives after the load checked its mark stops the SET of the load`(change: Change) =
+        runTest {
+            val gate = Gate()
+            val env = Env(this, Mode.TIERED, Checkpoints(beforeStore = { gate.pass() }))
+            val other = Env(this, Mode.TIERED, l2 = env.l2, hub = env.hub)
+            env.caches.use {
+                other.caches.use {
+                    val loading = async { env.users.get(1) }
+                    gate.reached.await()
+                    env.truth = "new"
+                    other.apply(change)
+                    gate.release.complete(Unit)
+                    assertEquals("old", loading.await()?.name, "the load returns what it read")
+
+                    env.assertL2AfterTheChange(change)
+                    assertEquals(listOf(env.orderOf(change)), env.writes, "the SET of the load is not sent")
+                    assertEquals(0L, env.caches.localEntryCount("users"), "L1 keeps nothing")
+                    assertEquals("new", env.users.get(1)?.name, "the next get")
+                    env.assertNoOutage()
+                    other.assertNoOutage()
+                }
+            }
+        }
+
+    /** The recovery only marks every key and empties the memory: the key of the load was never pending. */
+    @ParameterizedTest
+    @CsvSource(
+        "REMOTE, BEFORE_THE_OUTAGE",
+        "REMOTE, DURING_THE_OUTAGE",
+        "TIERED, BEFORE_THE_OUTAGE",
+        "TIERED, DURING_THE_OUTAGE",
+    )
+    internal fun `a recovery that ends before the SET of a load stops it`(
+        mode: Mode,
+        checked: Checked,
+    ) = runTest {
+        val beforeCheck = Gate()
+        val afterCheck = Gate()
+        var loads = 0
+        val env =
+            Env(
+                this,
+                mode,
+                Checkpoints(
+                    afterSource = { if (checked == Checked.DURING_THE_OUTAGE && loads++ == 0) beforeCheck.pass() },
+                    beforeStore = { afterCheck.pass() },
+                ),
+            )
+        env.caches.use {
+            val loading = async { env.users.get(1) }
+            if (checked == Checked.BEFORE_THE_OUTAGE) afterCheck.reached.await() else beforeCheck.reached.await()
+
+            env.l2.goDown()
+            env.users.invalidate(2)
+            assertTrue(env.caches.isInOutage(), "the outage began")
+            if (checked == Checked.DURING_THE_OUTAGE) {
+                beforeCheck.release.complete(Unit)
+                afterCheck.reached.await()
+            }
+            env.l2.recover()
+            advanceTimeBy(5.seconds)
+            runCurrent()
+            env.assertNoOutage()
+
+            env.truth = "new"
+            afterCheck.release.complete(Unit)
+            assertEquals("old", loading.await()?.name, "the load returns what it read")
+
+            assertEquals(emptyList<String>(), env.writes.filter { it.endsWith(KEY) }, "the SET of the load is not sent")
+            assertNull(env.l2.peek(KEY))
+            assertEquals(0L, env.caches.localEntryCount("users"), "L1 keeps nothing")
+            assertEquals("new", env.users.get(1)?.name, "the next get")
         }
     }
 }
