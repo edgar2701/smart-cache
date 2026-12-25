@@ -608,12 +608,12 @@ Run it with the same host and TLS setting as production, and with a prefix of it
 It is always bounded, but the windows are real:
 
 - A lost notice: up to `localTtl`. Notices are really lost: about 3 s without delivery were measured during a GLIDE reconnection.
-- A load that coincides with an `invalidate` (above all from another instance) can write the previous value back to Valkey: up to `ttl` + `localTtl`.
+- A load that coincides with a change made by another instance can write the previous value back to Valkey: up to `ttl` + `localTtl`.
 - While Valkey is down, another instance can serve the previous value until it expires in its memory (`localTtl` or `outageTtl`).
 - After a change made while Valkey was down, Valkey keeps the old value until the instance that made the change recovers (about 5 s after Valkey is back), or until `ttl` if that instance restarted first.
 - After a deletion that Valkey refuses during a recovery (for example during a failover), Valkey keeps the old value until it accepts the retry, or until `ttl`. Other instances can serve it meanwhile: up to `ttl` + `localTtl`. The instance that made the change asks the source for that key instead.
 - A change made without `write` or `invalidate`: visible when the TTL expires, at most `ttl` + `localTtl`. With external APIs, `ttl` is the delay your service accepts.
-- **A `put` can be lost** if Valkey held unreadable bytes: the load that found them overwrites without condition, and if that arrives after the `put`, Valkey keeps the value the load read from the source instead, until `ttl`. Instances can then serve it from memory: up to `ttl` + `localTtl` in total.
+- **A `put` of another instance can be lost** if Valkey held unreadable bytes: the load that found them overwrites without condition, and if that arrives after the `put`, Valkey keeps the value the load read from the source instead, until `ttl`. Instances can then serve it from memory: up to `ttl` + `localTtl` in total.
 
 **If your data cannot accept these windows, this library is not the right tool for it.**
 
