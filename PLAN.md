@@ -879,6 +879,7 @@ Reviewers: the task's and `cache-consistency-reviewer`. Each point carries its t
 3. **Cluster client left open on closing** (`GlideConnection.ensureClient`). `close()` may run between the check of `closed` and the assignment of the client; also, if the probe is cancelled while the client is being created, `withContext` discards the client already created. In both cases it must be closed.
 4. **`WARNING` without limit for a permanent refusal** (the loads of `RemoteSmartCache`). At most one line per minute for each operation (read or store) and class name, with the number of those omitted. The time comes from the `Ticker` of the instance.
 5. **`connectionTimeout` below 2 s** with a `requestTimeout` of less than 1 s (`GlideL2Store.connectionTimeoutMillis`): never below 2 000 ms.
+6. **An expired load discards others of its same key** (`onTimeout` of `SingleFlight`, in `DefaultSmartCache` and `RemoteSmartCache`). When `loadTimeout` expires, every open mark of the key changes, not only that of the expired load. If a change of the key had already detached that load, a newer load or a `put` of the key under way does not store in memory (nor, the load, in L2), and the source is queried again; nothing stale is served. Only the mark of the expired load must change (found in the review of 10.3).
 
 **Done when** the commands of `CLAUDE.md` pass and the contract of §2 and §3.2 says the same as the code.
 
@@ -910,6 +911,7 @@ Only text: `redactor` and the verification of the orchestrator.
 - **§3.3:** the "about 5 s" of the recovery grow with a long `requestTimeout`. Also in the README.
 - **`CHANGELOG.md`:** in *Known issues*, the `ERROR` line of GLIDE when closing with a `SUBSCRIBE` in progress. It is not fixed: the first attempt had no effect and was withdrawn.
 - **`docs/publishing.md`:** a guide for any version, with the version and the previous tag in variables, without the state of 0.1.0. What was done once (account, keys, repository) is separated from what is repeated. `main` has the README change of PR #72 since 0.1.0, so its check `git diff --quiet v0.1.0 origin/main` stops: the guide says how to accept a difference that `develop` already has.
+- **`docs/adr/README.md`:** a note saying that the sections that the ADRs cite as "PLAN §…" are those of the previous plan (`git show 71f5797:PLAN.md`), except where they name the current one. Some numbers do not exist today (§10, §11, §14, §0.12) and others exist with another content (§3 in ADR-000). The ADRs are not rewritten.
 - **`CLAUDE.md`:** "Git" says that `develop` reaches `main` through the release branch, not through a direct PR.
 
 **Done when** `./gradlew build` and the scripts of `CLAUDE.md` pass (`ReadmeTest` compares the examples).
