@@ -17,7 +17,6 @@ import kotlinx.coroutines.future.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -227,9 +226,8 @@ class GlideErrorsTest {
             assertEquals(1, connects.get())
         }
 
-    /** A [ClusterCheck] over doubles, on the test's scheduler, that keeps its checks of the seeds and its probes. */
+    /** A [ClusterCheck] over doubles, that keeps its checks of the seeds and its probes. */
     private class Checked(
-        scope: TestScope,
         seeds: suspend () -> Boolean = { false },
         probe: suspend (key: String?) -> Unit = {},
     ) {
@@ -248,14 +246,13 @@ class GlideErrorsTest {
                     probe(key)
                 },
                 timeoutMillis = PROBE_TIMEOUT,
-                dispatcher = StandardTestDispatcher(scope.testScheduler),
             )
     }
 
     @Test
     fun `a cluster with a seed that answers is up, and no probe is made`() =
         runTest {
-            val cluster = Checked(this, seeds = { true })
+            val cluster = Checked(seeds = { true })
 
             assertTrue(cluster.check.answers(KEY))
             assertTrue(cluster.check.answers(null))
@@ -266,7 +263,7 @@ class GlideErrorsTest {
     @Test
     fun `with no seed answering, a probe of the key of the order that answers means the cluster is up`() =
         runTest {
-            val cluster = Checked(this)
+            val cluster = Checked()
 
             assertTrue(cluster.check.answers(KEY), "the probe answered")
             assertTrue(cluster.check.answers(null), "the probe of an order without a key answered")
@@ -290,7 +287,7 @@ class GlideErrorsTest {
                 )
             for ((name, failure) in failures) {
                 for (key in listOf(KEY, null)) {
-                    val cluster = Checked(this, probe = { failure() })
+                    val cluster = Checked(probe = { failure() })
 
                     val answer = runCatching { cluster.check.answers(key) }
 
@@ -305,7 +302,7 @@ class GlideErrorsTest {
     @Test
     fun `with no seed answering, a probe that does not end means the cluster is down after the timeout`() =
         runTest {
-            val cluster = Checked(this, probe = { awaitCancellation() })
+            val cluster = Checked(probe = { awaitCancellation() })
 
             assertFalse(cluster.check.answers(KEY))
             assertEquals(PROBE_TIMEOUT, currentTime)
@@ -329,7 +326,7 @@ class GlideErrorsTest {
                     dispatcher = StandardTestDispatcher(testScheduler),
                 )
             val reply = CompletableDeferred<Unit>()
-            val cluster = Checked(this, seeds = seeds::anyAnswers, probe = { reply.await() })
+            val cluster = Checked(seeds = seeds::anyAnswers, probe = { reply.await() })
             val keys = listOf("app:users:1", "app:users:2", "app:users:3", "app:users:1", null)
 
             val orders = keys.map { async { cluster.check.answers(it) } }
@@ -348,7 +345,7 @@ class GlideErrorsTest {
             for (keys in listOf(listOf(KEY, DOWN_KEY), listOf(DOWN_KEY, KEY))) {
                 val reply = CompletableDeferred<Unit>()
                 val cluster =
-                    Checked(this, probe = { key ->
+                    Checked(probe = { key ->
                         reply.await()
                         if (key == DOWN_KEY) throw RequestException("CLUSTERDOWN")
                     })
@@ -365,7 +362,7 @@ class GlideErrorsTest {
     @Test
     fun `an order does not wait for the probe of another slot that does not end`() =
         runTest {
-            val cluster = Checked(this, probe = { key -> if (key == DOWN_KEY) awaitCancellation() })
+            val cluster = Checked(probe = { key -> if (key == DOWN_KEY) awaitCancellation() })
 
             val silent = async { cluster.check.answers(DOWN_KEY) }
             runCurrent()
@@ -382,7 +379,7 @@ class GlideErrorsTest {
         runTest {
             val replies = listOf(CompletableDeferred<Unit>(), CompletableDeferred<Unit>())
             var next = 0
-            val cluster = Checked(this, probe = { replies[next++].await() })
+            val cluster = Checked(probe = { replies[next++].await() })
 
             val first = async { cluster.check.answers(KEY) }
             runCurrent()
@@ -404,7 +401,6 @@ class GlideErrorsTest {
                 val reply = CompletableDeferred<Unit>()
                 val cluster =
                     Checked(
-                        this,
                         seeds = {
                             if (!duringProbe) reply.await()
                             false
@@ -433,7 +429,7 @@ class GlideErrorsTest {
     @Test
     fun `a caller cancelled while a refused order is being probed gets its cancellation, not a classification`() =
         runTest {
-            val cluster = Checked(this, probe = { awaitCancellation() })
+            val cluster = Checked(probe = { awaitCancellation() })
             val future = CompletableFuture<String>().apply { completeExceptionally(RequestException("x")) }
             var thrown: Throwable? = null
             val job =
@@ -453,7 +449,7 @@ class GlideErrorsTest {
     @Test
     fun `in cluster a RequestException with no seed answering is a refused order when the probe answers`() =
         runTest {
-            val cluster = Checked(this)
+            val cluster = Checked()
 
             val classified = classifyGlideError(RequestException("x"), cluster = true) { cluster.check.answers(KEY) }
 
@@ -465,8 +461,8 @@ class GlideErrorsTest {
     @Test
     fun `in cluster a RequestException is unavailable when the probe fails or does not end`() =
         runTest {
-            val failing = Checked(this, probe = { throw RequestException("connection in recovery") })
-            val silent = Checked(this, probe = { awaitCancellation() })
+            val failing = Checked(probe = { throw RequestException("connection in recovery") })
+            val silent = Checked(probe = { awaitCancellation() })
 
             assertTrue(classifyGlideError(RequestException("x"), cluster = true) { failing.check.answers(KEY) }.unavailable)
             assertEquals(listOf<String?>(KEY), failing.probed)
@@ -479,7 +475,7 @@ class GlideErrorsTest {
     @Test
     fun `orders refused together are each probed on their own key, and only those of the slot that fails are unavailable`() =
         runTest {
-            val cluster = Checked(this, probe = { key -> if (key == DOWN_KEY) throw RequestException("CLUSTERDOWN") })
+            val cluster = Checked(probe = { key -> if (key == DOWN_KEY) throw RequestException("CLUSTERDOWN") })
             val keys = listOf(KEY, DOWN_KEY, KEY, DOWN_KEY)
 
             val orders =

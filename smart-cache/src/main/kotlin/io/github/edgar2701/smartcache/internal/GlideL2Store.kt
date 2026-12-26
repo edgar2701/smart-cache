@@ -59,11 +59,11 @@ internal class GlideConnection internal constructor(
     @Volatile private var closed = false
     private val creating = Mutex()
 
-    // Sends `PING` with the client itself: no turn of the limiter and no classification of its failure.
+    // The probe goes to the client itself: no turn of the limiter, no hold of a key and no classification of its failure.
     private val clusterCheck =
         ClusterCheck(
             seedsAnswer = seeds::anyAnswers,
-            probe = { _ -> checkNotNull(client as? GlideClusterClient) { "no cluster client" }.ping().await() },
+            probe = ::probeCluster,
             timeoutMillis = config.requestTimeoutMillis.toLong(),
         )
 
@@ -113,6 +113,16 @@ internal class GlideConnection internal constructor(
             // What GLIDE says of a request that `close()` cut short is not a refusal of Valkey.
             if (closed) throw L2StoreException(failure.reason, unavailable = true)
             throw failure
+        }
+    }
+
+    /** The probe of [ClusterCheck]: a `GET` in the slot of [key], whose value is ignored, or a `PING` without a key. */
+    private suspend fun probeCluster(key: String?) {
+        val current = checkNotNull(client as? GlideClusterClient) { "no cluster client" }
+        if (key == null) {
+            current.ping().await()
+        } else {
+            current.get(gs(checkNotNull(sameSlotKey(key)) { "no other key in the slot" })).await()
         }
     }
 

@@ -36,8 +36,8 @@ import kotlin.coroutines.cancellation.CancellationException
  *   `SUBSCRIBE` also use the TCP check ([GlideConnection.noAnswerWithoutSeed]);
  * - a refused password, NOAUTH, a missing ACL permission, WRONGTYPE: RequestException;
  * - cluster, every node down (and right after one stops): RequestException ("connection in recovery"), the same type as
- *   a refused order. A TCP check of the seeds ([SeedCheck]) and, when none answers, a `PING` through the client tell
- *   them apart ([ClusterCheck]); the message is never read.
+ *   a refused order. A TCP check of the seeds ([SeedCheck]) and, when none answers, a probe through the client (a `GET`
+ *   in the slot of the key, a `PING` without a key) tell them apart ([ClusterCheck]); the message is never read.
  * Only GlideL2Store, GlideInvalidationBus and this file name GLIDE classes: `local` mode never loads them (PLAN §5.1).
  */
 
@@ -105,56 +105,42 @@ internal suspend fun <T> awaitGlide(
         throw classifyGlideError(failure, cluster, clusterAnswers)
     }
 
-/** At most one [check] in flight: callers that ask at the same time wait for it; a later call checks again. */
-private class SharedCheck(
-    dispatcher: CoroutineDispatcher,
-) {
-    // Not the scope of a caller: a caller that is cancelled must not cancel the check that others wait for.
-    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-    private val inFlight = AtomicReference<Deferred<Boolean>?>()
-
-    /** Waits for the check in flight; without one, starts [check]. */
-    suspend fun await(check: suspend () -> Boolean): Boolean {
-        while (true) {
-            inFlight.get()?.let { return it.await() }
-            val started = scope.async(start = CoroutineStart.LAZY) { check() }
-            if (inFlight.compareAndSet(null, started)) {
-                started.invokeOnCompletion { inFlight.compareAndSet(started, null) }
-                started.start()
-                return started.await()
-            }
-            started.cancel()
-        }
-    }
+/**
+ * A key of the slot of [key] that is not [key], or null when none can be built. Without braces, [key] becomes the hash
+ * tag of the new one; with a valid hash tag (first `{`, first `}` after it, something between), a suffix keeps the tag.
+ */
+internal fun sameSlotKey(key: String): String? {
+    if ('{' !in key && '}' !in key) return "$key{$key}"
+    val open = key.indexOf('{')
+    val tagged = open >= 0 && key.indexOf('}', open + 1) > open + 1
+    return if (tagged) "$key:probe" else null
 }
 
-/** An auxiliary key in the slot of [key]. */
-internal fun sameSlotKey(key: String): String? = key
-
 /**
- * Whether a cluster answers: a seed by TCP or, when none does, a [probe] through the client, which knows the discovered
- * nodes, so that a stopped configured node does not look like a stopped cluster. The [probe] receives the key of the
- * order that failed, null for an order without a key; today it is a `PING` whatever the key. A [probe] that fails, or
- * that does not end within [timeoutMillis], is no answer. Callers that ask at the same time share one check, with the
- * key of whoever started it; a later call checks again. Measured with GLIDE 2.6.0 and three primaries: with one node stopped, the configured one or another, `ping()`
- * answers in milliseconds, also under `CLUSTERDOWN`; with all stopped it fails at once with RequestException.
+ * Whether a cluster answers the order that failed: a seed by TCP or, when none does, a [probe] through the client, which
+ * knows the discovered nodes, so that a stopped configured node does not look like a stopped cluster. A [probe] that
+ * throws, or does not end within [timeoutMillis], is no answer.
+ *
+ * The [probe] of an order with a key is a `GET` in its slot ([sameSlotKey]), not a `PING`: in `CLUSTERDOWN`, once
+ * `requestTimeout` is longer than about 4 s, GLIDE 2.6.0 ends keyed orders with a `RequestException` while `PING` still
+ * answers, so a deletion would count as refused and be lost. The slot is the same one because the answer of one node says
+ * nothing about another. Each order makes its own probe, in its caller's coroutine: an answer to another slot, or to
+ * an earlier order, says nothing about this one. Only the check of the seeds is shared ([SeedCheck]).
  */
 internal class ClusterCheck(
     private val seedsAnswer: suspend () -> Boolean,
     private val probe: suspend (key: String?) -> Unit,
     private val timeoutMillis: Long,
-    dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private val shared = SharedCheck(dispatcher)
-
-    /** Whether the cluster answers, asked for the order on [key] that failed. */
-    suspend fun answers(key: String?): Boolean = shared.await { seedsAnswer() || probeAnswers(key) }
+    /** Whether the cluster answers, asked for the order on [key] that failed; null for an order without a key. */
+    suspend fun answers(key: String?): Boolean = seedsAnswer() || probeAnswers(key)
 
     private suspend fun probeAnswers(key: String?): Boolean =
         try {
             withTimeoutOrNull(timeoutMillis) { probe(key) } != null
         } catch (_: Exception) {
-            // A CancellationException too: the check runs in its own scope, so it can only be that of GLIDE's future.
+            // A CancellationException is the caller's own only if its coroutine is cancelled; else it is of GLIDE's future.
+            currentCoroutineContext().ensureActive()
             false
         }
 }
@@ -169,9 +155,22 @@ internal class SeedCheck(
     private val answers: (InetSocketAddress) -> Boolean,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private val shared = SharedCheck(dispatcher)
+    // Not the scope of a caller: a caller that is cancelled must not cancel the check that others wait for.
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val inFlight = AtomicReference<Deferred<Boolean>?>()
 
-    suspend fun anyAnswers(): Boolean = shared.await { check() }
+    suspend fun anyAnswers(): Boolean {
+        while (true) {
+            inFlight.get()?.let { return it.await() }
+            val check = scope.async(start = CoroutineStart.LAZY) { check() }
+            if (inFlight.compareAndSet(null, check)) {
+                check.invokeOnCompletion { inFlight.compareAndSet(check, null) }
+                check.start()
+                return check.await()
+            }
+            check.cancel()
+        }
+    }
 
     private fun check(): Boolean {
         val targets =

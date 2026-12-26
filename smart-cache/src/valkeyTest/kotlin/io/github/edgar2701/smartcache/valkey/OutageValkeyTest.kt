@@ -300,7 +300,8 @@ class OutageValkeyTest {
                 // With three primaries each owns a third of the slots, in order: the keys reach all three.
                 val owners = keys.map { cluster.cli("cluster", "keyslot", it).toInt() * 3 / 16384 }.toSet()
                 assertEquals(setOf(0, 1, 2), owners, "keys of the three primaries")
-                // The default requestTimeout: GLIDE gives up on a stopped node before it, with a RequestException.
+                // With 5 s GLIDE gives up on a stopped node before requestTimeout, with a RequestException; with the default of
+                // 1 s it would be a TimeoutException.
                 val config = cluster.configThrough(seed).withRequestTimeout(java.time.Duration.ofSeconds(5))
                 val caches = SmartCaches.tiered(config, prefix)
                 try {
