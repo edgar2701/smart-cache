@@ -38,7 +38,7 @@ internal interface ManagedCache {
     /** Test probe: loads in flight. */
     fun loadsInFlight(): Int
 
-    /** Test probe: marks open now (§3): one per load, and per `put` that may store in memory, under way. */
+    /** Test probe: keys with an open mark held in memory now (§3). */
     fun openMarks(): Int
 
     /** Test probe: whether a thread waits for the lock of the mark of [encoded]. */

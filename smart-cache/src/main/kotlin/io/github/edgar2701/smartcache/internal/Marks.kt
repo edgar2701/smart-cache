@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.internal
 
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -9,7 +8,8 @@ import kotlin.concurrent.withLock
  * The open marks of one cache. A load, and a `put` that may store in memory, opens a [Mark] of its key before it starts
  * and closes it when it ends; it stores its result only while the mark is current. A change of the key (`drop`, `put`,
  * an expired `loadTimeout`) or the recovery from an outage (§3.2) ends that. A mark belongs to one key, so a change of
- * another key discards nothing, and only keys with an open mark take memory.
+ * another key discards nothing, and only keys with an open mark take memory. In `local` a `put` needs no mark: it
+ * changes the key and stores in one step under the lock.
  *
  * Keys share 256 locks, [withStripe], taken by whoever changes the marks of a key and by whoever stores under one:
  * checking the mark and storing are then one step, so a `put` that arrives in between is never overwritten or deleted.
@@ -23,9 +23,6 @@ internal class Marks {
         /** Written only under the lock of the key; read also without it. */
         @Volatile
         var isCurrent = true
-
-        /** Guarded by the lock of the key. */
-        var isClosed = false
     }
 
     private val locks = Array(STRIPES) { ReentrantLock() }
@@ -36,17 +33,14 @@ internal class Marks {
      */
     private val current = Array(STRIPES) { HashMap<String, MutableList<Mark>>() }
 
-    private val opened = AtomicInteger()
-
-    /** Marks opened and not closed yet, current or not. */
-    val openCount: Int get() = opened.get()
+    /** Test probe: keys with an open mark held in memory now. It takes one lock after the other, never two at once. */
+    val openCount: Int get() = (0 until STRIPES).sumOf { locks[it].withLock { current[it].size } }
 
     fun open(key: String): Mark {
         val stripe = stripeOf(key)
         return locks[stripe].withLock {
             val mark = Mark(key)
             current[stripe].getOrPut(key) { ArrayList(1) }.add(mark)
-            opened.incrementAndGet()
             mark
         }
     }
@@ -71,12 +65,9 @@ internal class Marks {
     fun close(mark: Mark) {
         val stripe = stripeOf(mark.key)
         locks[stripe].withLock {
-            if (mark.isClosed) return
-            mark.isClosed = true
             mark.isCurrent = false
             val marks = current[stripe][mark.key]
             if (marks != null && marks.remove(mark) && marks.isEmpty()) current[stripe].remove(mark.key)
-            opened.decrementAndGet()
         }
     }
 
