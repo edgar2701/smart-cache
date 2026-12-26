@@ -63,7 +63,7 @@ internal class GlideConnection internal constructor(
     private val clusterCheck =
         ClusterCheck(
             seedsAnswer = seeds::anyAnswers,
-            ping = { checkNotNull(client as? GlideClusterClient) { "no cluster client" }.ping().await() },
+            probe = { _ -> checkNotNull(client as? GlideClusterClient) { "no cluster client" }.ping().await() },
             timeoutMillis = config.requestTimeoutMillis.toLong(),
         )
 
@@ -73,12 +73,14 @@ internal class GlideConnection internal constructor(
 
     /**
      * Runs [request] on the client, in its turn ([RequestLimiter]), and classifies its failure; without a client, Valkey
-     * has not answered yet. Cancelling the caller ends its wait, not the request, which is sent all the same.
+     * has not answered yet. Cancelling the caller ends its wait, not the request, which is sent all the same. [key] is
+     * the Valkey key of the order, for the classification; [writes], the key it holds while uncompleted.
      */
     suspend fun <T> call(
+        key: String? = null,
         writes: String? = null,
         request: (BaseClient) -> CompletableFuture<T>,
-    ): T = exchange { current -> limiter.send(writes) { request(current) } }
+    ): T = exchange(key) { current -> limiter.send(writes) { request(current) } }
 
     /**
      * [call] of the `SET` of a load on the key [writes]: `null` also when it was not sent ([RequestLimiter.sendLoaded]).
@@ -87,9 +89,12 @@ internal class GlideConnection internal constructor(
         writes: String,
         isCurrent: () -> Boolean,
         request: (BaseClient) -> CompletableFuture<T?>,
-    ): T? = exchange { current -> limiter.sendLoaded(writes, isCurrent) { request(current) } }
+    ): T? = exchange(writes) { current -> limiter.sendLoaded(writes, isCurrent) { request(current) } }
 
-    private suspend fun <T> exchange(send: suspend (BaseClient) -> CompletableFuture<T>): T {
+    private suspend fun <T> exchange(
+        key: String?,
+        send: suspend (BaseClient) -> CompletableFuture<T>,
+    ): T {
         val current = client ?: throw L2StoreException("ConnectionException", unavailable = true)
         val reply =
             try {
@@ -100,10 +105,10 @@ internal class GlideConnection internal constructor(
                 throw notSent
             } catch (failure: Exception) {
                 // GLIDE can also fail before it returns a future, for example on a closed client.
-                throw classifyGlideError(failure, cluster, clusterCheck::answers)
+                throw classifyGlideError(failure, cluster) { clusterCheck.answers(key) }
             }
         return try {
-            awaitGlide(reply, cluster, clusterCheck::answers)
+            awaitGlide(reply, cluster) { clusterCheck.answers(key) }
         } catch (failure: L2StoreException) {
             // What GLIDE says of a request that `close()` cut short is not a refusal of Valkey.
             if (closed) throw L2StoreException(failure.reason, unavailable = true)
@@ -266,7 +271,7 @@ internal class GlideConnection internal constructor(
 internal class GlideL2Store internal constructor(
     internal val connection: GlideConnection,
 ) : L2Store {
-    override suspend fun get(key: String): ByteArray? = connection.call { it.get(gs(key)) }?.bytes
+    override suspend fun get(key: String): ByteArray? = connection.call(key) { it.get(gs(key)) }?.bytes
 
     override suspend fun set(
         key: String,
@@ -276,7 +281,7 @@ internal class GlideL2Store internal constructor(
     ): Boolean {
         val options = setOptions(ttl, onlyIfAbsent)
         // `SET ... NX PX` answers OK when it wrote and null when the key already held a value (§5.1).
-        return connection.call(key) { it.set(gs(key), gs(value), options) } != null
+        return connection.call(key, writes = key) { it.set(gs(key), gs(value), options) } != null
     }
 
     override suspend fun setLoaded(
@@ -301,7 +306,7 @@ internal class GlideL2Store internal constructor(
             .build()
 
     override suspend fun delete(key: String) {
-        connection.call(key) { it.del(arrayOf<GlideString>(gs(key))) }
+        connection.call(key, writes = key) { it.del(arrayOf<GlideString>(gs(key))) }
     }
 
     override fun follow(gate: OutageGate) {

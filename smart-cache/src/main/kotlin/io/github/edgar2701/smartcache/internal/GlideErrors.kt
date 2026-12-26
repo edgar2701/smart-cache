@@ -108,13 +108,13 @@ internal suspend fun <T> awaitGlide(
 /** At most one [check] in flight: callers that ask at the same time wait for it; a later call checks again. */
 private class SharedCheck(
     dispatcher: CoroutineDispatcher,
-    private val check: suspend () -> Boolean,
 ) {
     // Not the scope of a caller: a caller that is cancelled must not cancel the check that others wait for.
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val inFlight = AtomicReference<Deferred<Boolean>?>()
 
-    suspend fun await(): Boolean {
+    /** Waits for the check in flight; without one, starts [check]. */
+    suspend fun await(check: suspend () -> Boolean): Boolean {
         while (true) {
             inFlight.get()?.let { return it.await() }
             val started = scope.async(start = CoroutineStart.LAZY) { check() }
@@ -128,27 +128,31 @@ private class SharedCheck(
     }
 }
 
+/** An auxiliary key in the slot of [key]. */
+internal fun sameSlotKey(key: String): String? = key
+
 /**
- * Whether a cluster answers: a seed by TCP or, when none does, a [ping] through the client, which knows the discovered
- * nodes, so that a stopped configured node does not look like a stopped cluster. A [ping] that fails, or that does not
- * end within [timeoutMillis], is no answer. Callers that ask at the same time share one check; a later call checks
- * again. Measured with GLIDE 2.6.0 and three primaries: with one node stopped, the configured one or another, `ping()`
+ * Whether a cluster answers: a seed by TCP or, when none does, a [probe] through the client, which knows the discovered
+ * nodes, so that a stopped configured node does not look like a stopped cluster. The [probe] receives the key of the
+ * order that failed, null for an order without a key; today it is a `PING` whatever the key. A [probe] that fails, or
+ * that does not end within [timeoutMillis], is no answer. Callers that ask at the same time share one check, with the
+ * key of whoever started it; a later call checks again. Measured with GLIDE 2.6.0 and three primaries: with one node stopped, the configured one or another, `ping()`
  * answers in milliseconds, also under `CLUSTERDOWN`; with all stopped it fails at once with RequestException.
  */
 internal class ClusterCheck(
     private val seedsAnswer: suspend () -> Boolean,
-    private val ping: suspend () -> Unit,
+    private val probe: suspend (key: String?) -> Unit,
     private val timeoutMillis: Long,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private val shared = SharedCheck(dispatcher) { seedsAnswer() || pingAnswers() }
+    private val shared = SharedCheck(dispatcher)
 
-    /** Whether the cluster answers. */
-    suspend fun answers(): Boolean = shared.await()
+    /** Whether the cluster answers, asked for the order on [key] that failed. */
+    suspend fun answers(key: String?): Boolean = shared.await { seedsAnswer() || probeAnswers(key) }
 
-    private suspend fun pingAnswers(): Boolean =
+    private suspend fun probeAnswers(key: String?): Boolean =
         try {
-            withTimeoutOrNull(timeoutMillis) { ping() } != null
+            withTimeoutOrNull(timeoutMillis) { probe(key) } != null
         } catch (_: Exception) {
             // A CancellationException too: the check runs in its own scope, so it can only be that of GLIDE's future.
             false
@@ -165,9 +169,9 @@ internal class SeedCheck(
     private val answers: (InetSocketAddress) -> Boolean,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private val shared = SharedCheck(dispatcher) { check() }
+    private val shared = SharedCheck(dispatcher)
 
-    suspend fun anyAnswers(): Boolean = shared.await()
+    suspend fun anyAnswers(): Boolean = shared.await { check() }
 
     private fun check(): Boolean {
         val targets =

@@ -1,21 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.valkey
 
+import glide.api.models.exceptions.RequestException
 import io.github.edgar2701.smartcache.SmartCache
 import io.github.edgar2701.smartcache.SmartCacheException
 import io.github.edgar2701.smartcache.SmartCaches
 import io.github.edgar2701.smartcache.ValkeyConfig
 import io.github.edgar2701.smartcache.internal.CacheRuntime
+import io.github.edgar2701.smartcache.internal.GlideConnection
 import io.github.edgar2701.smartcache.internal.GlideL2Store
+import io.github.edgar2701.smartcache.internal.L2StoreException
+import io.github.edgar2701.smartcache.internal.SeedCheck
+import io.github.edgar2701.smartcache.internal.sameSlotKey
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.net.InetSocketAddress
 import java.util.ResourceBundle
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.minutes
@@ -277,6 +285,86 @@ class OutageValkeyTest {
                 } finally {
                     caches.close()
                 }
+            }
+        }
+    }
+
+    @Test
+    fun `with the configured node stopped and still owning its slots, invalidations are left pending, not refused`() {
+        ClusterValkey.start().use { cluster ->
+            SeedForwarder(cluster.port).use { seed ->
+                val (configured, live) = cluster.nodePorts
+                val prefix = prefix()
+                val ids = (0 until 12).map { "k$it" }
+                val keys = ids.map { "$prefix:items:$it" }
+                // With three primaries each owns a third of the slots, in order: the keys reach all three.
+                val owners = keys.map { cluster.cli("cluster", "keyslot", it).toInt() * 3 / 16384 }.toSet()
+                assertEquals(setOf(0, 1, 2), owners, "keys of the three primaries")
+                // The default requestTimeout: GLIDE gives up on a stopped node before it, with a RequestException.
+                val config = cluster.configThrough(seed).withRequestTimeout(java.time.Duration.ofSeconds(5))
+                val caches = SmartCaches.tiered(config, prefix)
+                try {
+                    val items = caches.items(AtomicInteger())
+                    keys.forEach { assertEquals("OK", cluster.cliOnNode(configured, "-c", "SET", it, "old", "PX", "300000")) }
+
+                    cluster.stopNode(configured)
+                    seed.close()
+                    seed.assertRefused()
+                    awaitCondition("a live node reports the cluster down", timeout = 60.seconds) {
+                        "cluster_state:fail" in cluster.cliOnNode(live, "cluster", "info")
+                    }
+
+                    runBlocking { ids.forEach { items.invalidate(it) } }
+                    assertTrue(caches.isInOutage(), "a DEL of a cluster that is down is not a refusal")
+                    assertEquals(ids.size, caches.pendingCount(), "every key is pending")
+
+                    // The seed stays closed: the client exists and reaches the nodes it discovered.
+                    cluster.startNode(configured)
+                    awaitRecovered(caches)
+                    assertEquals(0, caches.pendingCount())
+                    // A DEL of the recovery can still be refused while the node comes back: it is then retried (§3.2).
+                    keys.forEach {
+                        awaitCondition("the old value of $it is gone") { cluster.cliOnNode(live, "-c", "EXISTS", it) == "0" }
+                    }
+                } finally {
+                    caches.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `the auxiliary key of a key is another key of the same slot of the cluster`() {
+        ClusterValkey.start().use { cluster ->
+            for (key in listOf("app:users:1", "app:items:k7", "app:users:{42}", "app:{tenant}:users:1", "app:users:a b")) {
+                val auxiliary = checkNotNull(sameSlotKey(key))
+                assertNotEquals(key, auxiliary)
+                assertEquals(cluster.cli("cluster", "keyslot", key), cluster.cli("cluster", "keyslot", auxiliary), key)
+            }
+        }
+    }
+
+    @Test
+    fun `with no seed answering, a refused order is probed on its own slot through the client`() {
+        ClusterValkey.start().use { cluster ->
+            val config = cluster.config()
+            // A check of the seeds that finds none, over a healthy cluster: only the probe through the client decides.
+            val noSeed = SeedCheck(addresses = { listOf(InetSocketAddress("127.0.0.1", cluster.port)) }, answers = { false })
+            val client = GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, null)
+            val connection = GlideConnection(config, null, noSeed, client)
+            try {
+                fun refusedOrderOn(key: String?): Boolean {
+                    val refused = CompletableFuture<String>().apply { completeExceptionally(RequestException("x")) }
+                    val failure = assertThrows<L2StoreException> { runBlocking { connection.call<String>(key) { refused } } }
+                    return failure.unavailable
+                }
+
+                assertFalse(refusedOrderOn("app:users:1"), "its slot answers")
+                assertFalse(refusedOrderOn("app:users:{42}"), "its slot answers")
+                assertFalse(refusedOrderOn(null), "the PING answers")
+                assertTrue(refusedOrderOn("app:users:{"), "no key of its slot can be asked for")
+            } finally {
+                connection.close()
             }
         }
     }
