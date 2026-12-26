@@ -163,22 +163,22 @@ public class CacheOptions {                                      // immutable, j
 
 Key in Valkey: `prefix:cache:key`, without braces (here `{prefix}`, `{cache}` and `{key}` are placeholders; without braces there are no cluster *hash tags*). Channel: `prefix:inv`. UTF-8 message: `originId \n cache \n key`. The value carries no header of its own.
 
-`marks` are 256 counters per cache; each key falls into one. `drop(key)` increments its counter, removes the load in flight and deletes the L1 entry, in that order.
+A **mark** belongs to one key. Each load, and each `put` that may store in memory, opens its own when it starts and closes it when it ends, however it ends. `drop(key)` changes all the open marks of that key, removes the load in flight and deletes the L1 entry, in that order. A changed or closed mark never becomes valid again. Only keys with an open mark take memory. Each cache has 256 locks shared by its keys: checking a mark and storing are one step under the lock of the key, and sharing a lock only makes a thread wait.
 
 ```
 get(key):
   if it is in L1 → return
   a single load per key and instance; the other callers wait for the same result:
-    mark = marks[key]
+    mark = open a mark of key
     read L2 → if there is a readable value: storeInL1(mark) and return
     value = source(key) with loadTimeout;  null → return null
-    if marks[key] changed → return value without storing
-    SET in L2 with NX (without NX if what was there was unreadable), unless the key has an uncompleted write or marks[key] changed before sending it
+    if the mark changed → return value without storing
+    SET in L2 with NX (without NX if what was there was unreadable), unless the key has an uncompleted write or the mark changed before sending it
       (without NX, also unless a change of the key by this instance is not over yet)
     if it was not sent or NX found another value → return value without storing in L1
     storeInL1(mark) and return value
 
-storeInL1(mark): if marks[key] changed, do not store; store; if it changed meanwhile, delete
+storeInL1(mark): if the mark changed, do not store; store; if it changed meanwhile, delete
 
 put(key, value):    drop(key); SET in L2; always: drop(key) and publish notice
 invalidate(key):    drop(key); DEL in L2; always: drop(key) and publish notice
@@ -186,7 +186,7 @@ write(key, block):  run block; always, even if it fails or is cancelled: invalid
 notice received:    if originId is one's own, ignore; if not, drop(key)
 ```
 
-- `local`: without L2 or notices; `put` stores directly in L1. Since `put` writes to L1, checking the mark and storing in L1 (`storeInL1`) is a single step under the lock of that mark, like `drop` and `put`: the second check of `storeInL1` would delete the value of a concurrent `put`.
+- `local`: without L2 or notices; `put` stores directly in L1. Since `put` writes to L1, checking the mark and storing in L1 (`storeInL1`) is a single step under the lock of the key, like `drop` and `put`: the second check of `storeInL1` would delete the value of a concurrent `put`.
 - `remote`: without L1 or notices; the single load per key is kept.
 - `put` in `tiered` does not write to L1: the next read brings the value from L2. It prevents two simultaneous `put`s from leaving the loser in L1.
 - The load runs in its own *scope*: cancelling a waiter does not cancel it.
@@ -218,7 +218,7 @@ The error is classified by its type in GLIDE, never by its message. `TimeoutExce
 
 **A single uncompleted write per key.** Since GLIDE does not keep order (§5.1), it is not handed a `SET` or `DEL` of a Valkey key while another one for the same key is still uncompleted, those of the recovery included. The one that waits takes no turn and does not delay other keys, does not depend on the caller's thread and counts for `close()`; on leaving the wait it looks at the outage mode again, and in it it is not sent: the key is left pending. The `SET` of a load, with or without `NX`, takes the key too, so a change of this instance that arrives meanwhile is applied after it. But it does not wait for the key: if there is an uncompleted write of it, the `SET` is not sent, and neither is it if the mark changed by the time its turn comes or, over unreadable bytes (without `NX`), if a change of the key by this instance is not over yet. In all these cases the `get` returns the loaded value and stores it nowhere; it is not a failure, and it is not logged. The cost: writes of one same key go one at a time, each a round trip, and if they are sustained faster than one per trip the wait grows without limit; the other keys do not wait. Measured with Valkey healthy and local: 20 000 `invalidate` of one key at once take between 11.3 and 12.6 s (between 0.7 and 1.3 s without the holding).
 
-**An order given is not cancelled.** From the moment `put`, `invalidate` or `write` request their `DEL`, `SET` or notice, it is sent even if the caller is cancelled (`withTimeout`, `cancel` of a Java future). In the Java facade, cancelling the future of `put` or `invalidate`, also before the operation has started, does not stop it: it runs on a library thread. In `put` and `invalidate`, the caller receives its `CancellationException` at once; what follows (deleting from memory, notifying, noting the key as pending if there is no answer) happens when the order ends. An order that fails when whoever asked for it no longer waits is logged with a `WARNING` with the class names. A `put` whose `SET` gets no answer, cancelled or not, only leaves its value in L1 if nobody changed the mark of its key meanwhile; since each mark groups several keys (256 per cache), a change of another key of the same group also prevents it. A notice that does not go out because the instance enters outage mode leaves its key pending, without a log line per key.
+**An order given is not cancelled.** From the moment `put`, `invalidate` or `write` request their `DEL`, `SET` or notice, it is sent even if the caller is cancelled (`withTimeout`, `cancel` of a Java future). In the Java facade, cancelling the future of `put` or `invalidate`, also before the operation has started, does not stop it: it runs on a library thread. In `put` and `invalidate`, the caller receives its `CancellationException` at once; what follows (deleting from memory, notifying, noting the key as pending if there is no answer) happens when the order ends. An order that fails when whoever asked for it no longer waits is logged with a `WARNING` with the class names. A `put` whose `SET` gets no answer, cancelled or not, only leaves its value in L1 if nobody else changed its key meanwhile. Storing the value of a `put` in L1, in this case or during an outage, is also a change of the key: a load that started during the `put` does not store over it. A notice that does not go out because the instance enters outage mode leaves its key pending, without a log line per key.
 
 **`close()` in `tiered`.** Before closing the client it removes the subscription (`unsubscribeLazy`, without a turn in the limiter) and, if not in outage mode, waits at most 0.5 s for GLIDE to say it is no longer subscribed. Without that, GLIDE 2.6.0 tries to resubscribe with the client already destroyed and writes an `ERROR` to standard output on each close. It does not use the blocking `unsubscribe`: without the `UNSUBSCRIBE` permission it would write one line per retry. If the deadline runs out without confirmation, a `DEBUG` line is left.
 
@@ -235,7 +235,7 @@ What was already in L1 keeps its `localTtl`. While the outage lasts there are no
 **Recovery**, in this order:
 
 1. Delete the pending keys from L2 and publish their notices. They are deleted, not rewritten: another instance may have changed the datum afterwards, and the next read brings the good value from the source.
-2. Increment all the `marks`, each under the lock of its mark, and then empty the memory, so that a load started during the outage stores nothing.
+2. Change all the open marks, each under the lock of its key, and then empty the memory, so that a load started during the outage stores nothing.
 3. Return to normal mode, only if no new pending keys have come in; if there are any, repeat from 1. Checking that none remain and changing mode is a single operation under the same lock used by whoever notes them. If something fails, it stays in outage mode and the pending ones are kept.
 
 If the instance started down, in `tiered` it subscribes at recovery, after the `PING` and before step 1. If the subscription fails, it stays down. In a cluster started down, the client is created at recovery, when a seed replies. In step 1, if Valkey does not answer, it stops and the remaining keys go back to pending. If it refuses the notice of a key, it is logged and nothing else: `localTtl` bounds it. If it refuses the `DEL`, the key is left undeleted and the recovery goes on.
@@ -834,9 +834,10 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 
 **Detail**
 - Each load, and each `put` that may store in memory, opens a mark of its key when it starts and closes it when it ends, also if it fails or is cancelled. `drop(key)` changes only the open marks of that key; the recovery and `loadTimeout` do what they do today, over the open marks.
-- Only keys with an open mark take memory. A mark of a load whose source is still blocked after `loadTimeout` stays until the source returns, like its coroutine.
+- Only keys with an open mark take memory. A mark leaves memory as soon as it changes or is closed, so that of a load whose source is still blocked after `loadTimeout` does not stay.
+- A closed mark counts as changed: a `SET` of a load still waiting for its turn may look at it after the load was cancelled.
 - The 256 locks stay: sharing a lock only makes a thread wait an instant; it discards nothing. Checking the mark and storing are still one step under that lock.
-- In a `put` during an outage (`RemoteSmartCache.putDuringOutage`), a load that starts between its `drop` and its store shares its mark, and may replace the value of the `put` in memory by the one it reads from the source, up to `outageTtl` (found and reproduced in the review of 10.2). After noting the key as pending, the `put` changes the mark again and stores only if nobody else had changed it (`dropAgain`). It carries its test.
+- In a `put` during an outage (`RemoteSmartCache.putDuringOutage`), a load that starts between its `drop` and its store may replace the value of the `put` in memory by the one it reads from the source, up to `outageTtl` (found and reproduced in the review of 10.2). The store of the `put` is a change of the key in the same step under the lock: if nobody else changed the key since the `put` started, it changes the marks of the loads under way and stores; if somebody did, it stores nothing. The same goes for a `put` whose `SET` gets no answer. A second `drop` before the store is not enough: a load can still start between both.
 - A load opens its mark before reading L2 or querying the source, as today. A mark opened during the recovery, before the return to normal mode, must not let a value of the outage be stored in normal mode (see 10.5, point 1).
 
 **Contract:** in §3, the paragraph and the pseudocode of `marks`; in §3.2, the sentence of the `put` prevented by another key of its group, which is no longer true, and step 2 of the recovery.
@@ -844,7 +845,8 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 **Tests**
 - In the three modes: with two keys that today share a group (the audit used `a` and `b42`), invalidating one during the load of the other does not prevent storing it, and the source is queried once.
 - Changing the key itself still discards its load. The existing tests of `drop`, `put`, recovery and `loadTimeout` pass without relaxing them.
-- After 10 000 loads that end well, fail, expire or are cancelled, no mark stays open.
+- After 10 000 loads that end well, fail, expire or are cancelled, no key stays in the memory of the marks.
+- A load that starts while a `put` is under way during an outage, or whose `SET` gets no answer, does not replace the value of the `put` in memory.
 
 **Done when** the commands of `CLAUDE.md` pass. Reviewers: the task's and `cache-consistency-reviewer`.
 
@@ -877,6 +879,7 @@ Reviewers: the task's and `cache-consistency-reviewer`. Each point carries its t
 3. **Cluster client left open on closing** (`GlideConnection.ensureClient`). `close()` may run between the check of `closed` and the assignment of the client; also, if the probe is cancelled while the client is being created, `withContext` discards the client already created. In both cases it must be closed.
 4. **`WARNING` without limit for a permanent refusal** (the loads of `RemoteSmartCache`). At most one line per minute for each operation (read or store) and class name, with the number of those omitted. The time comes from the `Ticker` of the instance.
 5. **`connectionTimeout` below 2 s** with a `requestTimeout` of less than 1 s (`GlideL2Store.connectionTimeoutMillis`): never below 2 000 ms.
+6. **An expired load discards others of its same key** (`onTimeout` of `SingleFlight`, in `DefaultSmartCache` and `RemoteSmartCache`). When `loadTimeout` expires, every open mark of the key changes, not only that of the expired load. If a change of the key had already detached that load, a newer load or a `put` of the key under way does not store in memory (nor, the load, in L2), and the source is queried again; nothing stale is served. Only the mark of the expired load must change (found in the review of 10.3).
 
 **Done when** the commands of `CLAUDE.md` pass and the contract of §2 and §3.2 says the same as the code.
 
@@ -897,10 +900,18 @@ Reviewers: the task's; `ecc:security-reviewer` for point 5.
 Only text: `redactor` and the verification of the orchestrator.
 
 - **KDoc:** `write` warns about a nested `write`; `tiered` includes `UNSUBSCRIBE` among the permissions; `remote` says that with long deadlines a wrong TLS may throw instead of starting in outage mode; `withRequestTimeout` says that a long value lengthens the TCP check of the startup and the return from an outage.
-- **README:** there is no option for a private CA or a client certificate, and `withTls(false)` is not the way out because it sends the password in the clear; an example of how to configure GLIDE's logger when the output of the application is JSON; the status no longer says that 0.1.0 may not be published.
+- **README:** there is no option for a private CA or a client certificate, and `withTls(false)` is not the way out because it sends the password in the clear; an example of how to configure GLIDE's logger when the output of the application is JSON.
+- **README, found when comparing it with the code (2026-12-25):**
+  - "Every Kotlin and Java block […] is compiled by the build" is not true of the install block: `ReadmeTest` only checks its versions and coordinates.
+  - In "Quick start", "Add the library (version …):" is followed by a paragraph and not by the code: change the order.
+  - In "Accepted risks", after a failover of the primary the old value can last up to `ttl` + `localTtl` in `tiered`, not `ttl`.
+  - `outageTtl` also applies to a key whose deletion Valkey refused (10.1): the options table and the comment of `RemoteExample.kt`, which `ReadmeTest` compares with the README, say that it is only while Valkey does not answer.
+  - In "A heavily written key", a change can also wait for the `SET` of a load of its same key (10.2).
+  - The options table does not say that `localTtl` and `outageTtl` cannot be greater than `ttl`: creating the cache throws `IllegalArgumentException`.
 - **§3.3:** the "about 5 s" of the recovery grow with a long `requestTimeout`. Also in the README.
 - **`CHANGELOG.md`:** in *Known issues*, the `ERROR` line of GLIDE when closing with a `SUBSCRIBE` in progress. It is not fixed: the first attempt had no effect and was withdrawn.
-- **`docs/publishing.md`:** a guide for any version, with the version and the previous tag in variables, without the state of 0.1.0. What was done once (account, keys, repository) is separated from what is repeated.
+- **`docs/publishing.md`:** a guide for any version, with the version and the previous tag in variables, without the state of 0.1.0. What was done once (account, keys, repository) is separated from what is repeated. `main` has the README change of PR #72 since 0.1.0, so its check `git diff --quiet v0.1.0 origin/main` stops: the guide says how to accept a difference that `develop` already has.
+- **`docs/adr/README.md`:** a note saying that the sections that the ADRs cite as "PLAN §…" are those of the previous plan (`git show 71f5797:PLAN.md`), except where they name the current one. Some numbers do not exist today (§10, §11, §14, §0.12) and others exist with another content (§3 in ADR-000). The ADRs are not rewritten.
 - **`CLAUDE.md`:** "Git" says that `develop` reaches `main` through the release branch, not through a direct PR.
 
 **Done when** `./gradlew build` and the scripts of `CLAUDE.md` pass (`ReadmeTest` compares the examples).

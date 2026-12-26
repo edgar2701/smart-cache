@@ -186,6 +186,9 @@ public class SmartCaches internal constructor(
     /** Test probe: loads in flight in the cache [name]. */
     internal fun loadsInFlight(name: String): Int = synchronized(lock) { caches[name] }?.loadsInFlight() ?: 0
 
+    /** Test probe: keys with an open mark held in memory now in the cache [name]. */
+    internal fun openMarks(name: String): Int = synchronized(lock) { caches[name] }?.openMarks() ?: 0
+
     /** Test probe: whether a thread waits for the lock of the mark of [encodedKey] in the cache [name]. */
     internal fun hasThreadWaitingForMark(
         name: String,
