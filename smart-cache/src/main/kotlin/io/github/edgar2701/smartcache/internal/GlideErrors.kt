@@ -17,6 +17,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -35,7 +36,8 @@ import kotlin.coroutines.cancellation.CancellationException
  *   `SUBSCRIBE` also use the TCP check ([GlideConnection.noAnswerWithoutSeed]);
  * - a refused password, NOAUTH, a missing ACL permission, WRONGTYPE: RequestException;
  * - cluster, every node down (and right after one stops): RequestException ("connection in recovery"), the same type as
- *   a refused order. Only a TCP check of the seeds ([SeedCheck]) tells them apart; the message is never read.
+ *   a refused order. A TCP check of the seeds ([SeedCheck]) and, when none answers, a `PING` through the client tell
+ *   them apart ([ClusterCheck]); the message is never read.
  * Only GlideL2Store, GlideInvalidationBus and this file name GLIDE classes: `local` mode never loads them (PLAN §5.1).
  */
 
@@ -43,12 +45,12 @@ import kotlin.coroutines.cancellation.CancellationException
  * Translates a GLIDE failure into an [L2StoreException] by the type of the error, never by its message. Connection
  * errors and timeouts are [L2StoreException.unavailable]. A `RequestException` is a refused order (data or
  * permissions), except in two cases: GLIDE threw it without sending the order ([rejectedBeforeSending]), or, in
- * [cluster], no seed answers ([seedsAnswer]) and the cluster is down. Both are unavailable.
+ * [cluster], the cluster does not answer ([clusterAnswers]). Both are unavailable.
  */
 internal suspend fun classifyGlideError(
     error: Throwable,
     cluster: Boolean,
-    seedsAnswer: suspend () -> Boolean,
+    clusterAnswers: suspend () -> Boolean,
 ): L2StoreException {
     val cause = unwrap(error)
     // Already classified: a request that was never sent ([RequestLimiter]).
@@ -57,7 +59,7 @@ internal suspend fun classifyGlideError(
     val unavailable =
         when {
             saysNoAnswer(cause) -> true
-            cause is RequestException -> rejectedBeforeSending(cause) || (cluster && !seedsAnswer())
+            cause is RequestException -> rejectedBeforeSending(cause) || (cluster && !clusterAnswers())
             else -> false
         }
     return L2StoreException(reason, unavailable)
@@ -92,7 +94,7 @@ internal fun unwrap(error: Throwable): Throwable {
 internal suspend fun <T> awaitGlide(
     future: CompletableFuture<T>,
     cluster: Boolean,
-    seedsAnswer: suspend () -> Boolean,
+    clusterAnswers: suspend () -> Boolean,
 ): T =
     try {
         future.await()
@@ -100,17 +102,57 @@ internal suspend fun <T> awaitGlide(
         currentCoroutineContext().ensureActive()
         throw L2StoreException(cancelled.javaClass.simpleName, unavailable = true)
     } catch (failure: Exception) {
-        throw classifyGlideError(failure, cluster, seedsAnswer)
+        throw classifyGlideError(failure, cluster, clusterAnswers)
     }
 
+/** At most one [check] in flight: callers that ask at the same time wait for it; a later call checks again. */
+private class SharedCheck(
+    dispatcher: CoroutineDispatcher,
+    private val check: suspend () -> Boolean,
+) {
+    // Not the scope of a caller: a caller that is cancelled must not cancel the check that others wait for.
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val inFlight = AtomicReference<Deferred<Boolean>?>()
+
+    suspend fun await(): Boolean {
+        while (true) {
+            inFlight.get()?.let { return it.await() }
+            val started = scope.async(start = CoroutineStart.LAZY) { check() }
+            if (inFlight.compareAndSet(null, started)) {
+                started.invokeOnCompletion { inFlight.compareAndSet(started, null) }
+                started.start()
+                return started.await()
+            }
+            started.cancel()
+        }
+    }
+}
+
+/**
+ * Whether a cluster answers: a seed by TCP or, when none does, a [ping] through the client, which knows the discovered
+ * nodes, so that a stopped configured node does not look like a stopped cluster. A [ping] that fails, or that does not
+ * end within [timeoutMillis], is no answer. Callers that ask at the same time share one check; a later call checks
+ * again. Measured with GLIDE 2.6.0 and three primaries: with one node stopped, the configured one or another, `ping()`
+ * answers in milliseconds, also under `CLUSTERDOWN`; with all stopped it fails at once with RequestException.
+ */
 internal class ClusterCheck(
     private val seedsAnswer: suspend () -> Boolean,
     private val ping: suspend () -> Unit,
     private val timeoutMillis: Long,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val shared = SharedCheck(dispatcher) { seedsAnswer() || pingAnswers() }
+
     /** Whether the cluster answers. */
-    suspend fun answers(): Boolean = seedsAnswer()
+    suspend fun answers(): Boolean = shared.await()
+
+    private suspend fun pingAnswers(): Boolean =
+        try {
+            withTimeoutOrNull(timeoutMillis) { ping() } != null
+        } catch (_: Exception) {
+            // A CancellationException too: the check runs in its own scope, so it can only be that of GLIDE's future.
+            false
+        }
 }
 
 /**
@@ -123,22 +165,9 @@ internal class SeedCheck(
     private val answers: (InetSocketAddress) -> Boolean,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    // Not the scope of a caller: a caller that is cancelled must not cancel the check that others wait for.
-    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-    private val inFlight = AtomicReference<Deferred<Boolean>?>()
+    private val shared = SharedCheck(dispatcher) { check() }
 
-    suspend fun anyAnswers(): Boolean {
-        while (true) {
-            inFlight.get()?.let { return it.await() }
-            val check = scope.async(start = CoroutineStart.LAZY) { check() }
-            if (inFlight.compareAndSet(null, check)) {
-                check.invokeOnCompletion { inFlight.compareAndSet(check, null) }
-                check.start()
-                return check.await()
-            }
-            check.cancel()
-        }
-    }
+    suspend fun anyAnswers(): Boolean = shared.await()
 
     private fun check(): Boolean {
         val targets =

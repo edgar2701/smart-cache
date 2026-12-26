@@ -63,7 +63,7 @@ internal class GlideConnection internal constructor(
     private val clusterCheck =
         ClusterCheck(
             seedsAnswer = seeds::anyAnswers,
-            ping = { (client as GlideClusterClient).ping().await() },
+            ping = { checkNotNull(client as? GlideClusterClient) { "no cluster client" }.ping().await() },
             timeoutMillis = config.requestTimeoutMillis.toLong(),
         )
 
@@ -127,7 +127,7 @@ internal class GlideConnection internal constructor(
     /**
      * For the orders of the startup and of the probe, the first of a lazy client. When it cannot open its connection,
      * GLIDE 2.6.0 gives up after a few seconds: with a longer `requestTimeout` that ends in a `RequestException`, the type
-     * of a refusal. As in cluster, only the TCP check tells them apart: with no seed answering, it is a Valkey that does not
+     * of a refusal. The TCP check tells them apart: with no seed answering, it is a Valkey that does not
      * answer. A refused password or permission comes from a server that answers, and stays a refusal.
      */
     suspend fun <T> noAnswerWithoutSeed(order: suspend () -> T): T =
