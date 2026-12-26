@@ -258,6 +258,22 @@ class OutageValkeyTest {
                     assertEquals(Item("after", "v3"), runBlocking { items.get("after") }, "read from Valkey, not loaded again")
                     assertEquals("1", cluster.cliOnNode(live, "-c", "EXISTS", "$prefix:items:after"))
                     assertFalse(caches.isInOutage())
+
+                    // A key with a stray brace has no other key in its slot to ask for: a refusal of its read is an outage,
+                    // which shows that the read passes its key.
+                    assertEquals("1", cluster.cliOnNode(live, "-c", "RPUSH", "$prefix:items:read{", "x"))
+                    assertEquals(Item("read{", "v4"), runBlocking { items.get("read{") })
+                    assertTrue(caches.isInOutage(), "the refused read of a key with no other key in its slot")
+                    awaitRecovered(caches)
+
+                    // Reads are answered and writes refused: only the SET of the load fails.
+                    cluster.nodePorts.drop(1).forEach {
+                        assertEquals("OK", cluster.cliOnNode(it, "config", "set", "min-replicas-to-write", "1"))
+                    }
+                    assertEquals(Item("load", "v5"), runBlocking { items.get("load") })
+                    assertFalse(caches.isInOutage(), "the refused SET of a load is a refusal: ${logger.lines}")
+                    assertEquals(Item("load{", "v6"), runBlocking { items.get("load{") })
+                    assertTrue(caches.isInOutage(), "the refused SET of a load of a key with no other key in its slot")
                 } finally {
                     caches.close()
                 }
@@ -335,6 +351,73 @@ class OutageValkeyTest {
     }
 
     @Test
+    fun `with reads allowed while the cluster is down, a put and an invalidate are left pending, not refused`() {
+        ClusterValkey.start().use { cluster ->
+            SeedForwarder(cluster.port).use { seed ->
+                val (configured, live, other) = cluster.nodePorts
+                cluster.nodePorts.forEach {
+                    assertEquals("OK", cluster.cliOnNode(it, "config", "set", "cluster-allow-reads-when-down", "yes"))
+                }
+                val prefix = prefix()
+                // Keys of the two nodes that stay: the first node owns the first third of the slots.
+                val ids =
+                    (0 until 40)
+                        .map { "k$it" }
+                        .filter { cluster.cli("cluster", "keyslot", "$prefix:items:$it").toInt() * 3 / 16384 > 0 }
+                        .take(5)
+                val putId = ids.last()
+                val invalidated = ids.dropLast(1)
+                val keys = ids.map { "$prefix:items:$it" }
+                val config = cluster.configThrough(seed).withRequestTimeout(java.time.Duration.ofSeconds(5))
+                // One instance for each kind of change, so that both are the first order of their instance that fails.
+                val invalidating = SmartCaches.tiered(config, prefix)
+                val putting = SmartCaches.tiered(config, prefix)
+                try {
+                    val onInvalidating = invalidating.items(AtomicInteger())
+                    val onPutting = putting.items(AtomicInteger())
+                    keys.forEach { assertEquals("OK", cluster.cliOnNode(configured, "-c", "SET", it, "old", "PX", "300000")) }
+
+                    cluster.stopNode(configured)
+                    seed.close()
+                    seed.assertRefused()
+                    awaitCondition("the two live nodes report the cluster down", timeout = 60.seconds) {
+                        listOf(live, other).all { "cluster_state:fail" in cluster.cliOnNode(it, "cluster", "info") }
+                    }
+                    assertEquals("old", cluster.cliOnNode(live, "-c", "GET", keys.first()), "premise: reads are answered")
+
+                    assertFalse(invalidating.isInOutage())
+                    assertFalse(putting.isInOutage())
+                    val firstInvalidate = runCatching { runBlocking { onInvalidating.invalidate(invalidated.first()) } }
+                    val firstPut = runCatching { runBlocking { onPutting.put(putId, Item(putId, "put")) } }
+                    assertEquals(
+                        listOf(null, null),
+                        listOf(firstInvalidate.exceptionOrNull(), firstPut.exceptionOrNull()),
+                        "neither the invalidate nor the put is taken for refused",
+                    )
+                    assertTrue(invalidating.isInOutage())
+                    assertTrue(putting.isInOutage())
+                    assertEquals(1, invalidating.pendingCount(), "the first invalidation is pending")
+                    assertEquals(1, putting.pendingCount(), "the put is pending")
+                    runBlocking { invalidated.drop(1).forEach { onInvalidating.invalidate(it) } }
+                    assertEquals(invalidated.size, invalidating.pendingCount(), "every invalidation is pending")
+
+                    cluster.startNode(configured)
+                    awaitRecovered(invalidating)
+                    awaitRecovered(putting)
+                    assertEquals(0, invalidating.pendingCount())
+                    assertEquals(0, putting.pendingCount())
+                    keys.forEach {
+                        awaitCondition("the old value of $it is gone") { cluster.cliOnNode(live, "-c", "EXISTS", it) == "0" }
+                    }
+                } finally {
+                    invalidating.close()
+                    putting.close()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `the auxiliary key of a key is another key of the same slot of the cluster`() {
         ClusterValkey.start().use { cluster ->
             for (key in listOf("app:users:1", "app:items:k7", "app:users:{42}", "app:{tenant}:users:1", "app:users:a b")) {
@@ -346,7 +429,7 @@ class OutageValkeyTest {
     }
 
     @Test
-    fun `with no seed answering, a refused order is probed on its own slot through the client`() {
+    fun `with no seed answering, a refused read is probed on its own slot through the client`() {
         ClusterValkey.start().use { cluster ->
             val config = cluster.config()
             // A check of the seeds that finds none, over a healthy cluster: only the probe through the client decides.
