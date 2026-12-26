@@ -197,7 +197,7 @@ notice received:    if originId is one's own, ignore; if not, drop(key)
 | Failure | Result |
 |---|---|
 | Valkey does not answer in any operation | Outage mode (§3.2). The operation ends without error |
-| Valkey refuses the order (permissions or data: GLIDE's `RequestException` in *standalone*, or in cluster if it still answers, §3.2) | It is not outage mode; it is logged with the class name. In a load, the source is used and L1 does not store the value if L2 does not have it; in `put`, `invalidate` and `write`, `SmartCacheException` after trying, and in `tiered` the notice is published anyway; except GLIDE's refusal because of its request limit, which was never sent and is treated as a lack of answer (§3.2). In `write` and `writeAll`, if the block ended well, it is `InvalidationFailedException`: the source is already written; if the block failed or was cancelled, its error arrives, with the `SmartCacheException` as *suppressed*. `local` does not throw it |
+| Valkey refuses the order (permissions or data: GLIDE's `RequestException` in *standalone*, or in cluster if a seed replies or, for a read, its slot answers, §3.2) | It is not outage mode; it is logged with the class name. In a load, the source is used and L1 does not store the value if L2 does not have it; in `put`, `invalidate` and `write`, `SmartCacheException` after trying, and in `tiered` the notice is published anyway; except GLIDE's refusal because of its request limit, which was never sent and is treated as a lack of answer (§3.2). In `write` and `writeAll`, if the block ended well, it is `InvalidationFailedException`: the source is already written; if the block failed or was cancelled, its error arrives, with the `SmartCacheException` as *suppressed*. `local` does not throw it |
 | The notice cannot be published | Notice in the log; the operation ends well |
 | The value cannot be encoded | After a load: it is returned without storing it, with a notice in the log. In `put`: `SmartCacheException` |
 | Unreadable bytes in L2 | Treated as absent and overwritten |
@@ -884,7 +884,7 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 
 **Contract:** in §3.1, the row of the refusal, and in §3.2, the classification of errors and the last point of the single primary down.
 
-**Tests:** `valkeyTest`, with a cluster and a `requestTimeout` of 5 s: with another node stopped and in `CLUSTERDOWN`, the deletions are left pending and none is lost. The same for the changes sent just before the configured node comes back. A `WRONGTYPE` with the cluster healthy is still a refusal.
+**Tests:** `valkeyTest`, with a cluster and a `requestTimeout` of 5 s: with another node stopped and in `CLUSTERDOWN`, the deletions are left pending and none is lost. The same for the changes sent just before the configured node comes back. One of those cases, with `cluster-allow-reads-when-down yes`: a `get` refused with `WRONGTYPE` leaves the instance out of outage mode, and the `invalidate` that follows ends in `CLUSTERDOWN` when the node already replies. A `WRONGTYPE` with the cluster healthy is still a refusal.
 
 **Done when** the commands of `CLAUDE.md` pass. Reviewers: the task's and `cache-consistency-reviewer`.
 
