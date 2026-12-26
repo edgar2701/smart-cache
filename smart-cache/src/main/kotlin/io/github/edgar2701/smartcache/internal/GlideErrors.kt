@@ -103,6 +103,16 @@ internal suspend fun <T> awaitGlide(
         throw classifyGlideError(failure, cluster, seedsAnswer)
     }
 
+internal class ClusterCheck(
+    private val seedsAnswer: suspend () -> Boolean,
+    private val ping: suspend () -> Unit,
+    private val timeoutMillis: Long,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+    /** Whether the cluster answers. */
+    suspend fun answers(): Boolean = seedsAnswer()
+}
+
 /**
  * The TCP check of the seeds (of a cluster, or the one server of standalone): whether any address of the configured host answers on its port. Callers
  * that ask at the same time wait for the same check (one check in flight, never a storm of connections); a later call

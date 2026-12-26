@@ -18,6 +18,7 @@ import glide.api.models.configuration.ServerCredentials
 import glide.api.models.configuration.StandaloneSubscriptionConfiguration
 import io.github.edgar2701.smartcache.ValkeyConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -58,6 +59,14 @@ internal class GlideConnection internal constructor(
     @Volatile private var closed = false
     private val creating = Mutex()
 
+    // Sends `PING` with the client itself: no turn of the limiter and no classification of its failure.
+    private val clusterCheck =
+        ClusterCheck(
+            seedsAnswer = seeds::anyAnswers,
+            ping = { (client as GlideClusterClient).ping().await() },
+            timeoutMillis = config.requestTimeoutMillis.toLong(),
+        )
+
     val cluster: Boolean get() = config.cluster
 
     val requestTimeoutMillis: Int get() = config.requestTimeoutMillis
@@ -91,10 +100,10 @@ internal class GlideConnection internal constructor(
                 throw notSent
             } catch (failure: Exception) {
                 // GLIDE can also fail before it returns a future, for example on a closed client.
-                throw classifyGlideError(failure, cluster, seeds::anyAnswers)
+                throw classifyGlideError(failure, cluster, clusterCheck::answers)
             }
         return try {
-            awaitGlide(reply, cluster, seeds::anyAnswers)
+            awaitGlide(reply, cluster, clusterCheck::answers)
         } catch (failure: L2StoreException) {
             // What GLIDE says of a request that `close()` cut short is not a refusal of Valkey.
             if (closed) throw L2StoreException(failure.reason, unavailable = true)
