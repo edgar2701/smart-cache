@@ -212,7 +212,7 @@ In `tiered`, a Valkey outage leaves each instance working as a simple L1 cache, 
 
 **Entry.** The first connection error or `requestTimeout` in a read, a write or a notice puts the instance in outage mode, also at startup (§2). From then on no operation waits for Valkey; the connection is probed every 5 s in the background (`PING` and, in `tiered`, the subscription if missing). A single rule, without thresholds to configure: the cost is that an isolated failure also activates the mode for a few seconds. A `WARNING` notice in the log on entering and an `INFO` on leaving. If the probe fails for another cause (Valkey refuses the `PING` or the subscription, the cluster client does not connect although a seed replies, or an unexpected exception), a `WARNING` with the class name is logged, once per class and per outage, and probing goes on: it may be permanent, for example a changed password or permission. The probe survives any failure; only `close()` stops it.
 
-The error is classified by its type in GLIDE, never by its message. `TimeoutException`, `ConnectionException`, `ClosingException` and `CircuitBreakerException` are "does not answer". `RequestException` is "refuses the order" (§3.1), except the refusal because of the request limit (below). In cluster, with the cluster stopped, GLIDE gives `RequestException` ("connection in recovery") instantly (measured). That is why a `RequestException` in cluster runs a check, only one at a time (orders that fail together wait for the same one): first the TCP probe of the seeds of §2 and, if none replies, a `PING` through the client, which knows the nodes it discovered. If a seed replies or the `PING` is answered, it is a failure of that order; if the `PING` fails or is not answered within `requestTimeout`, it is outage mode. The `PING` takes no turn of the limiter. Startup does not use it: it needs a seed that replies (§2). A `put`, `invalidate` or `write` whose order gets no answer is left pending: it may or may not have been applied.
+The error is classified by its type in GLIDE, never by its message. `TimeoutException`, `ConnectionException`, `ClosingException` and `CircuitBreakerException` are "does not answer". `RequestException` is "refuses the order" (§3.1), except the refusal because of the request limit (below). In cluster, with the cluster stopped, GLIDE gives `RequestException` ("connection in recovery") instantly (measured). A cluster in `CLUSTERDOWN` gives it too, after about 4 s, if `requestTimeout` is longer (§5.1). That is why a `RequestException` in cluster is checked: first the TCP probe of the seeds of §2, only one at a time (orders that fail together wait for the same one). If a seed replies, it is a failure of that order. If none replies, the client, which knows the nodes it discovered, sends a `GET` of an auxiliary key in the same slot as the key of the order (a `PING` if the order has no key: the notice, the subscription or the `PING` itself). If it is answered, it is a failure of that order; if it fails or is not answered within `requestTimeout`, it is outage mode. The auxiliary key starts with the key of the order, so the permissions on the prefix cover it; a key with braces that do not form a hash tag has none, and it is outage mode. Each order sends its own, without a turn of the limiter: the answer of one slot says nothing about another. A user whose permissions refuse that `GET` sees outage mode. If the slot comes back between the failure of the order and its `GET`, the order counts as refused: the caller gets the error and the key is not left pending. The client is only created if a seed replies (§2). A `put`, `invalidate` or `write` whose order gets no answer is left pending: it may or may not have been applied.
 
 **Limit of requests in flight** (`RequestLimiter`, internal). Above its limit, GLIDE refuses an order without sending it, with the same `RequestException` type as a refusal by Valkey. So as not to get there, an instance has at most 500 uncompleted requests; the others wait in a queue and are handed to GLIDE in their order (which is not the order in which Valkey applies them, §5.1), and whoever completes one sends the next, without depending on the coroutine that asked for it having a thread. The turn lasts until GLIDE completes the request. A read, write or notice without an answer, also one of the recovery or of a retry, notifies the outage mode before releasing its turn, and what was waiting looks at it again: it is not sent and does not wait for another expiry. The probe every 5 s, the recovery and the retries of undeleted keys take no turn and do not wait in the queue; a `DEL` of the recovery does wait for the uncompleted write of its key (below). If GLIDE still refused an order, it is recognized by the point of GLIDE that throws the exception (not by its message) and counts as not sent, not as refused: a deletion is left pending. With Valkey healthy but slow, the wait for a turn grows with the queue; neither `requestTimeout` nor `loadTimeout` counts it.
 
@@ -243,11 +243,11 @@ If the instance started down, in `tiered` it subscribes at recovery, after the `
 **Undeleted keys.** Valkey may refuse a `DEL` for a while (`READONLY` or `NOREPLICAS` in a failover) or always (permissions), so the instance does not stay down for it. It returns to normal mode and retries those keys in the background, one at a time, in rounds that start 5 s after the previous one ends (the first, 5 s after returning). When a retry succeeds, the key is deleted from the memory of the instance and its notice is published. Meanwhile a `get` of that key in this instance neither reads nor writes L2: it behaves as in outage mode, for that key only. A key stops being undeleted when a retry succeeds, when another `DEL` or `SET` of it by this instance succeeds, or when the `ttl` of its cache has passed since the last time a recovery got its `DEL` refused: the old value has expired by then. If the instance enters outage mode, the undeleted keys are pending again. A retry may delete a newer value stored by a `put`: only an entry is lost, and the next read asks the source. In the log: one `WARNING` per recovery with the number of refused keys and the class name; one `INFO` when a retry, or a successful `DEL` or `SET` of this instance, takes out the last one (not when they expire, and not during an outage); one `WARNING` each time some expire, with their number.
 
 **A single primary down in cluster** (measured with GLIDE 2.6.0, three primaries without replicas):
-- Orders to the keys of that primary expire (`TimeoutException`), so the whole instance enters outage mode. After a few seconds the cluster goes to `CLUSTERDOWN` and those of all primaries expire.
+- Orders to the keys of that primary expire (`TimeoutException`), so the whole instance enters outage mode. After a few seconds the cluster goes to `CLUSTERDOWN` and those of all primaries expire. This is with the `requestTimeout` of 1 s; with a longer one they may end in `RequestException` (§5.1).
 - Reads go to memory and to the source. `put`, `invalidate` and `write` end without error and their keys are left pending.
 - The `PING` of the probe keeps answering, so the recovery tries every 5 s. While there are pending keys of that primary, their `DEL` expires and the instance stays down; without pending ones, it returns to normal mode and enters again with the next order that expires: one notice on entering and another on leaving each time.
 - When the primary comes back, the recovery deletes the pending ones. The stale data window is that of any outage (§3.3).
-- If instead of expiring an order gave `RequestException` with the cluster still answering (a seed or the `PING`), it would be a failure of that order. The caller receives `SmartCacheException`, the key is not left pending (in `tiered` the notice is published anyway) and L2 may keep the old value up to `ttl` (and another instance serve it up to `ttl` + `localTtl`). Tests with doubles cover it; with a real Valkey it was not observed.
+- If an order ends in `RequestException` and the configured node is the one that is down, its slot is asked (above) and it is outage mode. If the configured node replies over TCP, it is taken for a failure of that order: the caller receives `SmartCacheException`, the key is not left pending (in `tiered` the notice is published anyway) and L2 may keep the old value up to `ttl` (and another instance serve it up to `ttl` + `localTtl`). Reproduced with a real Valkey and a `requestTimeout` of 5 s; task 10.4.1.
 
 **Limits of the pending keys.** They live in memory, up to 100 000 per instance, counting the undeleted ones. If the instance restarts before they are deleted, or goes over that number (a notice in the log), L2 may keep the old value up to `ttl`.
 
@@ -336,7 +336,8 @@ Nominal size: S = 0.5 person-days, M = 1, L = 2.5.
 | 10.2 | Old value after `write` in the same instance | 10.1 | M |
 | 10.3 | Marks per key | 10.2 | M |
 | 10.4 | Refusals in cluster with the configured host down | 10.3 | M |
-| 10.5 | Minor fixes of the code | 10.4 | M |
+| 10.4.1 | Deletions lost in cluster when another node is down | 10.4 | M |
+| 10.5 | Minor fixes of the code | 10.4.1 | M |
 | 10.6 | Tests and external project | 10.5 | S |
 | 10.7 | Documentation | 10.6 | S |
 | 10.8 | Publication of 0.1.1 | 10.7 | S |
@@ -345,7 +346,7 @@ They are run in order, one at a time. The detail and criteria of each are in §7
 
 Nominal total: 16 person-days (the sum of the table, tasks 1 to 9.3). With the factor 1.7 of the previous plan, about 27; that plan calculated 72 and 122. The estimate is not checked against tasks already done.
 
-Tasks 10.1 to 10.8 are version 0.1.1 (§7, task 10): 6.5 person-days more, not included in that total.
+Tasks 10.1 to 10.8 are version 0.1.1 (§7, task 10): 7.5 person-days more, not included in that total.
 
 **Short path:** after task 2 there is already a usable in-memory cache; after 6, the three complete modes.
 
@@ -362,7 +363,7 @@ GLIDE 2.6.0 against Valkey 9.2.1, measured on 2026-11-28:
 - GLIDE 2.6.0 does not keep the order of calls, not even of those made one after another from one thread (measured on 2026-12-23, Valkey 9.2.1): of 50 000 `SET` and `DEL` pairs of one key requested without waiting, 729 keys remained.
 - Loading the `BaseClient` class loads the native library: `local` mode must not touch it, and it cannot be simulated with mockk.
 - *Polling* and *callback* are not mixed: *callback* is used here, which must be brief and may run in parallel.
-- Measured on 2026-12-26, GLIDE 2.6.0, Valkey 9.2.1, cluster of three primaries without replicas, `requestTimeout` of 1 s. With the configured node stopped, or another one, `ping()` and `ping(RANDOM)` answer in 0 to 19 ms, just after stopping and also in `CLUSTERDOWN`, which appeared between 20 and 25 s later. The orders to the keys of the stopped node expire; in `CLUSTERDOWN`, all of them do. With the slots moved off the configured node before stopping it, the cluster stays `ok`, its orders work, and a `WRONGTYPE` gives `RequestException`. With all the nodes stopped, both `PING`s and every order fail with `RequestException` in at most 10 ms. Docker keeps accepting TCP on the published port of a stopped node, so a test needs a configured address that really refuses.
+- Measured on 2026-12-26, GLIDE 2.6.0, Valkey 9.2.1, cluster of three primaries without replicas, `requestTimeout` of 1 s. With the configured node stopped, or another one, `ping()` and `ping(RANDOM)` answer in 0 to 19 ms, just after stopping and also in `CLUSTERDOWN`, which appeared between 20 and 25 s later. The orders to the keys of the stopped node expire; in `CLUSTERDOWN`, all of them do. With a `requestTimeout` of 5 s they do not expire: those of the stopped node end in `ClosingException` (about 1.3 s) and later in `RequestException` (about 2.6 s), and in `CLUSTERDOWN` all of them in `RequestException` (about 3.9 s), while `ping()` still answers. A `GET` of another key of the same slot ends like the orders of that slot. With the slots moved off the configured node before stopping it, the cluster stays `ok`, its orders work, and a `WRONGTYPE` gives `RequestException`. With all the nodes stopped, both `PING`s and every order fail with `RequestException` in at most 10 ms. Docker keeps accepting TCP on the published port of a stopped node, so a test needs a configured address that really refuses.
 
 **Prototype (2026-12-21, outside the repository):** the algorithm of §3 and the types of §2.1 worked in the three modes with in-memory L2 and bus. In 3 000 rounds that forced the race between load and `invalidate`, L1 was never left with an old value that was not also in L2; L2 kept the old value in 199. It is the second window of §3.3. It does not cover outage mode, real GLIDE, expiry times or `loadTimeout`.
 
@@ -858,15 +859,31 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 **Files:** in `internal/`, `GlideErrors.kt` and `GlideL2Store.kt`, and `docs/cluster.md`.
 
 **Detail**
-- It was measured first (§5.1): `ping()` tells the cases apart, so it is the one used, without a route.
-- Rule: if no address of `host` replies over TCP and the client exists, `PING` is sent through the client, which knows the discovered nodes. If it answers, it is a refusal of that order; if not, outage mode. With an address that replies, nothing changes, nor does startup.
-- The `PING` takes no turn of `RequestLimiter`, lasts at most `requestTimeout` and is shared by the orders that fail together, like the TCP check.
+- It was measured first (§5.1): `PING` does not tell the cases apart with a `requestTimeout` longer than about 4 s; a `GET` in the slot of the order does.
+- Rule: if no address of `host` replies over TCP and the client exists, a `GET` of an auxiliary key in the slot of the order is sent through the client, or a `PING` if the order has no key. If it answers, it is a refusal of that order; if not, outage mode. With an address that replies, nothing changes, nor does startup.
+- Each order sends its own, without a turn of `RequestLimiter` and for at most `requestTimeout`. The TCP check is still shared.
 
 **Contract:** in §3.1, the row of the refusal, and in §3.2, the paragraph of the classification of errors.
 
 **Tests**
-- `GlideErrorsTest`: seeds down and `PING` that answers is a refusal; `PING` that fails or expires is outage mode; the orders that fail together send a single `PING`.
-- `valkeyTest`, with a cluster: with the configured node stopped and the cluster healthy again, a `WRONGTYPE` does not enter outage mode. With all the nodes stopped, it does.
+- `GlideErrorsTest`: seeds down and a probe that answers is a refusal; one that fails or expires is outage mode; each order asks about its own slot; the auxiliary key is in the slot of the key.
+- `valkeyTest`, with a cluster: with the configured node stopped and the cluster healthy again, a `WRONGTYPE` does not enter outage mode. With all the nodes stopped, it does. With the configured node stopped, still owning its slots, and a `requestTimeout` of 5 s, the deletions are left pending in `CLUSTERDOWN` and none is lost.
+
+**Done when** the commands of `CLAUDE.md` pass. Reviewers: the task's and `cache-consistency-reviewer`.
+
+### Task 10.4.1: Deletions lost in cluster when another node is down
+
+**The failure** (reproduced in the review of 10.4, also in 0.1.0): with a `requestTimeout` longer than about 4 s, if a node other than the configured one stops, the orders end in `RequestException` in `CLUSTERDOWN`. The configured node replies over TCP, so they are taken for refusals: the key of an `invalidate` is not left pending and L2 may keep the old value up to `ttl`. The caller receives the error. With the `requestTimeout` of 1 s it does not happen.
+
+**Files:** in `internal/`, `GlideErrors.kt` and `GlideL2Store.kt`.
+
+**Detail**
+- Expected rule: ask the slot of the order (10.4) also when a seed replies.
+- To be decided by Edgar before starting: a user without permission to read the keys would then see outage mode instead of a refusal (§3.1), forever.
+
+**Contract:** in §3.1, the row of the refusal, and in §3.2, the classification of errors and the last point of the single primary down.
+
+**Tests:** `valkeyTest`, with a cluster and a `requestTimeout` of 5 s: with another node stopped and in `CLUSTERDOWN`, the deletions are left pending and none is lost. A `WRONGTYPE` with the cluster healthy is still a refusal.
 
 **Done when** the commands of `CLAUDE.md` pass. Reviewers: the task's and `cache-consistency-reviewer`.
 
