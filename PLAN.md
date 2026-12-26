@@ -897,10 +897,17 @@ Reviewers: the task's; `ecc:security-reviewer` for point 5.
 Only text: `redactor` and the verification of the orchestrator.
 
 - **KDoc:** `write` warns about a nested `write`; `tiered` includes `UNSUBSCRIBE` among the permissions; `remote` says that with long deadlines a wrong TLS may throw instead of starting in outage mode; `withRequestTimeout` says that a long value lengthens the TCP check of the startup and the return from an outage.
-- **README:** there is no option for a private CA or a client certificate, and `withTls(false)` is not the way out because it sends the password in the clear; an example of how to configure GLIDE's logger when the output of the application is JSON; the status no longer says that 0.1.0 may not be published.
+- **README:** there is no option for a private CA or a client certificate, and `withTls(false)` is not the way out because it sends the password in the clear; an example of how to configure GLIDE's logger when the output of the application is JSON.
+- **README, found when comparing it with the code (2026-12-25):**
+  - "Every Kotlin and Java block […] is compiled by the build" is not true of the install block: `ReadmeTest` only checks its versions and coordinates.
+  - In "Quick start", "Add the library (version …):" is followed by a paragraph and not by the code: change the order.
+  - In "Accepted risks", after a failover of the primary the old value can last up to `ttl` + `localTtl` in `tiered`, not `ttl`.
+  - `outageTtl` also applies to a key whose deletion Valkey refused (10.1): the options table and the comment of `RemoteExample.kt`, which `ReadmeTest` compares with the README, say that it is only while Valkey does not answer.
+  - In "A heavily written key", a change can also wait for the `SET` of a load of its same key (10.2).
+  - The options table does not say that `localTtl` and `outageTtl` cannot be greater than `ttl`: creating the cache throws `IllegalArgumentException`.
 - **§3.3:** the "about 5 s" of the recovery grow with a long `requestTimeout`. Also in the README.
 - **`CHANGELOG.md`:** in *Known issues*, the `ERROR` line of GLIDE when closing with a `SUBSCRIBE` in progress. It is not fixed: the first attempt had no effect and was withdrawn.
-- **`docs/publishing.md`:** a guide for any version, with the version and the previous tag in variables, without the state of 0.1.0. What was done once (account, keys, repository) is separated from what is repeated.
+- **`docs/publishing.md`:** a guide for any version, with the version and the previous tag in variables, without the state of 0.1.0. What was done once (account, keys, repository) is separated from what is repeated. `main` has the README change of PR #72 since 0.1.0, so its check `git diff --quiet v0.1.0 origin/main` stops: the guide says how to accept a difference that `develop` already has.
 - **`CLAUDE.md`:** "Git" says that `develop` reaches `main` through the release branch, not through a direct PR.
 
 **Done when** `./gradlew build` and the scripts of `CLAUDE.md` pass (`ReadmeTest` compares the examples).
