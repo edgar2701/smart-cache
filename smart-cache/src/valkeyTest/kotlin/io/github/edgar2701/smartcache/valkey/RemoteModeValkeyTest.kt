@@ -222,16 +222,17 @@ abstract class RemoteModeContract {
 
     /**
      * In each round a load and a `write` of one key run at once: the `write` starts when the load is about to send its
-     * `SET`. GLIDE does not keep the order of its calls, so many keys go at once. Whatever the order, at the end L2
-     * holds the value of the source or nothing.
+     * `SET`, which every load reaches because each key has its own mark. GLIDE does not keep the order of its calls, so
+     * many keys go at once. Whatever the order, at the end L2 holds nothing.
      */
     @Test
     fun `a load and a write of the same key at once never leave the old value in L2`() =
         runBlocking {
             val prefix = prefix()
             val truth = ConcurrentHashMap<String, String>()
-            val storing = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
-            val runtime = CacheRuntime(checkpoints = Checkpoints(beforeStore = { storing[it]?.complete(Unit) }))
+            val storing = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+            val notStoring = AtomicInteger()
+            val runtime = CacheRuntime(checkpoints = Checkpoints(beforeStore = { storing[it]?.complete(true) }))
             val caches = SmartCaches.connectRemote(fixture.config(), prefix, runtime)
             val raw = GlideL2Store.connect(fixture.config())
             try {
@@ -244,22 +245,23 @@ abstract class RemoteModeContract {
                                     async(Dispatchers.Default) {
                                         val key = "k$round"
                                         truth[key] = "old"
-                                        val reached = CompletableDeferred<Unit>().also { storing[key] = it }
+                                        val reached = CompletableDeferred<Boolean>().also { storing[key] = it }
                                         val load = async { texts.get(key) }
-                                        // The marks are shared by many keys: a write of another round may make this load skip its SET.
-                                        load.invokeOnCompletion { reached.complete(Unit) }
-                                        reached.await()
+                                        // A load that ends before its SET completes it too, so that the round does not hang.
+                                        load.invokeOnCompletion { reached.complete(false) }
+                                        if (!reached.await()) notStoring.incrementAndGet()
                                         texts.write(key) { truth[key] = "new" }
                                         load.await()
                                         val held = raw.get("$prefix:texts:$key")?.decodeToString()
-                                        held != null && held != "new"
+                                        held != null
                                     }
                                 }.awaitAll()
                                 .count { it }
                         }
                     }
 
-                assertEquals(0, stale, "rounds, of $ROUNDS, that left the old value in L2")
+                assertEquals(0, notStoring.get(), "loads, of $ROUNDS, discarded by the write of another key")
+                assertEquals(0, stale, "rounds, of $ROUNDS, that left a value in L2")
             } finally {
                 caches.close()
                 raw.close()
