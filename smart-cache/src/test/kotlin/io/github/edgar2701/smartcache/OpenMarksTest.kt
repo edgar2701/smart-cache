@@ -36,7 +36,7 @@ class OpenMarksTest {
 
     @ParameterizedTest
     @EnumSource(MarksMode::class)
-    internal fun `a load holds one mark until it ends`(mode: MarksMode) =
+    internal fun `a load holds the mark of its key until it ends`(mode: MarksMode) =
         runTest {
             val gate = Gate()
             val env = MarksEnv(this, mode, Checkpoints(afterSource = { gate.pass() }))
@@ -69,7 +69,7 @@ class OpenMarksTest {
             env.caches.use {
                 val gets = (0 until LOADS).map { async { runCatching { env.texts.get(it.toString()) } } }
                 runCurrent()
-                assertEquals(LOADS, env.openMarks, "one mark per load under way")
+                assertEquals(LOADS, env.openMarks, "one key with a mark per load under way")
 
                 gets.filterIndexed { index, _ -> endOf(index) == End.CALLER_CANCELLED }.forEach { it.cancel() }
                 runCurrent()
@@ -89,31 +89,33 @@ class OpenMarksTest {
 
     @ParameterizedTest
     @EnumSource(MarksMode::class)
-    internal fun `a load whose source ignores cancellation closes its mark when the source returns`(mode: MarksMode) =
-        runTest {
-            val held = CompletableDeferred<Unit>()
-            val env = MarksEnv(this, mode)
-            env.answer = {
-                withContext(NonCancellable) { held.await() }
-                "late"
-            }
-            env.caches.use {
-                try {
-                    val loading = async { runCatching { env.texts.get("k") } }
-                    runCurrent()
-                    assertEquals(1, env.openMarks, "during the load")
-                    advanceTimeBy(11.seconds)
-                    runCurrent()
-                    assertTrue(loading.await().exceptionOrNull() is LoadTimeoutException)
+    internal fun `a load that expires while its source ignores cancellation holds no mark, before or after the source returns`(
+        mode: MarksMode,
+    ) = runTest {
+        val held = CompletableDeferred<Unit>()
+        val env = MarksEnv(this, mode)
+        env.answer = {
+            withContext(NonCancellable) { held.await() }
+            "late"
+        }
+        env.caches.use {
+            try {
+                val loading = async { runCatching { env.texts.get("k") } }
+                runCurrent()
+                assertEquals(1, env.openMarks, "during the load")
+                advanceTimeBy(11.seconds)
+                runCurrent()
+                assertTrue(loading.await().exceptionOrNull() is LoadTimeoutException)
+                assertEquals(0, env.openMarks, "after loadTimeout, with the source still running")
 
-                    held.complete(Unit)
-                    runCurrent()
-                    assertEquals(0, env.openMarks, "after the source returned")
-                } finally {
-                    held.complete(Unit)
-                }
+                held.complete(Unit)
+                runCurrent()
+                assertEquals(0, env.openMarks, "after the source returned")
+            } finally {
+                held.complete(Unit)
             }
         }
+    }
 
     @ParameterizedTest
     @CsvSource("TIERED, true", "TIERED, false", "REMOTE, true", "REMOTE, false")
@@ -139,6 +141,12 @@ class OpenMarksTest {
                 runCurrent()
 
                 assertEquals(0, env.openMarks, "after the SET")
+                if (!answered) {
+                    // The order outlives its caller and still needs the mark to keep the value in memory.
+                    assertTrue(env.caches.isInOutage())
+                    assertEquals("put", env.texts.get("k"), "the value of the put was not kept in memory")
+                    assertEquals(0, env.calls("k"))
+                }
             } finally {
                 gate.release.complete(Unit)
             }
@@ -186,10 +194,10 @@ class OpenMarksTest {
                     loadGate.reached.await()
                     val putting = async { runCatching { env.texts.put("k", "put") } }
                     setGate.reached.await()
-                    assertEquals(2, env.openMarks, "the load and the put")
+                    assertEquals(2, env.openMarks, "the keys of the load and of the put")
                     setGate.release.complete(Unit)
                     assertTrue(putting.await().exceptionOrNull() is SmartCacheException)
-                    assertEquals(1, env.openMarks, "only the load")
+                    assertEquals(1, env.openMarks, "only the key of the load")
                     loadGate.release.complete(Unit)
                     loading.await()
 
@@ -229,7 +237,7 @@ class OpenMarksTest {
                 val loading = async { env.texts.get("j") }
                 gate.reached.await()
                 assertThrowsSuspend<SmartCacheException> { env.texts.put("k", "bad") }
-                assertEquals(1, env.openMarks, "only the load")
+                assertEquals(1, env.openMarks, "only the key of the load")
                 gate.release.complete(Unit)
                 loading.await()
 

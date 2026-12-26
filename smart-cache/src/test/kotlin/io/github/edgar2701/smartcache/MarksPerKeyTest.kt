@@ -19,6 +19,7 @@ import org.junit.jupiter.params.provider.EnumSource
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.reflect.KType
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -34,6 +35,7 @@ private const val OTHER = "a"
 /**
  * One cache `texts` of `String` keys in [mode], with its doubles. The source records every key it is asked for and
  * answers with [answer]. `remote` has `outageTtl`, so that it has memory, unless [remoteMemory] is off.
+ * [memoryTtl], when given, is the `outageTtl` of the cache.
  */
 internal class MarksEnv(
     scope: TestScope,
@@ -44,6 +46,7 @@ internal class MarksEnv(
     val l2: InMemoryL2Store = InMemoryL2Store(),
     val hub: InMemoryBusHub = InMemoryBusHub(),
     build: (TestScope.() -> SmartCaches)? = null,
+    memoryTtl: Duration? = null,
 ) {
     private val sourceCalls = CopyOnWriteArrayList<String>()
     var answer: suspend (String) -> String? = { "source-$it" }
@@ -65,6 +68,7 @@ internal class MarksEnv(
             ttl = 10.minutes
             loadTimeout = 10.seconds
             if (mode == MarksMode.REMOTE && remoteMemory) outageTtl = 1.minutes
+            if (memoryTtl != null) outageTtl = memoryTtl
         }
 
     fun calls(key: String): Int = sourceCalls.count { it == key }
@@ -315,4 +319,40 @@ class MarksPerKeyTest {
             }
         }
     }
+
+    @ParameterizedTest
+    @CsvSource("TIERED", "REMOTE")
+    internal fun `a get after the value of a put left memory does not join a load that started before the put stored`(mode: MarksMode) =
+        runTest {
+            val atPut = FirstPass("k")
+            val atLoad = FirstPass("k")
+            val checkpoints = checkpointsFor(PutHeld.BEFORE_LOCAL_STORE, atPut, atLoad)
+            // Shorter than loadTimeout: the value leaves memory while the first load is still under way.
+            val env = MarksEnv(this, mode, checkpoints, memoryTtl = 5.seconds)
+            env.caches.use {
+                try {
+                    env.enterOutage()
+                    env.answer = { if (env.calls("k") == 1) "old" else "new" }
+                    val putting = async { env.texts.put("k", "put") }
+                    atPut.gate.reached.await()
+                    val loading = async { env.texts.get("k") }
+                    atLoad.gate.reached.await()
+                    atPut.release()
+                    putting.await()
+                    assertEquals("put", env.texts.get("k"))
+                    advanceTimeBy(6.seconds)
+
+                    val later = async { env.texts.get("k") }
+                    runCurrent()
+
+                    assertEquals(2, env.calls("k"), "the get joined the load that started before the put stored")
+                    assertEquals("new", later.await())
+                    atLoad.release()
+                    assertEquals("old", loading.await())
+                } finally {
+                    atPut.release()
+                    atLoad.release()
+                }
+            }
+        }
 }
