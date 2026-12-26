@@ -70,6 +70,10 @@ class OutageValkeyTest {
             localTtl = 1.minutes
         }
 
+    /** Like [items] without `localTtl`, which `remote` does not accept. */
+    private fun SmartCaches.remoteItems(loads: AtomicInteger): SmartCache<String, Item> =
+        cache("items", source = { Item(it, "v${loads.incrementAndGet()}") }) { ttl = 5.minutes }
+
     private fun awaitRecovered(caches: SmartCaches) {
         awaitCondition("the instance leaves the outage mode", timeout = 45.seconds) { !caches.isInOutage() }
     }
@@ -198,6 +202,81 @@ class OutageValkeyTest {
             } finally {
                 caches.close()
                 runBlocking { raw.close() }
+            }
+        }
+    }
+
+    /**
+     * A cluster whose configured host is a [SeedForwarder] to its first node: closing it leaves the configured address
+     * refusing connections, which the published port of a stopped node does not do (Docker keeps accepting on it).
+     */
+    private fun ClusterValkey.configThrough(seed: SeedForwarder): ValkeyConfig =
+        ValkeyConfig
+            .host("127.0.0.1")
+            .withPort(seed.port)
+            .withTls(false)
+            .withCluster(true)
+            .withRequestTimeout(java.time.Duration.ofSeconds(1))
+
+    @Test
+    fun `with the configured node of the cluster stopped and the cluster healthy, a WRONGTYPE is not an outage`() {
+        ClusterValkey.start().use { cluster ->
+            SeedForwarder(cluster.port).use { seed ->
+                val (configured, live) = cluster.nodePorts
+                // Before the client exists, so that it learns the slots where they stay.
+                cluster.moveSlotsOff(configured)
+                val prefix = prefix()
+                val loads = AtomicInteger()
+                val logger = LinesLogger()
+                val caches = SmartCaches.connectRemote(cluster.configThrough(seed), prefix, CacheRuntime(logger = logger))
+                try {
+                    val items = caches.remoteItems(loads)
+                    assertEquals(Item("before", "v1"), runBlocking { items.get("before") })
+                    assertFalse(caches.isInOutage())
+
+                    cluster.stopNode(configured)
+                    seed.close()
+                    seed.assertRefused()
+                    awaitCondition("the rest of the cluster is ok without the configured node") {
+                        "cluster_state:ok" in cluster.cliOnNode(live, "cluster", "info")
+                    }
+                    assertEquals("1", cluster.cliOnNode(live, "-c", "RPUSH", "$prefix:items:list", "x"))
+
+                    assertEquals(Item("list", "v2"), runBlocking { items.get("list") }, "the value of the source")
+                    assertFalse(caches.isInOutage(), "a WRONGTYPE is a refusal: ${logger.lines}")
+                    assertTrue(logger.lines.any { "RequestException" in it }, "the refusal is logged: ${logger.lines}")
+
+                    assertEquals(Item("after", "v3"), runBlocking { items.get("after") })
+                    assertEquals(Item("after", "v3"), runBlocking { items.get("after") }, "read from Valkey, not loaded again")
+                    assertEquals("1", cluster.cliOnNode(live, "-c", "EXISTS", "$prefix:items:after"))
+                    assertFalse(caches.isInOutage())
+                } finally {
+                    caches.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `with every node of the cluster stopped, an operation enters the outage mode`() {
+        ClusterValkey.start().use { cluster ->
+            SeedForwarder(cluster.port).use { seed ->
+                val loads = AtomicInteger()
+                val caches = SmartCaches.remote(cluster.configThrough(seed), prefix())
+                try {
+                    val items = caches.remoteItems(loads)
+                    assertEquals(Item("before", "v1"), runBlocking { items.get("before") })
+                    assertFalse(caches.isInOutage())
+
+                    cluster.stop()
+                    seed.close()
+                    seed.assertRefused()
+
+                    assertEquals(Item("k", "v2"), runBlocking { items.get("k") }, "served from the source")
+                    assertTrue(caches.isInOutage())
+                } finally {
+                    caches.close()
+                }
             }
         }
     }

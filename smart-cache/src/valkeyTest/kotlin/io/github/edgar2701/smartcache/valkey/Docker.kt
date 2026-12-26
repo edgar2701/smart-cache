@@ -514,6 +514,30 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
         }
     }
 
+    /** Runs a command with `valkey-cli` on the node on [port]; with `-c` among the arguments, it follows `MOVED`. */
+    fun cliOnNode(
+        port: Int,
+        vararg command: String,
+    ): String = Docker.runOk("exec", container, "valkey-cli", "-p", "$port", *command, timeout = 30.seconds)
+
+    /**
+     * Moves every slot of the primary on [port] to the other two, and waits until every node sees the cluster ok with no
+     * slot left on it: the cluster then works without that node.
+     */
+    fun moveSlotsOff(port: Int) {
+        val id = cliOnNode(port, "cluster", "myid")
+        val rebalance = arrayOf("--cluster", "rebalance", "127.0.0.1:$port", "--cluster-weight", "$id=0")
+        Docker.runOk("exec", container, "valkey-cli", *rebalance, timeout = 120.seconds)
+        for (node in ports) {
+            awaitCondition("the node on port $node sees the cluster ok with no slot on the node on port $port") {
+                // The fields after the eighth of a line of `CLUSTER NODES` are the slots of that node.
+                val line = cliOnNode(node, "cluster", "nodes").lines().single { it.startsWith(id) }
+                val info = cliOnNode(node, "cluster", "info")
+                line.trim().split(" ").size == 8 && "cluster_state:ok" in info && "cluster_slots_assigned:16384" in info
+            }
+        }
+    }
+
     /** Starts again the primary stopped by [stopNode] and waits until the whole cluster is ok. */
     fun startNode(port: Int) {
         Docker.runOk("exec", container, "sh", "-c", nodeCommand("$port"), timeout = 30.seconds)

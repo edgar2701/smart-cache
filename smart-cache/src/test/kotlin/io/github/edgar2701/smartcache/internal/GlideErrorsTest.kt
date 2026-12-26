@@ -7,11 +7,17 @@ import glide.api.models.exceptions.ConnectionException
 import glide.api.models.exceptions.ExecAbortException
 import glide.api.models.exceptions.RequestException
 import glide.api.models.exceptions.TimeoutException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -30,6 +36,7 @@ import kotlin.coroutines.cancellation.CancellationException
  * GLIDE's exception and never by its message. In cluster a `RequestException` is also what a cluster that is down
  * gives (measured), so there the TCP check of the seeds decides.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class GlideErrorsTest {
     private val noSeedCheck: suspend () -> Boolean = { throw AssertionError("the seeds must not be checked") }
 
@@ -185,4 +192,174 @@ class GlideErrorsTest {
 
             assertFalse(check.anyAnswers())
         }
+
+    /** A [ClusterCheck] over doubles, on the test's scheduler, that counts its checks of the seeds and its `PING`s. */
+    private class Checked(
+        scope: TestScope,
+        seedAnswers: Boolean = false,
+        ping: suspend () -> Unit = {},
+    ) {
+        var seedChecks = 0
+        var pings = 0
+        val check =
+            ClusterCheck(
+                seedsAnswer = {
+                    seedChecks++
+                    seedAnswers
+                },
+                ping = {
+                    pings++
+                    ping()
+                },
+                timeoutMillis = PING_TIMEOUT,
+                dispatcher = StandardTestDispatcher(scope.testScheduler),
+            )
+    }
+
+    @Test
+    fun `a cluster with a seed that answers is up, and no PING is sent`() =
+        runTest {
+            val cluster = Checked(this, seedAnswers = true)
+
+            assertTrue(cluster.check.answers())
+            assertEquals(1, cluster.seedChecks)
+            assertEquals(0, cluster.pings)
+        }
+
+    @Test
+    fun `with no seed answering, a PING that answers means the cluster is up`() =
+        runTest {
+            val cluster = Checked(this)
+
+            assertTrue(cluster.check.answers(), "the PING answered")
+            assertEquals(1, cluster.pings)
+        }
+
+    @Test
+    fun `with no seed answering, a PING that fails means the cluster is down, whatever it throws`() =
+        runTest {
+            val cancelledByGlide = CompletableFuture<String>().apply { cancel(true) }
+            val failures: List<Pair<String, suspend () -> Unit>> =
+                listOf(
+                    "RequestException" to { throw RequestException("connection in recovery") },
+                    "ClosingException" to { throw ClosingException("closed") },
+                    "a failed future" to {
+                        CompletableFuture<String>().apply { completeExceptionally(TimeoutException("t")) }.await()
+                    },
+                    "no client" to { throw IllegalStateException("no client") },
+                    "CancellationException" to { throw CancellationException("cancelled") },
+                    "a future that GLIDE cancelled" to { cancelledByGlide.await() },
+                )
+            for ((name, failure) in failures) {
+                val cluster = Checked(this, ping = failure)
+
+                val answer = runCatching { cluster.check.answers() }
+
+                assertEquals(Result.success(false), answer, name)
+                assertEquals(1, cluster.pings, "$name: the PING was sent")
+                assertFalse(cluster.check.answers(), "$name, again")
+                assertEquals(2, cluster.pings, "$name: a later call sends another PING")
+            }
+        }
+
+    @Test
+    fun `with no seed answering, a PING that does not end means the cluster is down after the timeout`() =
+        runTest {
+            val cluster = Checked(this, ping = { awaitCancellation() })
+
+            assertFalse(cluster.check.answers())
+            assertEquals(PING_TIMEOUT, currentTime)
+            assertEquals(1, cluster.pings)
+
+            assertFalse(cluster.check.answers(), "a later call checks again")
+            assertEquals(2 * PING_TIMEOUT, currentTime)
+            assertEquals(2, cluster.pings)
+        }
+
+    @Test
+    fun `callers that ask at the same time share one check of the seeds and one PING`() =
+        runTest {
+            val reply = CompletableDeferred<Unit>()
+            val cluster = Checked(this, ping = { reply.await() })
+
+            val callers = List(5) { async { cluster.check.answers() } }
+            runCurrent()
+            assertEquals(1, cluster.seedChecks, "one check of the seeds for the five callers")
+            assertEquals(1, cluster.pings, "one PING for the five callers")
+            reply.complete(Unit)
+
+            assertEquals(List(5) { true }, callers.awaitAll())
+            assertTrue(cluster.check.answers())
+            assertEquals(2, cluster.seedChecks, "a later call checks the seeds again")
+            assertEquals(2, cluster.pings, "a later call sends another PING")
+        }
+
+    @Test
+    fun `a caller that is cancelled gets its cancellation and the others still get the answer of the check`() =
+        runTest {
+            val reply = CompletableDeferred<Unit>()
+            val cluster = Checked(this, ping = { reply.await() })
+            var thrown: Throwable? = null
+            // The first one, which started the check.
+            val cancelled = launch { thrown = runCatching { cluster.check.answers() }.exceptionOrNull() }
+            val other = async { cluster.check.answers() }
+            runCurrent()
+            assertEquals(1, cluster.pings, "both wait for one PING")
+
+            cancelled.cancel()
+            runCurrent()
+
+            assertTrue(cancelled.isCompleted, "the cancelled caller does not wait for the PING")
+            assertTrue(thrown is CancellationException, "got $thrown")
+            assertTrue(other.isActive, "the other caller still waits")
+            reply.complete(Unit)
+            assertTrue(other.await(), "the check went on")
+            assertEquals(1, cluster.pings)
+            assertEquals(0L, currentTime, "nothing waited for the timeout")
+        }
+
+    @Test
+    fun `in cluster a RequestException with no seed answering is a refused order when the PING answers`() =
+        runTest {
+            val cluster = Checked(this)
+
+            val classified = classifyGlideError(RequestException("x"), cluster = true, cluster.check::answers)
+
+            assertFalse(classified.unavailable)
+            assertEquals("RequestException", classified.reason)
+            assertEquals(1, cluster.pings)
+        }
+
+    @Test
+    fun `in cluster a RequestException is unavailable when the PING fails or does not end`() =
+        runTest {
+            val failing = Checked(this, ping = { throw RequestException("connection in recovery") })
+            val silent = Checked(this, ping = { awaitCancellation() })
+
+            assertTrue(classifyGlideError(RequestException("x"), cluster = true, failing.check::answers).unavailable)
+            assertEquals(1, failing.pings)
+            assertEquals(0L, currentTime)
+            assertTrue(classifyGlideError(RequestException("x"), cluster = true, silent.check::answers).unavailable)
+            assertEquals(1, silent.pings)
+            assertEquals(PING_TIMEOUT, currentTime)
+        }
+
+    @Test
+    fun `orders that are refused together send a single PING`() =
+        runTest {
+            val reply = CompletableDeferred<Unit>()
+            val cluster = Checked(this, ping = { reply.await() })
+
+            val orders = List(5) { async { classifyGlideError(RequestException("x"), cluster = true, cluster.check::answers) } }
+            runCurrent()
+            assertEquals(1, cluster.pings)
+            reply.complete(Unit)
+
+            assertEquals(List(5) { false }, orders.awaitAll().map { it.unavailable })
+            assertEquals(1, cluster.pings)
+        }
+
+    private companion object {
+        const val PING_TIMEOUT = 1_000L
+    }
 }
