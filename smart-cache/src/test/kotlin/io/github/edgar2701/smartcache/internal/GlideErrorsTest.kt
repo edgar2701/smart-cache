@@ -233,7 +233,7 @@ class GlideErrorsTest {
     ) {
         var seedChecks = 0
 
-        /** The key of each probe, in the order they were made; null is the `PING` of an order without a key. */
+        /** The key of each probe, in the order they were made. */
         val probed = mutableListOf<String?>()
         val check =
             ClusterCheck(
@@ -255,7 +255,7 @@ class GlideErrorsTest {
             val cluster = Checked(seeds = { true })
 
             assertTrue(cluster.check.answers(KEY))
-            assertTrue(cluster.check.answers(null))
+            assertTrue(cluster.check.answers(DOWN_KEY))
             assertEquals(2, cluster.seedChecks)
             assertEquals(emptyList<String?>(), cluster.probed)
         }
@@ -266,8 +266,7 @@ class GlideErrorsTest {
             val cluster = Checked()
 
             assertTrue(cluster.check.answers(KEY), "the probe answered")
-            assertTrue(cluster.check.answers(null), "the probe of an order without a key answered")
-            assertEquals(listOf(KEY, null), cluster.probed)
+            assertEquals(listOf<String?>(KEY), cluster.probed)
         }
 
     @Test
@@ -286,16 +285,14 @@ class GlideErrorsTest {
                     "a future that GLIDE cancelled" to { cancelledByGlide.await() },
                 )
             for ((name, failure) in failures) {
-                for (key in listOf(KEY, null)) {
-                    val cluster = Checked(probe = { failure() })
+                val cluster = Checked(probe = { failure() })
 
-                    val answer = runCatching { cluster.check.answers(key) }
+                val answer = runCatching { cluster.check.answers(KEY) }
 
-                    assertEquals(Result.success(false), answer, "$name, key=$key")
-                    assertEquals(listOf(key), cluster.probed, "$name: the probe was made")
-                    assertFalse(cluster.check.answers(key), "$name, again")
-                    assertEquals(listOf(key, key), cluster.probed, "$name: a later call probes again")
-                }
+                assertEquals(Result.success(false), answer, name)
+                assertEquals(listOf<String?>(KEY), cluster.probed, "$name: the probe was made")
+                assertFalse(cluster.check.answers(KEY), "$name, again")
+                assertEquals(listOf<String?>(KEY, KEY), cluster.probed, "$name: a later call probes again")
             }
         }
 
@@ -307,9 +304,7 @@ class GlideErrorsTest {
             assertFalse(cluster.check.answers(KEY))
             assertEquals(PROBE_TIMEOUT, currentTime)
 
-            assertFalse(cluster.check.answers(null), "an order without a key, too")
-            assertEquals(2 * PROBE_TIMEOUT, currentTime)
-            assertEquals(listOf(KEY, null), cluster.probed)
+            assertEquals(listOf<String?>(KEY), cluster.probed)
         }
 
     @Test
@@ -327,7 +322,7 @@ class GlideErrorsTest {
                 )
             val reply = CompletableDeferred<Unit>()
             val cluster = Checked(seeds = seeds::anyAnswers, probe = { reply.await() })
-            val keys = listOf("app:users:1", "app:users:2", "app:users:3", "app:users:1", null)
+            val keys = listOf("app:users:1", "app:users:2", "app:users:3", "app:users:1", "app:users:4")
 
             val orders = keys.map { async { cluster.check.answers(it) } }
             runCurrent()

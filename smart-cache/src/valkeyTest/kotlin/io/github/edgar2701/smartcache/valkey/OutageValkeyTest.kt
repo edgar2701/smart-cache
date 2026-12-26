@@ -271,9 +271,7 @@ class OutageValkeyTest {
                         assertEquals("OK", cluster.cliOnNode(it, "config", "set", "min-replicas-to-write", "1"))
                     }
                     assertEquals(Item("load", "v5"), runBlocking { items.get("load") })
-                    assertFalse(caches.isInOutage(), "the refused SET of a load is a refusal: ${logger.lines}")
-                    assertEquals(Item("load{", "v6"), runBlocking { items.get("load{") })
-                    assertTrue(caches.isInOutage(), "the refused SET of a load of a key with no other key in its slot")
+                    assertTrue(caches.isInOutage(), "the refused SET of a load counts as no answer, although its slot answers reads")
                 } finally {
                     caches.close()
                 }
@@ -351,7 +349,7 @@ class OutageValkeyTest {
     }
 
     @Test
-    fun `with reads allowed while the cluster is down, a put and an invalidate are left pending, not refused`() {
+    fun `with reads allowed while the cluster is down, a put, an invalidate and the SET of a load are not taken for refused`() {
         ClusterValkey.start().use { cluster ->
             SeedForwarder(cluster.port).use { seed ->
                 val (configured, live, other) = cluster.nodePorts
@@ -364,17 +362,22 @@ class OutageValkeyTest {
                     (0 until 40)
                         .map { "k$it" }
                         .filter { cluster.cli("cluster", "keyslot", "$prefix:items:$it").toInt() * 3 / 16384 > 0 }
-                        .take(5)
-                val putId = ids.last()
-                val invalidated = ids.dropLast(1)
-                val keys = ids.map { "$prefix:items:$it" }
+                        .take(7)
+                val putId = ids[4]
+                val changedLaterId = ids[5]
+                // Not in Valkey: its get is answered, and the SET of its load is the order that fails.
+                val absentId = ids[6]
+                val invalidated = ids.take(4)
+                val keys = ids.minus(absentId).map { "$prefix:items:$it" }
                 val config = cluster.configThrough(seed).withRequestTimeout(java.time.Duration.ofSeconds(5))
-                // One instance for each kind of change, so that both are the first order of their instance that fails.
+                // One instance for each kind of order, so that each is the first order of its instance that fails.
                 val invalidating = SmartCaches.tiered(config, prefix)
                 val putting = SmartCaches.tiered(config, prefix)
+                val loading = SmartCaches.tiered(config, prefix)
                 try {
                     val onInvalidating = invalidating.items(AtomicInteger())
                     val onPutting = putting.items(AtomicInteger())
+                    val onLoading = loading.items(AtomicInteger())
                     keys.forEach { assertEquals("OK", cluster.cliOnNode(configured, "-c", "SET", it, "old", "PX", "300000")) }
 
                     cluster.stopNode(configured)
@@ -401,17 +404,29 @@ class OutageValkeyTest {
                     runBlocking { invalidated.drop(1).forEach { onInvalidating.invalidate(it) } }
                     assertEquals(invalidated.size, invalidating.pendingCount(), "every invalidation is pending")
 
+                    val absentKey = "$prefix:items:$absentId"
+                    assertEquals("0", cluster.cliOnNode(live, "-c", "EXISTS", absentKey), "premise: its get is answered, with nothing")
+                    assertFalse(loading.isInOutage())
+                    assertEquals(Item(absentId, "v1"), runBlocking { onLoading.get(absentId) }, "the value of the source")
+                    assertTrue(loading.isInOutage(), "the SET of a load in a cluster that is down is not a refusal")
+                    assertEquals(0, loading.pendingCount(), "a load is not a change")
+                    runBlocking { onLoading.invalidate(changedLaterId) }
+                    assertEquals(1, loading.pendingCount(), "the later invalidation is pending")
+
                     cluster.startNode(configured)
                     awaitRecovered(invalidating)
                     awaitRecovered(putting)
+                    awaitRecovered(loading)
                     assertEquals(0, invalidating.pendingCount())
                     assertEquals(0, putting.pendingCount())
+                    assertEquals(0, loading.pendingCount())
                     keys.forEach {
                         awaitCondition("the old value of $it is gone") { cluster.cliOnNode(live, "-c", "EXISTS", it) == "0" }
                     }
                 } finally {
                     invalidating.close()
                     putting.close()
+                    loading.close()
                 }
             }
         }
@@ -429,7 +444,7 @@ class OutageValkeyTest {
     }
 
     @Test
-    fun `with no seed answering, a refused read is probed on its own slot through the client`() {
+    fun `with no seed answering, only a refused read is probed, on its own slot, and any other order counts as no answer`() {
         ClusterValkey.start().use { cluster ->
             val config = cluster.config()
             // A check of the seeds that finds none, over a healthy cluster: only the probe through the client decides.
@@ -437,16 +452,22 @@ class OutageValkeyTest {
             val client = GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, null)
             val connection = GlideConnection(config, null, noSeed, client)
             try {
-                fun refusedOrderOn(key: String?): Boolean {
-                    val refused = CompletableFuture<String>().apply { completeExceptionally(RequestException("x")) }
-                    val failure = assertThrows<L2StoreException> { runBlocking { connection.call<String>(key) { refused } } }
-                    return failure.unavailable
-                }
+                val refused = CompletableFuture<String?>().apply { completeExceptionally(RequestException("x")) }
 
-                assertFalse(refusedOrderOn("app:users:1"), "its slot answers")
-                assertFalse(refusedOrderOn("app:users:{42}"), "its slot answers")
-                assertFalse(refusedOrderOn(null), "the PING answers")
-                assertTrue(refusedOrderOn("app:users:{"), "no key of its slot can be asked for")
+                fun countsAsNoAnswer(order: suspend () -> Any?): Boolean =
+                    assertThrows<L2StoreException> { runBlocking { order() } }.unavailable
+
+                assertFalse(countsAsNoAnswer { connection.call(reads = "app:users:1") { refused } }, "its slot answers")
+                assertFalse(countsAsNoAnswer { connection.call(reads = "app:users:{42}") { refused } }, "its slot answers")
+                assertTrue(countsAsNoAnswer { connection.call(reads = "app:users:{") { refused } }, "no key of its slot can be asked for")
+                // Their slot answers too, and so would a PING.
+                val noAnswer =
+                    mapOf(
+                        "a change" to countsAsNoAnswer { connection.call(writes = "app:users:1") { refused } },
+                        "the SET of a load" to countsAsNoAnswer { connection.callLoaded("app:users:1", { true }) { refused } },
+                        "an order without a key, such as PUBLISH" to countsAsNoAnswer { connection.call { refused } },
+                    )
+                assertEquals(noAnswer.mapValues { true }, noAnswer)
             } finally {
                 connection.close()
             }
