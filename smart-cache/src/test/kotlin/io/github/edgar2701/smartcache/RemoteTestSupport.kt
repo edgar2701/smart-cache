@@ -2,19 +2,30 @@
 package io.github.edgar2701.smartcache
 
 import com.github.benmanes.caffeine.cache.Ticker
+import glide.api.models.exceptions.TimeoutException
 import io.github.edgar2701.smartcache.internal.CacheRuntime
 import io.github.edgar2701.smartcache.internal.Checkpoints
 import io.github.edgar2701.smartcache.internal.L2Store
 import io.github.edgar2701.smartcache.internal.L2StoreException
+import io.github.edgar2701.smartcache.internal.OutageGate
+import io.github.edgar2701.smartcache.internal.RequestLimiter
 import io.github.edgar2701.smartcache.internal.ValueCodec
+import io.github.edgar2701.smartcache.internal.awaitGlide
 import io.github.edgar2701.smartcache.internal.valueCodecFor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.future.future
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import java.util.ResourceBundle
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlin.reflect.KType
 import kotlin.time.Duration
 
@@ -119,6 +130,15 @@ internal class InMemoryL2Store : L2Store {
         return written
     }
 
+    /** As [set]; a value that is no longer current is not sent, so nothing is recorded. */
+    override suspend fun setLoaded(
+        key: String,
+        value: ByteArray,
+        ttl: Duration,
+        onlyIfAbsent: Boolean,
+        isCurrent: () -> Boolean,
+    ): Boolean = isCurrent() && set(key, value, ttl, onlyIfAbsent)
+
     override suspend fun delete(key: String) {
         events += "DEL $key"
         enter(L2Op.DELETE, key)
@@ -151,6 +171,68 @@ internal class InMemoryL2Store : L2Store {
 
         /** A failure of an order that Valkey refused (permissions or data). */
         fun rejected(reason: String = "RequestException") = L2StoreException(reason, unavailable = false)
+    }
+}
+
+/**
+ * [inner] behind a [RequestLimiter], as `GlideL2Store` is: it has its order per key, and a failure without answer is a
+ * timeout of GLIDE. The `hook` of [inner] holds a request that was already handed over.
+ */
+internal class LimitedL2Store(
+    private val inner: InMemoryL2Store,
+) : L2Store by inner {
+    private val limiter = RequestLimiter()
+
+    /** [order] as the future GLIDE would return. */
+    private fun <T> handOver(
+        context: CoroutineContext,
+        order: suspend () -> T,
+    ): CompletableFuture<T> =
+        CoroutineScope(context).future(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                order()
+            } catch (failure: L2StoreException) {
+                if (failure.unavailable) throw TimeoutException("no answer")
+                throw failure
+            }
+        }
+
+    private suspend fun <T> send(
+        writes: String?,
+        order: suspend () -> T,
+    ): T {
+        val context = currentCoroutineContext().minusKey(Job)
+        return awaitGlide(limiter.send(writes) { handOver(context, order) }, cluster = false) { true }
+    }
+
+    override suspend fun get(key: String): ByteArray? = send(null) { inner.get(key) }
+
+    override suspend fun set(
+        key: String,
+        value: ByteArray,
+        ttl: Duration,
+        onlyIfAbsent: Boolean,
+    ): Boolean = send(key) { inner.set(key, value, ttl, onlyIfAbsent) }
+
+    override suspend fun setLoaded(
+        key: String,
+        value: ByteArray,
+        ttl: Duration,
+        onlyIfAbsent: Boolean,
+        isCurrent: () -> Boolean,
+    ): Boolean {
+        val context = currentCoroutineContext().minusKey(Job)
+        val reply =
+            limiter.sendLoaded<Boolean>(key, isCurrent) {
+                handOver<Boolean?>(context) { inner.set(key, value, ttl, onlyIfAbsent) }
+            }
+        return awaitGlide(reply, cluster = false) { true } == true
+    }
+
+    override suspend fun delete(key: String) = send(key) { inner.delete(key) }
+
+    override fun follow(gate: OutageGate) {
+        limiter.gate = gate
     }
 }
 

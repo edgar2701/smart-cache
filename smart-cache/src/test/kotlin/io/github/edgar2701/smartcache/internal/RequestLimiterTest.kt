@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CompletableFuture
@@ -382,5 +383,243 @@ class RequestLimiterTest {
             assertTrue(behind.isCompletedExceptionally)
             sent.futures.single().complete("")
             assertEquals(1, sent.futures.size)
+        }
+
+    // The SET of a load ([RequestLimiter.sendLoaded]).
+
+    /** Requests by name: which were handed over, in order, and how to answer each. */
+    private class Orders {
+        val sent = mutableListOf<String>()
+        private val answers = HashMap<String, CompletableFuture<String?>>()
+
+        fun order(name: String): () -> CompletableFuture<String?> =
+            {
+                sent += name
+                CompletableFuture<String?>().also { answers[name] = it }
+            }
+
+        fun answer(name: String) {
+            answers.getValue(name).complete("OK")
+        }
+
+        fun fail(
+            name: String,
+            failure: Throwable,
+        ) {
+            answers.getValue(name).completeExceptionally(failure)
+        }
+    }
+
+    private fun assertNotSent(load: CompletableFuture<String?>) {
+        assertTrue(load.isDone, "it does not wait")
+        assertFalse(load.isCompletedExceptionally, "not being sent is not a failure")
+        assertNull(load.join())
+    }
+
+    @Test
+    fun `a DEL asked after the SET of a load waits for it`() =
+        runTest {
+            val limiter = RequestLimiter()
+            val orders = Orders()
+
+            val load = limiter.sendLoaded("a", { true }, orders.order("SET a of the load"))
+            limiter.send("a", orders.order("DEL a"))
+            limiter.send("b", orders.order("DEL b"))
+            assertEquals(listOf("SET a of the load", "DEL b"), orders.sent)
+
+            orders.answer("SET a of the load")
+
+            assertEquals(listOf("SET a of the load", "DEL b", "DEL a"), orders.sent)
+            assertEquals("OK", load.join())
+        }
+
+    @Test
+    fun `the SET of a load with a write of its key under way is not sent, and does not wait`() =
+        runTest {
+            val limiter = RequestLimiter()
+            val orders = Orders()
+            limiter.send("a", orders.order("DEL a"))
+
+            val load = limiter.sendLoaded("a", { true }, orders.order("SET a of the load"))
+            limiter.sendLoaded("b", { true }, orders.order("SET b of the load"))
+
+            assertEquals(listOf("DEL a", "SET b of the load"), orders.sent)
+            assertNotSent(load)
+            orders.answer("DEL a")
+            assertEquals(listOf("DEL a", "SET b of the load"), orders.sent, "nor later")
+        }
+
+    @Test
+    fun `the SET of a load with a write of its key still waiting in line is not sent`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+            val orders = Orders()
+            limiter.send(orders.order("GET"))
+            limiter.send("a", orders.order("DEL a"))
+
+            val load = limiter.sendLoaded("a", { true }, orders.order("SET a of the load"))
+
+            assertNotSent(load)
+            orders.answer("GET")
+            orders.answer("DEL a")
+            assertEquals(listOf("GET", "DEL a"), orders.sent)
+        }
+
+    @Test
+    fun `the SET of a load that waited for a turn with its mark unchanged is sent, and holds its key`() =
+        runTest {
+            val limiter = RequestLimiter(2)
+            val orders = Orders()
+            limiter.send(orders.order("GET 1"))
+            limiter.send(orders.order("GET 2"))
+            limiter.sendLoaded("a", { true }, orders.order("SET a of the load"))
+            limiter.send("a", orders.order("DEL a"))
+
+            orders.answer("GET 1")
+            orders.answer("GET 2")
+            assertEquals(listOf("GET 1", "GET 2", "SET a of the load"), orders.sent, "the DEL waits behind it")
+
+            orders.answer("SET a of the load")
+            assertEquals(listOf("GET 1", "GET 2", "SET a of the load", "DEL a"), orders.sent)
+        }
+
+    @Test
+    fun `a load whose mark changed while it waited for a turn is not sent, and passes on its turn and its key`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+            val orders = Orders()
+            var current = true
+            limiter.send(orders.order("GET"))
+            val load = limiter.sendLoaded("a", { current }, orders.order("SET a of the load"))
+            limiter.send("b", orders.order("DEL b"))
+            limiter.send("a", orders.order("DEL a"))
+
+            current = false
+            orders.answer("GET")
+
+            assertEquals(listOf("GET", "DEL b"), orders.sent, "its turn goes to the next in line")
+            assertNotSent(load)
+            orders.answer("DEL b")
+            assertEquals(listOf("GET", "DEL b", "DEL a"), orders.sent, "its key goes to the DEL behind")
+        }
+
+    @Test
+    fun `a load whose mark had already changed is not sent, and keeps neither the free turn nor the key`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+            val orders = Orders()
+
+            val load = limiter.sendLoaded("a", { false }, orders.order("SET a of the load"))
+
+            assertNotSent(load)
+            limiter.send("a", orders.order("DEL a"))
+            assertEquals(listOf("DEL a"), orders.sent)
+        }
+
+    @Test
+    fun `no answer to the SET of a load tells the gate, and the DEL behind it is not sent`() =
+        runTest {
+            val gate = Gate()
+            val limiter = RequestLimiter().also { it.gate = gate }
+            val orders = Orders()
+            val load = limiter.sendLoaded("a", { true }, orders.order("SET a of the load"))
+            val behind = limiter.send("a", orders.order("DEL a"))
+
+            orders.fail("SET a of the load", TimeoutException("t"))
+            runCurrent()
+
+            assertEquals(listOf("TimeoutException"), gate.reasons)
+            assertEquals(listOf("SET a of the load"), orders.sent, "the waiting DEL is not sent")
+            assertTrue(load.isCompletedExceptionally)
+            val failure = runCatching { behind.await() }.exceptionOrNull() as L2StoreException
+            assertTrue(failure.unavailable && failure.refusedByOutage, "its key stays pending")
+        }
+
+    @Test
+    fun `a load that waited for a turn and finds outage mode fails as any other request`() =
+        runTest {
+            val gate = Gate()
+            val limiter = RequestLimiter(1).also { it.gate = gate }
+            val orders = Orders()
+            limiter.send(orders.order("GET"))
+            val load = limiter.sendLoaded("a", { true }, orders.order("SET a of the load"))
+
+            gate.isDown = true
+            orders.answer("GET")
+            runCurrent()
+
+            assertEquals(listOf("GET"), orders.sent)
+            val failure = runCatching { load.await() }.exceptionOrNull() as L2StoreException
+            assertTrue(failure.unavailable && failure.refusedByOutage)
+        }
+
+    @Test
+    fun `close fails the SET of a load that waits, and refuses a later one`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+            val orders = Orders()
+            limiter.send(orders.order("GET"))
+            val load = limiter.sendLoaded("a", { true }, orders.order("SET a of the load"))
+
+            limiter.close()
+
+            assertTrue(load.isCompletedExceptionally, "it is not a skipped one: it fails")
+            assertEquals("ClosingException", (runCatching { load.await() }.exceptionOrNull() as L2StoreException).reason)
+            val late = runCatching { limiter.sendLoaded("b", { true }, orders.order("SET b of the load")) }
+            assertEquals("ClosingException", (late.exceptionOrNull() as L2StoreException).reason)
+            orders.answer("GET")
+            assertEquals(listOf("GET"), orders.sent)
+        }
+
+    @Test
+    fun `a long line of loads that are not sent does not overflow the stack`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+            val orders = Orders()
+            var current = true
+            limiter.send(orders.order("GET"))
+            val loads = List(100_000) { limiter.sendLoaded("k$it", { current }, orders.order("SET k$it")) }
+            limiter.send(orders.order("last"))
+
+            current = false
+            orders.answer("GET")
+
+            assertEquals(listOf("GET", "last"), orders.sent.take(2))
+            assertEquals(2, orders.sent.size)
+            assertTrue(loads.all { it.isDone && !it.isCompletedExceptionally && it.join() == null })
+        }
+
+    @Test
+    fun `an isCurrent that throws with a free turn leaves neither the turn nor the key taken`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+            val orders = Orders()
+
+            val outcome =
+                runCatching {
+                    limiter.sendLoaded("a", { throw IllegalStateException("x") }, orders.order("SET a of the load"))
+                }
+            limiter.send("a", orders.order("DEL a"))
+
+            assertEquals(listOf("DEL a"), orders.sent)
+            assertTrue(outcome.getOrNull()?.isDone != false, "nobody is left waiting for it")
+        }
+
+    @Test
+    fun `an isCurrent that throws after waiting for a turn leaves neither the turn nor the key taken`() =
+        runTest {
+            val limiter = RequestLimiter(1)
+            val orders = Orders()
+            var broken = false
+            limiter.send(orders.order("GET"))
+            val load =
+                limiter.sendLoaded("a", { check(!broken).let { true } }, orders.order("SET a of the load"))
+            limiter.send("a", orders.order("DEL a"))
+
+            broken = true
+            orders.answer("GET")
+
+            assertEquals(listOf("GET", "DEL a"), orders.sent)
+            assertTrue(load.isDone, "nobody is left waiting for it")
         }
 }

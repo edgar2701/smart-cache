@@ -69,11 +69,22 @@ internal class GlideConnection internal constructor(
     suspend fun <T> call(
         writes: String? = null,
         request: (BaseClient) -> CompletableFuture<T>,
-    ): T {
+    ): T = exchange { current -> limiter.send(writes) { request(current) } }
+
+    /**
+     * [call] of the `SET` of a load on the key [writes]: `null` also when it was not sent ([RequestLimiter.sendLoaded]).
+     */
+    suspend fun <T : Any> callLoaded(
+        writes: String,
+        isCurrent: () -> Boolean,
+        request: (BaseClient) -> CompletableFuture<T?>,
+    ): T? = exchange { current -> limiter.sendLoaded(writes, isCurrent) { request(current) } }
+
+    private suspend fun <T> exchange(send: suspend (BaseClient) -> CompletableFuture<T>): T {
         val current = client ?: throw L2StoreException("ConnectionException", unavailable = true)
         val reply =
             try {
-                limiter.send(writes) { request(current) }
+                send(current)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (notSent: L2StoreException) {
@@ -254,17 +265,31 @@ internal class GlideL2Store internal constructor(
         ttl: Duration,
         onlyIfAbsent: Boolean,
     ): Boolean {
-        val options =
-            SetOptions
-                .builder()
-                .expiry(SetOptions.Expiry.Milliseconds(ttl.inWholeMilliseconds.coerceAtLeast(1)))
-                .apply { if (onlyIfAbsent) conditionalSetOnlyIfNotExist() }
-                .build()
+        val options = setOptions(ttl, onlyIfAbsent)
         // `SET ... NX PX` answers OK when it wrote and null when the key already held a value (§5.1).
-        // A SET NX writes nothing over a value: it need not wait behind the writes of its key (§3.3 covers it).
-        val writes = key.takeUnless { onlyIfAbsent }
-        return connection.call(writes) { it.set(gs(key), gs(value), options) } != null
+        return connection.call(key) { it.set(gs(key), gs(value), options) } != null
     }
+
+    override suspend fun setLoaded(
+        key: String,
+        value: ByteArray,
+        ttl: Duration,
+        onlyIfAbsent: Boolean,
+        isCurrent: () -> Boolean,
+    ): Boolean {
+        val options = setOptions(ttl, onlyIfAbsent)
+        return connection.callLoaded(key, isCurrent) { it.set(gs(key), gs(value), options) } != null
+    }
+
+    private fun setOptions(
+        ttl: Duration,
+        onlyIfAbsent: Boolean,
+    ): SetOptions =
+        SetOptions
+            .builder()
+            .expiry(SetOptions.Expiry.Milliseconds(ttl.inWholeMilliseconds.coerceAtLeast(1)))
+            .apply { if (onlyIfAbsent) conditionalSetOnlyIfNotExist() }
+            .build()
 
     override suspend fun delete(key: String) {
         connection.call(key) { it.del(arrayOf<GlideString>(gs(key))) }

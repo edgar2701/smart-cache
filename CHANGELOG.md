@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - A deletion that Valkey refuses while an instance recovers from an outage (for example `READONLY` or `NOREPLICAS` during a failover) is now tried again until Valkey accepts it or the `ttl` passes. Before, the key was forgotten and the instance could serve its old value until `ttl`.
+- A load that was under way when `write`, `invalidate` or `put` ended could store the previous value in Valkey after the change, and the same instance then read it until `ttl`. A load no longer stores its value once the key changed in its instance.
 
 ## [0.1.0] - 2026-12-24
 

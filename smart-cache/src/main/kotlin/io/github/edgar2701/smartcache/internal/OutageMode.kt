@@ -111,7 +111,10 @@ internal class OutageMode(
     /** Set by [close]: from then on nothing enters outage mode, and no line says so. */
     @Volatile private var closing = false
 
-    /** The keys of the orders and notices under way, with how many of each; guarded by [lock]. */
+    /**
+     * The keys of the orders and notices under way, with how many of each, for [close] and [isUnderWay]; guarded by
+     * [lock]. An order is counted from before it is handed over until what follows it, its drop included, is done.
+     */
     private val sending = HashMap<Pending, Int>()
 
     /** The keys that the recovery took from [pending] and has not deleted yet; guarded by [lock]. */
@@ -294,6 +297,12 @@ internal class OutageMode(
     ) {
         synchronized(lock) { sending.computeIfPresent(Pending(cache, encoded)) { _, count -> (count - 1).takeIf { it > 0 } } }
     }
+
+    /** Whether an order or a notice of [encoded] in [cache] is counted as under way ([count]). */
+    fun isUnderWay(
+        cache: String,
+        encoded: String,
+    ): Boolean = synchronized(lock) { Pending(cache, encoded) in sending }
 
     /**
      * Sends [order], the `DEL` or `SET` of [encoded] in [cache]. `false` if it got no answer or was not sent: the key is

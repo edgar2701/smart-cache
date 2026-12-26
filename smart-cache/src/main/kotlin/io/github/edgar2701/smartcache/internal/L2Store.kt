@@ -22,6 +22,21 @@ internal interface L2Store {
         onlyIfAbsent: Boolean,
     ): Boolean
 
+    /**
+     * The `SET` of a load: as [set], for a value read from the source. Returns `false` when it was not written, which
+     * includes not sent because [isCurrent] was `false` right before handing it to Valkey, or because another write of
+     * [key] was uncompleted; neither is a failure.
+     *
+     * [isCurrent] may be called from any thread and must not block.
+     */
+    suspend fun setLoaded(
+        key: String,
+        value: ByteArray,
+        ttl: Duration,
+        onlyIfAbsent: Boolean,
+        isCurrent: () -> Boolean,
+    ): Boolean
+
     /** Deletes [key]; deleting a missing key is not an error. */
     suspend fun delete(key: String)
 

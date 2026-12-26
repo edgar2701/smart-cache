@@ -363,9 +363,11 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     }
 
     /**
-     * §3's `get` after the single flight: read L2; on a miss ask the source and store with `SET NX`; in `tiered`, keep
-     * in L1 what L2 holds if the mark did not change. During an outage, for an undeleted key, or once an order of this
-     * load gets no answer, §3.2's instead ([loadDuringOutage]).
+     * §3's `get` after the single flight: read L2; on a miss ask the source and store with `SET NX` (without `NX` over
+     * unreadable bytes), which is not sent if the mark changed, the key has an uncompleted write or, without `NX`, an
+     * order of the key is under way in this instance; in `tiered`, keep in L1 what L2 holds if the mark did not change.
+     * During an outage, for an undeleted key, or once an order of this load gets no answer, §3.2's instead
+     * ([loadDuringOutage]).
      */
     private suspend fun load(
         encoded: String,
@@ -423,10 +425,15 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                 warn("A loaded value could not be encoded and is not stored in Valkey: ${failure.javaClass.simpleName}")
                 return value
             }
+        // Without NX the SET would replace the value of a `put` whose SET is over but whose second drop has not changed
+        // the mark yet; its order is still under way. That is looked up first: an order that ends between both checks
+        // has already changed the mark. One not yet counted sends its write after this SET. With NX, no lock is needed.
+        val isCurrent = { !(overwrite && outage.isUnderWay(name, encoded)) && marks.read(encoded) == mark }
         val written =
             try {
-                // `false` means NX found another value: it stays, and the loaded value is returned without a re-read (§3).
-                l2.set(l2Key, bytes, options.ttl, onlyIfAbsent = !overwrite)
+                // `false`: NX found another value, which stays, or the SET was not sent because of a change of the key (§3.2).
+                // Either way the loaded value is returned without a re-read (§3).
+                l2.setLoaded(l2Key, bytes, options.ttl, onlyIfAbsent = !overwrite, isCurrent = isCurrent)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: L2StoreException) {
@@ -443,7 +450,8 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                 false
             }
         checkpoints.afterL2Set(encoded)
-        // In normal mode L1 keeps a loaded value only if L2 has it: not if NX found another value or Valkey refused the SET.
+        // In normal mode L1 keeps a loaded value only if L2 has it: not if the SET was not sent, NX found another value or
+        // Valkey refused it.
         if (written) options.localTtl?.let { storeInLocal(encoded, value, mark, it) }
         if (!tiered) checkpoints.afterStore(encoded)
         return value
