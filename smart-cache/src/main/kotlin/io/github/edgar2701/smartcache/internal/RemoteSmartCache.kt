@@ -219,6 +219,8 @@ internal class RemoteSmartCache<K : Any, V : Any>(
 
     override fun loadsInFlight(): Int = flights.size
 
+    override fun openMarks(): Int = marks.openCount
+
     override fun hasThreadWaitingForMark(encoded: String): Boolean = marks.lockOf(encoded).hasQueuedThreads()
 
     /** §3's "notice received" for a notice of another instance: only `drop`. */

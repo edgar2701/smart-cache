@@ -18,6 +18,9 @@ internal class Marks {
     private val counters = AtomicLongArray(STRIPES)
     private val locks = Array(STRIPES) { ReentrantLock() }
 
+    /** Marks open now. No mark is opened yet. */
+    val openCount: Int get() = 0
+
     fun read(key: String): Long = counters.get(stripeOf(key))
 
     /** Runs [block] with the lock of [key]'s counter; the counter is only incremented inside it, through [bump]. */

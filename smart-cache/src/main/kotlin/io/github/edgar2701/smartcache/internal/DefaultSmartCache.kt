@@ -196,6 +196,8 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     /** Loads in flight. Used by tests. */
     override fun loadsInFlight(): Int = flights.size
 
+    override fun openMarks(): Int = marks.openCount
+
     /** Whether a thread waits for the lock of [encoded]'s mark. Used by tests. */
     override fun hasThreadWaitingForMark(encoded: String): Boolean = marks.lockOf(encoded).hasQueuedThreads()
 
