@@ -834,7 +834,7 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 
 **Detail**
 - Each load, and each `put` that may store in memory, opens a mark of its key when it starts and closes it when it ends, also if it fails or is cancelled. `drop(key)` changes only the open marks of that key; the recovery and `loadTimeout` do what they do today, over the open marks.
-- Only keys with an open mark take memory. A mark of a load whose source is still blocked after `loadTimeout` stays until the source returns, like its coroutine.
+- Only keys with an open mark take memory. A mark leaves memory as soon as it changes or is closed, so that of a load whose source is still blocked after `loadTimeout` does not stay.
 - A closed mark counts as changed: a `SET` of a load still waiting for its turn may look at it after the load was cancelled.
 - The 256 locks stay: sharing a lock only makes a thread wait an instant; it discards nothing. Checking the mark and storing are still one step under that lock.
 - In a `put` during an outage (`RemoteSmartCache.putDuringOutage`), a load that starts between its `drop` and its store may replace the value of the `put` in memory by the one it reads from the source, up to `outageTtl` (found and reproduced in the review of 10.2). The store of the `put` is a change of the key in the same step under the lock: if nobody else changed the key since the `put` started, it changes the marks of the loads under way and stores; if somebody did, it stores nothing. The same goes for a `put` whose `SET` gets no answer. A second `drop` before the store is not enough: a load can still start between both.
@@ -845,7 +845,7 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 **Tests**
 - In the three modes: with two keys that today share a group (the audit used `a` and `b42`), invalidating one during the load of the other does not prevent storing it, and the source is queried once.
 - Changing the key itself still discards its load. The existing tests of `drop`, `put`, recovery and `loadTimeout` pass without relaxing them.
-- After 10 000 loads that end well, fail, expire or are cancelled, no mark stays open.
+- After 10 000 loads that end well, fail, expire or are cancelled, no key stays in the memory of the marks.
 - A load that starts while a `put` is under way during an outage, or whose `SET` gets no answer, does not replace the value of the `put` in memory.
 
 **Done when** the commands of `CLAUDE.md` pass. Reviewers: the task's and `cache-consistency-reviewer`.
