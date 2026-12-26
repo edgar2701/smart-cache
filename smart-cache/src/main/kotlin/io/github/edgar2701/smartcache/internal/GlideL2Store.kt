@@ -63,7 +63,7 @@ internal class GlideConnection internal constructor(
     private val clusterCheck =
         ClusterCheck(
             seedsAnswer = seeds::anyAnswers,
-            probe = ::probeCluster,
+            probe = ::probeSlot,
             timeoutMillis = config.requestTimeoutMillis.toLong(),
         )
 
@@ -74,33 +74,29 @@ internal class GlideConnection internal constructor(
     /**
      * Runs [request] on the client, in its turn ([RequestLimiter]), and classifies its failure; without a client, Valkey
      * has not answered yet. Cancelling the caller ends its wait, not the request, which is sent all the same. [reads] is
-     * the Valkey key that the order reads; [writes], the one it changes by order of the user, held while uncompleted.
-     * With no seed answering, the refusal of a change is never probed ([ClusterCheck]): it counts as no answer.
+     * the Valkey key of a `GET`, the only order that is probed when no seed answers ([ClusterCheck]); [writes], the one
+     * that the order changes, held while uncompleted. An order that writes always names [writes].
      */
     suspend fun <T> call(
         reads: String? = null,
         writes: String? = null,
         request: (BaseClient) -> CompletableFuture<T>,
     ): T =
-        exchange({ if (writes == null) clusterCheck.answers(reads) else seeds.anyAnswers() }) { current ->
+        exchange({ if (reads == null) seeds.anyAnswers() else clusterCheck.answers(reads) }) { current ->
             limiter.send(writes) { request(current) }
         }
 
     /**
      * [call] of the `SET` of a load on the key [writes]: `null` also when it was not sent ([RequestLimiter.sendLoaded]).
-     * It is not a change by the user, so it is probed like a read of its key.
      */
     suspend fun <T : Any> callLoaded(
         writes: String,
         isCurrent: () -> Boolean,
         request: (BaseClient) -> CompletableFuture<T?>,
-    ): T? =
-        exchange({ clusterCheck.answers(writes) }) { current ->
-            limiter.sendLoaded(writes, isCurrent) { request(current) }
-        }
+    ): T? = exchange { current -> limiter.sendLoaded(writes, isCurrent) { request(current) } }
 
     private suspend fun <T> exchange(
-        clusterAnswers: suspend () -> Boolean,
+        clusterAnswers: suspend () -> Boolean = seeds::anyAnswers,
         send: suspend (BaseClient) -> CompletableFuture<T>,
     ): T {
         val current = client ?: throw L2StoreException("ConnectionException", unavailable = true)
@@ -124,14 +120,10 @@ internal class GlideConnection internal constructor(
         }
     }
 
-    /** The probe of [ClusterCheck]: a `GET` in the slot of [key], whose value is ignored, or a `PING` without a key. */
-    private suspend fun probeCluster(key: String?) {
-        val current = checkNotNull(client as? GlideClusterClient) { "no cluster client" }
-        if (key == null) {
-            current.ping().await()
-        } else {
-            current.get(gs(checkNotNull(sameSlotKey(key)) { "no other key in the slot" })).await()
-        }
+    /** The probe of [ClusterCheck]: a `GET` of another key in the slot of [key], whose value is ignored. */
+    private suspend fun probeSlot(key: String) {
+        val current = checkNotNull(client) { "no client" }
+        current.get(gs(checkNotNull(sameSlotKey(key)) { "no other key in the slot" })).await()
     }
 
     /** Sends `PING`. */
@@ -150,7 +142,7 @@ internal class GlideConnection internal constructor(
     /**
      * For the orders of the startup and of the probe, the first of a lazy client. When it cannot open its connection,
      * GLIDE 2.6.0 gives up after a few seconds: with a longer `requestTimeout` that ends in a `RequestException`, the type
-     * of a refusal. The TCP check tells them apart: with no seed answering, it is a Valkey that does not
+     * of a refusal. As in cluster, only the TCP check tells them apart: with no seed answering, it is a Valkey that does not
      * answer. A refused password or permission comes from a server that answers, and stays a refusal.
      */
     suspend fun <T> noAnswerWithoutSeed(order: suspend () -> T): T =
@@ -289,7 +281,7 @@ internal class GlideConnection internal constructor(
 internal class GlideL2Store internal constructor(
     internal val connection: GlideConnection,
 ) : L2Store {
-    override suspend fun get(key: String): ByteArray? = connection.call(key) { it.get(gs(key)) }?.bytes
+    override suspend fun get(key: String): ByteArray? = connection.call(reads = key) { it.get(gs(key)) }?.bytes
 
     override suspend fun set(
         key: String,

@@ -36,8 +36,8 @@ import kotlin.coroutines.cancellation.CancellationException
  *   `SUBSCRIBE` also use the TCP check ([GlideConnection.noAnswerWithoutSeed]);
  * - a refused password, NOAUTH, a missing ACL permission, WRONGTYPE: RequestException;
  * - cluster, every node down (and right after one stops): RequestException ("connection in recovery"), the same type as
- *   a refused order. A TCP check of the seeds ([SeedCheck]) tells them apart; when none answers, a change by the user
- *   counts as no answer, and any other order is probed through the client ([ClusterCheck]); the message is never read.
+ *   a refused order. A TCP check of the seeds ([SeedCheck]) tells them apart; when none answers, a read is also probed
+ *   through the client ([ClusterCheck]), and any other order counts as no answer. The message is never read.
  * Only GlideL2Store, GlideInvalidationBus and this file name GLIDE classes: `local` mode never loads them (PLAN §5.1).
  */
 
@@ -117,29 +117,25 @@ internal fun sameSlotKey(key: String): String? {
 }
 
 /**
- * Whether a cluster answers the order that failed: a seed by TCP or, when none does, a [probe] through the client, which
- * knows the discovered nodes, so that a stopped configured node does not look like a stopped cluster. A [probe] that
- * throws, or does not end within [timeoutMillis], is no answer.
+ * Whether a cluster answers the read that failed: a seed by TCP or, when none does, a [probe] through the client, which
+ * knows the discovered nodes, so that a stopped configured node does not look like a stopped cluster. The [probe] is a
+ * `GET` of another key of the same slot ([sameSlotKey]); one that throws, or does not end within [timeoutMillis], is no
+ * answer.
  *
- * Probed: a read and the `SET` of a load, with a `GET` in the slot of their key ([sameSlotKey]), and an order without a
- * key, with a `PING`. Not probed: a change of a key by the user (`DEL`, the `SET` of a `put`), which asks only the
- * seeds. A probe answered after the order, or by a cluster that serves reads and refuses writes
- * (`cluster-allow-reads-when-down`), would take a lost deletion for a refusal.
- *
- * A keyed order is not probed with `PING`: in `CLUSTERDOWN`, once `requestTimeout` is longer than about 4 s, GLIDE 2.6.0
- * ends keyed orders with a `RequestException` while `PING` still answers. The slot is the same one because the answer of
- * one node says nothing about another. Each order makes its own probe, in its caller's coroutine: an answer to another
- * slot, or to an earlier order, says nothing about this one. Only the check of the seeds is shared ([SeedCheck]).
+ * Only for reads: only another read proves that a read was refused. For any other order, a probe answered later, or by a
+ * cluster that serves reads and refuses writes (`cluster-allow-reads-when-down`), would hide an outage and lose
+ * deletions. Each read makes its own probe, in its caller's coroutine: an answer to another slot, or to an earlier read,
+ * says nothing about this one. Only the check of the seeds is shared ([SeedCheck]).
  */
 internal class ClusterCheck(
     private val seedsAnswer: suspend () -> Boolean,
-    private val probe: suspend (key: String?) -> Unit,
+    private val probe: suspend (key: String) -> Unit,
     private val timeoutMillis: Long,
 ) {
-    /** Whether the cluster answers, asked for the order on [key] that failed; null for an order without a key. */
-    suspend fun answers(key: String?): Boolean = seedsAnswer() || probeAnswers(key)
+    /** Whether the cluster answers, asked for the read of [key] that failed. */
+    suspend fun answers(key: String): Boolean = seedsAnswer() || probeAnswers(key)
 
-    private suspend fun probeAnswers(key: String?): Boolean =
+    private suspend fun probeAnswers(key: String): Boolean =
         try {
             withTimeoutOrNull(timeoutMillis) { probe(key) } != null
         } catch (_: Exception) {
