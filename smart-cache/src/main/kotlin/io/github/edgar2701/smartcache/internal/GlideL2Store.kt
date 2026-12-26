@@ -73,26 +73,34 @@ internal class GlideConnection internal constructor(
 
     /**
      * Runs [request] on the client, in its turn ([RequestLimiter]), and classifies its failure; without a client, Valkey
-     * has not answered yet. Cancelling the caller ends its wait, not the request, which is sent all the same. [key] is
-     * the Valkey key of the order, for the classification; [writes], the key it holds while uncompleted.
+     * has not answered yet. Cancelling the caller ends its wait, not the request, which is sent all the same. [reads] is
+     * the Valkey key that the order reads; [writes], the one it changes by order of the user, held while uncompleted.
+     * With no seed answering, the refusal of a change is never probed ([ClusterCheck]): it counts as no answer.
      */
     suspend fun <T> call(
-        key: String? = null,
+        reads: String? = null,
         writes: String? = null,
         request: (BaseClient) -> CompletableFuture<T>,
-    ): T = exchange(key) { current -> limiter.send(writes) { request(current) } }
+    ): T =
+        exchange({ if (writes == null) clusterCheck.answers(reads) else seeds.anyAnswers() }) { current ->
+            limiter.send(writes) { request(current) }
+        }
 
     /**
      * [call] of the `SET` of a load on the key [writes]: `null` also when it was not sent ([RequestLimiter.sendLoaded]).
+     * It is not a change by the user, so it is probed like a read of its key.
      */
     suspend fun <T : Any> callLoaded(
         writes: String,
         isCurrent: () -> Boolean,
         request: (BaseClient) -> CompletableFuture<T?>,
-    ): T? = exchange(writes) { current -> limiter.sendLoaded(writes, isCurrent) { request(current) } }
+    ): T? =
+        exchange({ clusterCheck.answers(writes) }) { current ->
+            limiter.sendLoaded(writes, isCurrent) { request(current) }
+        }
 
     private suspend fun <T> exchange(
-        key: String?,
+        clusterAnswers: suspend () -> Boolean,
         send: suspend (BaseClient) -> CompletableFuture<T>,
     ): T {
         val current = client ?: throw L2StoreException("ConnectionException", unavailable = true)
@@ -105,10 +113,10 @@ internal class GlideConnection internal constructor(
                 throw notSent
             } catch (failure: Exception) {
                 // GLIDE can also fail before it returns a future, for example on a closed client.
-                throw classifyGlideError(failure, cluster) { clusterCheck.answers(key) }
+                throw classifyGlideError(failure, cluster, clusterAnswers)
             }
         return try {
-            awaitGlide(reply, cluster) { clusterCheck.answers(key) }
+            awaitGlide(reply, cluster, clusterAnswers)
         } catch (failure: L2StoreException) {
             // What GLIDE says of a request that `close()` cut short is not a refusal of Valkey.
             if (closed) throw L2StoreException(failure.reason, unavailable = true)
@@ -291,7 +299,7 @@ internal class GlideL2Store internal constructor(
     ): Boolean {
         val options = setOptions(ttl, onlyIfAbsent)
         // `SET ... NX PX` answers OK when it wrote and null when the key already held a value (§5.1).
-        return connection.call(key, writes = key) { it.set(gs(key), gs(value), options) } != null
+        return connection.call(writes = key) { it.set(gs(key), gs(value), options) } != null
     }
 
     override suspend fun setLoaded(
@@ -316,7 +324,7 @@ internal class GlideL2Store internal constructor(
             .build()
 
     override suspend fun delete(key: String) {
-        connection.call(key, writes = key) { it.del(arrayOf<GlideString>(gs(key))) }
+        connection.call(writes = key) { it.del(arrayOf<GlideString>(gs(key))) }
     }
 
     override fun follow(gate: OutageGate) {
