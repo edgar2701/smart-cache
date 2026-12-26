@@ -12,7 +12,7 @@ In Valkey, values are stored as protobuf; you write no codec.
 
 ## Quick start
 
-Add the library (version **0.1.0**; whether it is published yet is under [Status](#status)):
+Add the library (version **0.1.0**):
 
 The library is one artifact, from Maven Central (`mavenCentral()` in your repositories). There is nothing else to add for the native library of GLIDE: its JAR carries the binaries for Linux (glibc and musl) and macOS, on x86_64 and aarch64, and for Windows on x86_64.
 
@@ -130,7 +130,7 @@ public final class LocalExample {
 
 ## Status
 
-The first version is **0.1.0**. Whether you can already download it is shown by its [page on Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701/smart-cache): until that page lists 0.1.0, it is not published and the coordinates above do not resolve. Before version 1.0 the API can still change. See [CHANGELOG.md](CHANGELOG.md) for what each version contains; the design is in [PLAN.md](PLAN.md).
+The latest version is **0.1.0**, published on [Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701/smart-cache). Before version 1.0 the API can still change. See [CHANGELOG.md](CHANGELOG.md) for what each version contains; the design is in [PLAN.md](PLAN.md).
 
 - Java 11 or later.
 - To compile Kotlin code against it, Kotlin 2.2 or later; an older compiler cannot read the library. Java projects need no Kotlin plugin.
