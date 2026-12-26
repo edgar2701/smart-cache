@@ -543,7 +543,7 @@ internal class OutageMode(
             }
             checkpoints.beforeRecoveryStep(RecoveryStep.BUMP_MARKS)
             val all = caches()
-            all.forEach { it.bumpAllMarks() }
+            all.forEach { it.changeAllMarks() }
             checkpoints.beforeRecoveryStep(RecoveryStep.CLEAR_MEMORY)
             all.forEach { it.clearAfterOutage() }
             checkpoints.beforeRecoveryStep(RecoveryStep.SWITCH)

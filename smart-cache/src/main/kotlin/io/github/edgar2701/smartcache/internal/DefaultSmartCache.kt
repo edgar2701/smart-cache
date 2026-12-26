@@ -130,8 +130,8 @@ internal class DefaultSmartCache<K : Any, V : Any>(
             scope,
             loadTimeout = options.loadTimeout,
             timerDispatcher = runtime.timerDispatcher,
-            // The late load must store nothing: changing the mark is enough, `storeInLocal` checks it under the lock.
-            onTimeout = { encoded -> marks.withStripe(encoded) { marks.bump(encoded) } },
+            // The late load must store nothing: changing its mark is enough, `storeInLocal` checks it under the lock.
+            onTimeout = { encoded -> marks.withStripe(encoded) { marks.change(encoded) } },
             timeoutError = { LoadTimeoutException("The load did not finish within loadTimeout") },
             closedError = ::closedException,
             sourceCancelledError = { cancellation ->
@@ -181,8 +181,8 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     ) {
         val encoded = encode(key)
         marks.withStripe(encoded) {
-            // `drop` and the store are one step: a load that finishes now sees the changed mark and stores nothing.
-            marks.bump(encoded)
+            // `drop` and the store are one step: a load that finishes now sees its mark changed and stores nothing.
+            marks.change(encoded)
             flights.forget(encoded)
             local.put(encoded, value, options.ttl)
         }
@@ -204,10 +204,10 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     /** Entries held in memory. Used by tests. */
     override fun entryCount(): Long = local.entryCount()
 
-    /** §3's `drop`: increments the mark, detaches the load in flight and removes the entry, in that order. */
+    /** §3's `drop`: changes the open marks of the key, detaches the load in flight and removes the entry, in that order. */
     private fun drop(encoded: String) {
         marks.withStripe(encoded) {
-            marks.bump(encoded)
+            marks.change(encoded)
             flights.forget(encoded)
             local.invalidate(encoded)
         }
@@ -238,15 +238,13 @@ internal class DefaultSmartCache<K : Any, V : Any>(
         encoded: String,
         key: K,
         deadline: SourceDeadline,
-    ): V? {
-        val mark = marks.read(encoded)
-        checkpoints.afterMark(encoded)
-        val loaded = deadline.around { source(key) }
-        checkpoints.afterSource(encoded)
-        val value = loaded ?: return null
-        storeInLocal(encoded, value, mark)
-        return value
-    }
+    ): V? =
+        marks.during(encoded) { mark ->
+            checkpoints.afterMark(encoded)
+            val loaded = deadline.around { source(key) }
+            checkpoints.afterSource(encoded)
+            loaded?.also { storeInLocal(encoded, it, mark) }
+        }
 
     /**
      * §3's `storeInL1(mark)`. Checking the mark and storing are one step under the lock of the mark, so the second check
@@ -255,12 +253,12 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     private suspend fun storeInLocal(
         encoded: String,
         value: V,
-        mark: Long,
+        mark: Marks.Mark,
     ) {
-        if (marks.read(encoded) != mark) return
+        if (!mark.isCurrent) return
         checkpoints.beforeStore(encoded)
         marks.withStripe(encoded) {
-            if (marks.read(encoded) == mark) {
+            if (mark.isCurrent) {
                 checkpoints.insideStore(encoded)
                 local.put(encoded, value, options.ttl)
             }
