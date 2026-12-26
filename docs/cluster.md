@@ -12,5 +12,6 @@ Pass `withCluster(true)` to `ValkeyConfig`, with the address of any node: see th
 
 - With **one primary down**, the instance can alternate between normal and outage mode every 5 s. Each turn empties its memory and writes two log lines.
 - During a normal restart of a cluster that was down when the instance started, the log can show **once** a `WARNING` saying that the failure is not an outage and to check credentials and configuration, if a node accepts TCP before the cluster is ready. The instance keeps trying.
+- If the node of `host` goes down and the rest of the cluster keeps working, the instance keeps using it. But an instance that **starts** while no address of `host` answers stays in outage mode until one does: use a `host` that resolves to several nodes.
 
 What the caches do without Valkey is in [When Valkey fails](../README.md#when-valkey-fails).
