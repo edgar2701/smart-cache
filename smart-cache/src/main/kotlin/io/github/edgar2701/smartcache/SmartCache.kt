@@ -71,7 +71,7 @@ public interface SmartCache<K : Any, V : Any> {
      *
      * In `remote` and `tiered` modes, throws [SmartCacheException] when the value cannot be encoded, or when Valkey
      * refuses the order (data or permissions; a Valkey that does not answer is not an error). When Valkey refuses the
-     * store, the library tries to delete the key again every 5 s until Valkey accepts it or `ttl` passes, and meanwhile
+     * store, the library tries to delete the key every 5 s until Valkey accepts it or `ttl` passes, and meanwhile
      * this instance asks the source for it.
      *
      * Once the order is given, cancelling the caller does not undo it: the value is stored all the same.
