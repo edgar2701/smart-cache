@@ -35,7 +35,8 @@ import kotlin.time.Duration
  * operation and of nothing else. A load logs it and goes on with the source; it keeps the loaded value in L1 only if
  * L2 has it (a value read from L2, or a SET that wrote). `put`, `invalidate` and `write` throw [SmartCacheException]
  * after trying ([InvalidationFailedException] from a `write` whose block completed), and in `tiered` the notice is
- * published all the same.
+ * published all the same. The key of such a `put`, `invalidate` or `write` is left undeleted: its `DEL` is retried, and
+ * meanwhile its `get` behaves as during an outage (§3.2).
  *
  * Nothing that reaches a log or an exception holds a key, a value or a password: of a failure only the class name
  * is kept, and the original is never attached.
