@@ -9,6 +9,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertAll
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -838,6 +840,127 @@ class OutageRefusedChangeTest {
                 l2.refusing = true
                 overflow(users)
                 assertEquals(2, env.overflowWarnings(), "the set overflowed again after it was empty")
+            }
+        }
+
+    // 12. A slow round: the ttl of a key passes while the round is still busy with the key before it.
+
+    /** The bytes another instance would leave in L2 for [key] after storing a new value of it. */
+    private suspend fun TestScope.valueOfOtherInstance(
+        mode: RefusedMode,
+        key: Long,
+    ): ByteArray {
+        val elsewhere = RefusedEnv()
+        return open(elsewhere, mode).use { caches ->
+            caches.users(elsewhere, mode).put(key, UserDto("$key", "other"))
+            checkNotNull(elsewhere.l2.peek("app:users:$key"))
+        }
+    }
+
+    /**
+     * Refuses at 0 s an `invalidate` of key 1 and then one of key 2, both with a ttl of 6 s. The retry `DEL` of key 1,
+     * sent at 5 s, is held until 7 s and refused. At 6.5 s another instance stores a new value of key 2 in L2. [then]
+     * runs at 7 s, with the bytes of that value.
+     */
+    private suspend fun TestScope.slowRound(
+        env: RefusedEnv,
+        mode: RefusedMode,
+        then: suspend (users: SmartCache<Long, UserDto>, stored: ByteArray) -> Unit,
+    ) {
+        val stored = valueOfOtherInstance(mode, key = 2)
+        val gate = Gate()
+        var hold = false
+        env.l2.hook = { op, key ->
+            if (op == L2Op.DELETE && key == "app:users:1" && hold) {
+                hold = false
+                gate.pass()
+                throw InMemoryL2Store.rejected()
+            }
+            env.refuse(op)
+        }
+        open(env, mode).use { caches ->
+            val users = caches.users(env, mode, life = 6.seconds)
+            users.get(1)
+            users.get(2)
+            env.refusals = 2
+            assertThrowsSuspend<SmartCacheException> { users.invalidate(1) }
+            assertThrowsSuspend<SmartCacheException> { users.invalidate(2) }
+            hold = true
+            try {
+                step(5.seconds)
+                assertTrue(gate.reached.isCompleted, "the retry DEL of key 1 is under way")
+                assertEquals(1, env.dels(2), "key 2 waits for key 1 in the same round")
+
+                step(1500.milliseconds)
+                env.l2.seed("app:users:2", stored)
+                step(500.milliseconds)
+                gate.release.complete(Unit)
+                runCurrent()
+
+                then(users, stored)
+            } finally {
+                gate.release.complete(Unit)
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(RefusedMode::class)
+    internal fun `a slow round does not send the DEL of a key whose ttl passed meanwhile`(mode: RefusedMode) =
+        runTest {
+            val env = RefusedEnv()
+            slowRound(env, mode) { _, stored ->
+                // Until just before the next round, at 12 s.
+                step(5.seconds - 1.milliseconds)
+
+                assertAll(
+                    { assertEquals(1, env.dels(2), "no retry DEL of key 2 after its ttl passed: ${env.l2.events}") },
+                    {
+                        assertArrayEquals(
+                            stored,
+                            env.l2.peek("app:users:2"),
+                            "the value of the other instance is still in L2",
+                        )
+                    },
+                )
+            }
+        }
+
+    @ParameterizedTest
+    @EnumSource(RefusedMode::class)
+    internal fun `after a slow round and the ttl of its keys none is left undeleted`(mode: RefusedMode) =
+        runTest {
+            val env = RefusedEnv()
+            slowRound(env, mode) { users, _ ->
+                step(5.seconds)
+                val dels = env.l2.events.count { it.startsWith("DEL") }
+
+                assertReadsL2(env, users, key = 2, why = "key 2 is not left apart")
+                repeat(4) { step(5.seconds) }
+
+                assertEquals(dels, env.l2.events.count { it.startsWith("DEL") }, "no further DEL: ${env.l2.events}")
+            }
+        }
+
+    @ParameterizedTest
+    @EnumSource(RefusedMode::class)
+    internal fun `a round that answers at once retries both keys before their ttl passes`(mode: RefusedMode) =
+        runTest {
+            val env = RefusedEnv()
+            open(env, mode).use { caches ->
+                val users = caches.users(env, mode, life = 6.seconds)
+                users.get(1)
+                users.get(2)
+                // The two of the callers and the retry of key 1.
+                env.refusals = 3
+                assertThrowsSuspend<SmartCacheException> { users.invalidate(1) }
+                assertThrowsSuspend<SmartCacheException> { users.invalidate(2) }
+
+                step(5.seconds - 1.milliseconds)
+                assertEquals(listOf(1, 1), listOf(env.dels(1), env.dels(2)), "not before 5 s")
+                step(1.milliseconds)
+
+                assertEquals(listOf(2, 2), listOf(env.dels(1), env.dels(2)), "both keys retried at 5 s")
             }
         }
 }

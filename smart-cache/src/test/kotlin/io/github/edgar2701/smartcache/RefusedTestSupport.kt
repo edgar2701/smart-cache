@@ -77,5 +77,5 @@ internal fun SmartCaches.users(
     cache(name, source = env.source::invoke) {
         ttl = life
         if (mode == RefusedMode.TIERED) localTtl = minOf(life, 5.minutes)
-        if (mode != RefusedMode.REMOTE) outageTtl = 10.seconds
+        if (mode != RefusedMode.REMOTE) outageTtl = minOf(life, 10.seconds)
     }
