@@ -61,6 +61,9 @@ internal class GlideConnection internal constructor(
     @Volatile private var closed = false
     private val creating = Mutex()
 
+    // Makes keeping a late client and close() agree on which of the two closes it. Never held while creating or closing.
+    private val clientLock = Any()
+
     // The probe goes to the client itself: no turn of the limiter, no hold of a key and no classification of its failure.
     private val clusterCheck =
         ClusterCheck(
@@ -172,13 +175,18 @@ internal class GlideConnection internal constructor(
     }
 
     /**
-     * Keeps [created] as the client, for [close] to close it, and then looks at [closed]: a [close] that ran before the
-     * client was kept did not see it, so it is closed here.
+     * Keeps [created] as the client, for [close] to close it, and in the same step looks at [closed]: a [close] that ran
+     * before the client was kept did not see it, so it is closed here. Only one of the two closes it: GLIDE's check of a
+     * closed client is not atomic.
      */
     private fun keep(created: BaseClient) {
         beforeClientKept()
-        client = created
-        if (closed) created.close()
+        val late =
+            synchronized(clientLock) {
+                client = created
+                closed
+            }
+        if (late) created.close()
     }
 
     /**
@@ -225,9 +233,13 @@ internal class GlideConnection internal constructor(
         }
 
     fun close() {
-        closed = true
+        val kept =
+            synchronized(clientLock) {
+                closed = true
+                client
+            }
         limiter.close()
-        client?.close()
+        kept?.close()
     }
 
     companion object {

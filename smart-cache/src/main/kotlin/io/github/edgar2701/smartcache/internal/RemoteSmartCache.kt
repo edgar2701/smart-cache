@@ -254,6 +254,12 @@ internal class RemoteSmartCache<K : Any, V : Any>(
         local?.invalidateAll()
     }
 
+    override fun clearStoredDuringOutage() {
+        // Waits for the stores under way, as above. The loads stay attached: see the interface.
+        marks.awaitStores()
+        local?.invalidateAll()
+    }
+
     override fun entryCount(): Long = local?.entryCount() ?: 0L
 
     override fun loadsInFlight(): Int = flights.size

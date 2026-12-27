@@ -191,15 +191,19 @@ internal class OutageMode(
         synchronized(lock) { enterLocked(reason, atStartup) }
     }
 
-    /** An order to L2 about [encoded] of [cache] got no answer: enter outage mode and keep the key as pending. */
+    /**
+     * An order to L2 about [encoded] of [cache] got no answer: enter outage mode and keep the key as pending. [unsent] is
+     * false when only the notice of the change was not sent.
+     */
     fun recordFailure(
         cache: String,
         encoded: String,
         reason: String,
+        unsent: Boolean = true,
     ) {
         synchronized(lock) {
             enterLocked(reason, atStartup = false)
-            addLocked(Pending(cache, encoded))
+            addLocked(Pending(cache, encoded), unsent)
         }
     }
 
@@ -370,7 +374,7 @@ internal class OutageMode(
                         break
                     }
                     if (!failure.refusedByOutage) {
-                        recordFailure(cache, encoded, failure.reason)
+                        recordFailure(cache, encoded, failure.reason, unsent = false)
                         break
                     }
                 }
@@ -598,7 +602,7 @@ internal class OutageMode(
      */
     private fun clearAfterSwitch() {
         try {
-            caches().forEach { it.clearAfterOutage() }
+            caches().forEach { it.clearStoredDuringOutage() }
         } catch (failure: Throwable) {
             warnRefused("Emptying the memory after the outage", failure.javaClass.simpleName)
         }
