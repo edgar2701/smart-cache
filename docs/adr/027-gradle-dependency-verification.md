@@ -43,3 +43,4 @@ Strict verification: `./gradlew clean build koverXmlReport` and `./gradlew -p bu
 - A version change regenerates the metadata with the procedure of Method and repeats the cross-check with Central.
 - Version 0.1.0 is published with SHA-256 checksums only (PLAN.md §4, decision D). The identity of the signers of the runtime dependencies (kotlinx, GLIDE and the others) was cross-checked before publishing; that of GLIDE has no official source and the maintainer accepts it for 0.1.0 (ADR-032).
 - The first version of this ADR, with its table of fingerprints and its deviations, is in the git history (`git show 71f5797:docs/adr/027-verificacion-dependencias-gradle.md`).
+- Since Task 10.6, `release/consumer-check` has its own `gradle/verification-metadata.xml` with the same rules and one exception, a trusted artifact for the library itself, whose signature `release/verify-signatures.sh` checks. Its header in `run.sh` says how to regenerate it.

@@ -24,6 +24,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A client created while the instance was closing could stay open.
 - With a `requestTimeout` below 1 s, a slow connection was given up before 2 s and taken for a refusal.
 
+### Known issues
+
+- GLIDE writes one `ERROR` line when an instance is closed while a `SUBSCRIBE` is still in progress. It loses nothing.
+
 ## [0.1.0] - 2026-12-24
 
 First version. Java 11 or later, and Kotlin 2.2 or later to compile Kotlin code against it; `io.github.edgar2701:smart-cache`.

@@ -246,7 +246,8 @@ public class SmartCaches internal constructor(
          * the keys they changed are deleted from Valkey when it answers again. A deletion that Valkey refuses then is tried
          * again every 5 s until `ttl` passes, and meanwhile this instance asks the source for that key. A wrong host, port
          * or TLS setting looks the same and starts the instance in outage mode; on a cluster, a wrong TLS setting throws
-         * instead, because a node answers.
+         * instead, because a node answers. With a `requestTimeout` of more than about 5 s, a wrong TLS setting may
+         * throw instead.
          *
          * **When Valkey refuses an order** (permissions or data), only that operation fails: a load uses the source, and
          * `put`, `invalidate` and `write` throw [SmartCacheException] after trying ([InvalidationFailedException] from a
@@ -309,7 +310,8 @@ public class SmartCaches internal constructor(
          * **When Valkey refuses an order**, as in [remote]; the notice of a failed `put` or `invalidate` is published all
          * the same. A notice that Valkey refuses is logged and the operation succeeds; one that gets no
          * answer starts the outage mode, and its key is deleted and published again on recovery. The user needs, besides what
-         * [remote] needs, `PUBLISH` and `SUBSCRIBE` on the channel `prefix:inv`.
+         * [remote] needs, `PUBLISH`, `SUBSCRIBE` and `UNSUBSCRIBE` on the channel `prefix:inv`. `UNSUBSCRIBE` is used
+         * only on close: without it all works, but GLIDE writes one `ERROR` line per close.
          *
          * Each instance owns one Valkey client, which also receives the notices, and one daemon thread,
          * `smart-cache-timer`; [close] releases both. Neither the messages nor the logs hold keys, values or passwords.

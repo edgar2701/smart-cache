@@ -24,7 +24,8 @@ suspend fun remoteExample(
             source = { id -> withContext(Dispatchers.IO) { repository.find(id) } },
         ) {
             ttl = 10.minutes
-            // Optional: keep values in memory for this long, only while Valkey does not answer.
+            // Optional: keep values in memory for this long, only while Valkey does not answer,
+            // and for a key whose change Valkey refused.
             outageTtl = 30.seconds
         }
 

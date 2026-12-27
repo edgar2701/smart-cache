@@ -34,6 +34,7 @@
 #     done
 #   done
 #   rm -rf "$home"
+# Then review `git diff`: a changed checksum for an artifact whose version did not change means stop.
 
 set -euo pipefail
 

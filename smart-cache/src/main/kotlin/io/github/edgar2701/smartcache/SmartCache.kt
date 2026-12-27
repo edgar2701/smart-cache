@@ -45,6 +45,9 @@ public interface SmartCache<K : Any, V : Any> {
      * one fails. If [block] failed, its error is thrown and a [SmartCacheException] of the refusal is added to it as
      * suppressed.
      *
+     * A `write` made inside [block], on another cache, throws [InvalidationFailedException] too, and that cuts [block]
+     * short. So catching it means that your source is written only if [block] got to its end.
+     *
      * Cancelling the caller does not stop the invalidation: it happens, and `write` returns after it.
      */
     public suspend fun <R> write(

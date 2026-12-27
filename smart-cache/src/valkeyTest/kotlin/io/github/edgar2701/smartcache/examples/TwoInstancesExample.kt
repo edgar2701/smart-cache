@@ -11,9 +11,10 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Two instances with the same prefix, as two copies of your service. It throws if Valkey does not answer, if the second
- * instance does not serve from memory or if it does not hear of the change. Use a prefix of its own for this check,
- * never the one of production: it writes entries there.
+ * Two instances with the same prefix, as two copies of your service. It also opens a third instance, `remote`, for the
+ * check of the memory. It throws if Valkey does not answer, if the second instance does not serve from memory or if it
+ * does not hear of the change. Use a prefix of its own for this check, never the one of production: it writes entries
+ * there.
  */
 suspend fun checkTwoInstances(
     config: ValkeyConfig,
