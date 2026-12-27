@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A load that was under way when `write`, `invalidate` or `put` ended could store the previous value in Valkey after the change, and the same instance then read it until `ttl`. A load no longer stores its value once the key changed in its instance.
 - A change of a key could make a load under way of an unrelated key of the same cache not store its value, so the source was asked again. A load is now discarded only when its own key changes.
 - While Valkey was down, a load that started during a `put` of the same key could replace the value of the `put` in memory by the one it read from the source, up to `outageTtl`.
+- On a cluster whose configured node was down while the rest worked, a read that Valkey refused (for example `WRONGTYPE`) put the instance in outage mode, emptying its memory, again and again. It is now treated as what it is, a refusal of that read.
 
 ## [0.1.0] - 2026-12-24
 
