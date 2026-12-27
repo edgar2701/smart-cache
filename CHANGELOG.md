@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The warning of a refused read or store of a load is logged at most once per minute for each cache, operation and class name, with the number of those omitted.
+
 ### Fixed
 
 - A deletion that Valkey refuses while an instance recovers from an outage (for example `READONLY` or `NOREPLICAS` during a failover) is now tried again until Valkey accepts it or the `ttl` passes. Before, the key was forgotten and the instance could serve its old value until `ttl`.
@@ -14,6 +18,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - While Valkey was down, a load that started during a `put` of the same key could replace the value of the `put` in memory by the one it read from the source, up to `outageTtl`.
 - On a cluster whose configured node was down while the rest worked, a read that Valkey refused (for example `WRONGTYPE`) put the instance in outage mode, emptying its memory, again and again. It is now treated as what it is, a refusal of that read.
 - A change that Valkey refused (for example during a failover, or in a cluster with a node down and a long `requestTimeout`) was forgotten after the exception, and the old value could be served until `ttl`. Now the exception is still thrown, the deletion is retried every 5 s until Valkey accepts it or `ttl` passes, and the instance asks the source for the key meanwhile.
+- A notice that got no answer was only logged; now the instance enters outage mode and publishes it on recovery.
+- After an outage, a value loaded just before the return to normal mode could stay in memory although Valkey did not have it. The memory is now emptied again after the return.
+- A load that exceeded `loadTimeout` could make a newer load or a `put` of the same key not keep its value in memory.
+- A client created while the instance was closing could stay open.
+- With a `requestTimeout` below 1 s, a slow connection was given up before 2 s and taken for a refusal.
 
 ## [0.1.0] - 2026-12-24
 
