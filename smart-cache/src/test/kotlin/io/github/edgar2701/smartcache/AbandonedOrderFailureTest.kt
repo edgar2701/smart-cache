@@ -45,6 +45,15 @@ class AbandonedOrderFailureTest {
         assertFalse(KEY in logger.text() || VALUE in logger.text(), logger.text())
     }
 
+    /** A refusal also leaves the key undeleted, which has its own line (task 10.4.1). */
+    private fun assertAbandonedAndRetried(name: String) {
+        assertEquals(2, logger.messages.size, logger.text())
+        val abandoned = logger.messages.single { "had stopped waiting" in it }
+        assertTrue(abandoned.startsWith("WARNING ") && name in abandoned, abandoned)
+        assertTrue(logger.messages.all { it.startsWith("WARNING ") && name in it }, logger.text())
+        assertFalse(KEY in logger.text() || VALUE in logger.text(), logger.text())
+    }
+
     private fun TestScope.cancelledAtOnce(
         op: L2Op,
         order: (SmartCacheAsync<String, String>) -> CompletableFuture<Void?>,
@@ -71,7 +80,7 @@ class AbandonedOrderFailureTest {
             runCurrent()
 
             assertTrue(cancelled.isCancelled, "cancelled while the failure was handed over")
-            assertOneWarning("RequestException")
+            assertAbandonedAndRetried("RequestException")
         }
     }
 

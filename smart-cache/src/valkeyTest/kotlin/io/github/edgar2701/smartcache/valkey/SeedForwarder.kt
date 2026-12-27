@@ -12,13 +12,19 @@ import kotlin.concurrent.thread
 
 /**
  * A TCP forwarder on a free loopback [port] to [target], also on the loopback. [close] drops its listener and its open
- * connections, so that a new connection to [port] is refused.
+ * connections, so that a new connection to [port] is refused. With [listenPort], the port of a closed one, the address
+ * answers again.
  */
 internal class SeedForwarder(
     private val target: Int,
+    listenPort: Int = 0,
 ) : AutoCloseable {
     private val loopback = InetAddress.getByName("127.0.0.1")
-    private val server = ServerSocket(0, 50, loopback)
+    private val server =
+        ServerSocket().apply {
+            reuseAddress = true
+            bind(InetSocketAddress(loopback, listenPort), 50)
+        }
     private val sockets = mutableListOf<Socket>()
     private var closed = false
 
