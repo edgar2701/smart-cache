@@ -332,7 +332,7 @@ A change made **without** `write` or `invalidate` (another application, the exte
 
 ### When `write` throws after your block
 
-In `remote` and `tiered`, if your block completed and Valkey then **refuses** to delete a key (permissions or data), `write` throws `InvalidationFailedException`. **Your source is already written**: do not run the write again as if it had failed. The exception does not carry the result of the block, so keep it inside the block. Valkey can keep the old value until `ttl`.
+In `remote` and `tiered`, if your block completed and Valkey then **refuses** to delete a key (permissions or data), `write` throws `InvalidationFailedException`. **Your source is already written**: do not run the write again as if it had failed. The exception does not carry the result of the block, so keep it inside the block. Valkey can keep the old value until `ttl`; the library tries to delete the key again every 5 s until Valkey accepts it or `ttl` passes, and meanwhile this instance asks the source for it.
 
 A `write` made **inside** your block, on another cache, throws the same exception and cuts your block short. So treat it as "my source is written" only if your block got to its end, as the examples check.
 
@@ -521,7 +521,7 @@ Under sustained writes, recovery may not finish until they slow down, because pe
 
 **Closing.** `close()` waits at most 5 s for the changes already ordered to reach Valkey. With a heavily written key that may not be enough to send them all, even with a healthy server: the calls whose changes are not sent still end without error. If it is not enough, or keys changed during an outage are still not deleted, it logs one `WARNING` with the number of keys (which can be far smaller than the number of changes not sent), and Valkey can keep their old values until `ttl`. A change made after that (the block of a `write` that ends after `close()`) is not sent; it is logged once, and only if `close()` did not already warn. An `invalidate` or `put` whose Java future was cancelled and that had not run when `close()` was called sends nothing and logs nothing.
 
-**Valkey refuses an order** (permissions or data). That is not an outage. A load logs it and uses the source. `put`, `invalidate` and `write` throw `SmartCacheException` after trying; with `write`, if **your block already completed** it is an [`InvalidationFailedException`](#when-write-throws-after-your-block).
+**Valkey refuses an order** (permissions or data). That is not an outage. A load logs it and uses the source. `put`, `invalidate` and `write` throw `SmartCacheException` after trying; with `write`, if **your block already completed** it is an [`InvalidationFailedException`](#when-write-throws-after-your-block). The library then tries to delete that key again every 5 s until Valkey accepts it or `ttl` passes, and meanwhile this instance asks the source for it.
 
 **At startup.** `remote` and `tiered` block until Valkey answers or is found not to answer; in the second case they start in outage mode and log what to check. A wrong or missing password, or a user without the permissions needed to connect, throws `SmartCacheException`.
 
@@ -611,7 +611,7 @@ It is always bounded, but the windows are real:
 - A load that coincides with a change made by another instance can write the previous value back to Valkey: up to `ttl` + `localTtl`.
 - While Valkey is down, another instance can serve the previous value until it expires in its memory (`localTtl` or `outageTtl`).
 - After a change made while Valkey was down, Valkey keeps the old value until the instance that made the change recovers (about 5 s after Valkey is back), or until `ttl` if that instance restarted first.
-- After a deletion that Valkey refuses during a recovery (for example during a failover), Valkey keeps the old value until it accepts the retry, or until `ttl`. Other instances can serve it meanwhile: up to `ttl` + `localTtl`. The instance that made the change asks the source for that key instead.
+- After a change that Valkey refuses (a deletion, or the store of a `put`; for example during a failover), Valkey keeps the old value until it accepts the retry, or until `ttl`. Other instances can serve it meanwhile: up to `ttl` + `localTtl`. The instance that made the change asks the source for that key instead, and tries the deletion again every 5 s.
 - A change made without `write` or `invalidate`: visible when the TTL expires, at most `ttl` + `localTtl`. With external APIs, `ttl` is the delay your service accepts.
 - **A `put` of another instance can be lost** if Valkey held unreadable bytes: the load that found them overwrites without condition, and if that arrives after the `put`, Valkey keeps the value the load read from the source instead, until `ttl`. Instances can then serve it from memory: up to `ttl` + `localTtl` in total.
 

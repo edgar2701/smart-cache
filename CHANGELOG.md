@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A change of a key could make a load under way of an unrelated key of the same cache not store its value, so the source was asked again. A load is now discarded only when its own key changes.
 - While Valkey was down, a load that started during a `put` of the same key could replace the value of the `put` in memory by the one it read from the source, up to `outageTtl`.
 - On a cluster whose configured node was down while the rest worked, a read that Valkey refused (for example `WRONGTYPE`) put the instance in outage mode, emptying its memory, again and again. It is now treated as what it is, a refusal of that read.
+- A change that Valkey refused (for example during a failover, or in a cluster with a node down and a long `requestTimeout`) was forgotten after the exception, and the old value could be served until `ttl`. Now the exception is still thrown, the deletion is retried every 5 s until Valkey accepts it or `ttl` passes, and the instance asks the source for the key meanwhile.
 
 ## [0.1.0] - 2026-12-24
 

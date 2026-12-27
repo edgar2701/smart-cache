@@ -39,9 +39,11 @@ public interface SmartCache<K : Any, V : Any> {
      *
      * In `remote` and `tiered` modes, throws [InvalidationFailedException] when [block] completed and Valkey refuses to
      * delete a key (data or permissions; a Valkey that does not answer is not an error). The change is in the source of
-     * truth: do not run [block] again. Valkey may keep the old value until its `ttl`. The exception does not carry the
-     * result of [block]: keep it inside the block if you need it. Every key is tried even if one fails. If [block]
-     * failed, its error is thrown and a [SmartCacheException] of the refusal is added to it as suppressed.
+     * truth: do not run [block] again. Valkey may keep the old value until its `ttl`; the library tries to delete the key
+     * again every 5 s until Valkey accepts it or `ttl` passes, and meanwhile this instance asks the source for it. The
+     * exception does not carry the result of [block]: keep it inside the block if you need it. Every key is tried even if
+     * one fails. If [block] failed, its error is thrown and a [SmartCacheException] of the refusal is added to it as
+     * suppressed.
      *
      * Cancelling the caller does not stop the invalidation: it happens, and `write` returns after it.
      */
@@ -55,7 +57,9 @@ public interface SmartCache<K : Any, V : Any> {
      * Removes [key] from the cache and discards any load of it that is in flight. Call it after the change is committed.
      *
      * In `remote` and `tiered` modes, throws [SmartCacheException] when Valkey refuses the order (data or permissions; a
-     * Valkey that does not answer is not an error): Valkey may keep the old value until its `ttl`.
+     * Valkey that does not answer is not an error): Valkey may keep the old value until its `ttl`. The library tries to
+     * delete the key again every 5 s until Valkey accepts it or `ttl` passes, and meanwhile this instance asks the source
+     * for it.
      *
      * Once the order is given, cancelling the caller only ends its wait: the order is sent all the same, and a later
      * failure of it is logged.
@@ -66,7 +70,9 @@ public interface SmartCache<K : Any, V : Any> {
      * Stores [value] under [key] in the cache only, never in the source of truth. A load in flight does not overwrite it.
      *
      * In `remote` and `tiered` modes, throws [SmartCacheException] when the value cannot be encoded, or when Valkey
-     * refuses the order (data or permissions; a Valkey that does not answer is not an error).
+     * refuses the order (data or permissions; a Valkey that does not answer is not an error). When Valkey refuses the
+     * store, the library tries to delete the key again every 5 s until Valkey accepts it or `ttl` passes, and meanwhile
+     * this instance asks the source for it.
      *
      * Once the order is given, cancelling the caller does not undo it: the value is stored all the same.
      */

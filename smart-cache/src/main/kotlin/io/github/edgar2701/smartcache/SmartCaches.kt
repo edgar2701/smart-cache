@@ -250,7 +250,8 @@ public class SmartCaches internal constructor(
          *
          * **When Valkey refuses an order** (permissions or data), only that operation fails: a load uses the source, and
          * `put`, `invalidate` and `write` throw [SmartCacheException] after trying ([InvalidationFailedException] from a
-         * `write` whose block completed). The user needs `PING`, `INFO` (the
+         * `write` whose block completed). The library tries to delete that key again every 5 s until Valkey accepts it or
+         * `ttl` passes, and meanwhile this instance asks the source for it. The user needs `PING`, `INFO` (the
          * client uses it to connect) and `GET`, `SET` and `DEL` on the keys `prefix:*`; on a cluster also
          * `CLUSTER SLOTS`, granted on every node.
          *
