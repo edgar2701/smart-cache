@@ -16,6 +16,24 @@
 #   release/consumer-check/run.sh 0.1.0 central
 #
 # It uses an empty Gradle home, so nothing comes from a cache: everything is downloaded again.
+#
+# Every download is verified against gradle/verification-metadata.xml (SHA-256 only, ADR-027), except the library under
+# test. When a version changes (Gradle, a plugin, a dependency, or the Kotlin that ci.yml passes), regenerate it from
+# the root of the repository, then cross-check the new checksums with Maven Central as ADR-027 says:
+#   ./gradlew :smart-cache:publishAllPublicationsToReleaseStagingRepository
+#   file=release/consumer-check/gradle/verification-metadata.xml
+#   awk '/<\/components>/{skip=0} !skip{print} /<components>/{skip=1}' "$file" >"$file.new" && mv "$file.new" "$file"
+#   home="$(mktemp -d)"
+#   for kotlin in "" 2.2.0; do
+#     for pom_only in false true; do
+#       GRADLE_USER_HOME="$home" ./gradlew --project-dir release/consumer-check --no-daemon --no-build-cache \
+#         --refresh-dependencies --write-verification-metadata sha256 \
+#         "-Pconsumer.version=$(sed -n 's/^smartcache.version=//p' gradle.properties)" \
+#         "-Pconsumer.repository=$PWD/build/release/repository" "-Pconsumer.pomOnly=$pom_only" \
+#         ${kotlin:+"-Pconsumer.kotlin=$kotlin"} clean :kotlin-app:installDist :java-app:installDist
+#     done
+#   done
+#   rm -rf "$home"
 
 set -euo pipefail
 
