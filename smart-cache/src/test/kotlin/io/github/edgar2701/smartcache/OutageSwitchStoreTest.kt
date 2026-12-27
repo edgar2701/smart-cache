@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache
 
+import com.github.benmanes.caffeine.cache.Ticker
+import io.github.edgar2701.smartcache.internal.CacheRuntime
 import io.github.edgar2701.smartcache.internal.Checkpoints
 import io.github.edgar2701.smartcache.internal.RecoveryStep
+import io.github.edgar2701.smartcache.internal.valueCodecFor
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Delay
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -15,7 +23,32 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.seconds
+
+/** The loads go to [test], or each to a thread of its own while [onThreads]. Delays stay virtual. */
+@OptIn(InternalCoroutinesApi::class)
+private class LoadDispatcher(
+    private val test: CoroutineDispatcher,
+) : CoroutineDispatcher(),
+    Delay by (test as Delay) {
+    @Volatile var onThreads = false
+
+    override fun dispatch(
+        context: CoroutineContext,
+        block: Runnable,
+    ) {
+        if (onThreads) thread(isDaemon = true) { block.run() } else test.dispatch(context, block)
+    }
+}
+
+/** Only so that a broken test fails instead of hanging; it is never what the test waits for. */
+private const val SAFETY_SECONDS = 30L
 
 /**
  * Task 10.5, point 1: a load that opened its mark after step 2 of the recovery stores in memory only if, in the step
@@ -106,6 +139,87 @@ class OutageSwitchStoreTest {
                 if (mode == MarksMode.REMOTE) env.enterOutage()
                 env.answer = { "newer" }
                 assertEquals("newer", env.texts.get("k"), "the value of the outage was served")
+            }
+        }
+
+    /**
+     * The load checks the outage mode while the instance is down and is held inside the lock of its key, on a real thread,
+     * until the recovery waits for that lock after the switch, or has ended without waiting.
+     */
+    @ParameterizedTest
+    @CsvSource("TIERED", "REMOTE")
+    internal fun `a store under way at the switch does not write after the memory is emptied again`(mode: MarksMode) =
+        runTest {
+            val inside = CountDownLatch(1)
+            val proceed = CountDownLatch(1)
+            val recovered = AtomicBoolean()
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            val loads = LoadDispatcher(testDispatcher)
+            lateinit var env: MarksEnv
+            var reader: Thread? = null
+            var releaser: Thread? = null
+            var waited = false
+            val checkpoints =
+                Checkpoints(
+                    insideStore = { key ->
+                        // Not the load of another key, which makes the instance find the outage.
+                        if (key == "k") {
+                            inside.countDown()
+                            proceed.await(SAFETY_SECONDS, TimeUnit.SECONDS)
+                        }
+                    },
+                    beforeRecoveryStep = { step ->
+                        if (step == RecoveryStep.SWITCH) {
+                            loads.onThreads = true
+                            reader = thread(isDaemon = true) { runBlocking { env.texts.get("k") } }
+                            assertTrue(inside.await(SAFETY_SECONDS, TimeUnit.SECONDS), "the load reached the store")
+                            loads.onThreads = false
+                            releaser =
+                                thread {
+                                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SAFETY_SECONDS)
+                                    while (!waited && !recovered.get() && System.nanoTime() < deadline) {
+                                        waited = env.caches.hasThreadWaitingForMark("texts", "k")
+                                        Thread.onSpinWait()
+                                    }
+                                    proceed.countDown()
+                                }
+                        }
+                    },
+                )
+            val l2 = InMemoryL2Store()
+            val hub = InMemoryBusHub()
+            val runtime =
+                CacheRuntime(
+                    ticker = Ticker { testScheduler.currentTime * 1_000_000L },
+                    dispatcher = loads,
+                    executor = Executor { it.run() },
+                    checkpoints = checkpoints,
+                    timerDispatcher = testDispatcher,
+                    logger = CapturingLogger(),
+                )
+            env =
+                MarksEnv(this, mode, l2 = l2, hub = hub, build = {
+                    if (mode == MarksMode.TIERED) {
+                        SmartCaches(runtime, l2, "app", { valueCodecFor<Any>(it) }, hub.bus(), "this-instance", null)
+                    } else {
+                        SmartCaches(runtime, l2, "app", { valueCodecFor<Any>(it) })
+                    }
+                })
+            env.caches.use {
+                try {
+                    env.enterOutage()
+                    recover(env)
+                    recovered.set(true)
+                    releaser?.join(SAFETY_SECONDS * 1_000)
+                    reader?.join(SAFETY_SECONDS * 1_000)
+
+                    assertFalse(env.caches.isInOutage())
+                    assertEquals(0L, env.entries, "the store wrote after the memory was emptied")
+                    assertTrue(waited, "the recovery did not wait for the store under way")
+                } finally {
+                    proceed.countDown()
+                    reader?.join(SAFETY_SECONDS * 1_000)
+                }
             }
         }
 

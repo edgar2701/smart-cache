@@ -71,6 +71,9 @@ private const val CLOSE_POLL_MILLIS = 5L
  *    loads in flight: a load that began during the outage no longer stores anything.
  * 3. Under the lock: if no key was noted meanwhile, go back to normal mode; otherwise repeat from 1.
  *
+ * After the switch, and outside the lock, the memories are emptied again: a load that began after step 2 and stored
+ * before the switch left a value that L2 may not have.
+ *
  * **Undeleted keys.** A key is undeleted when the recovery gets its `DEL` refused, or when, in normal mode, the `DEL`
  * of an `invalidate` or `write`, or the `SET` of a `put`, is refused ([deliver]). A refusal does not put or keep the
  * instance down, because Valkey may refuse for a while (a failover) or always (permissions). The retries run in the
@@ -344,9 +347,9 @@ internal class OutageMode(
     }
 
     /**
-     * Sends [notice], the publication for [encoded] in [cache]. In outage mode, or closing, a notice that did not get
-     * through leaves its key pending, without a line in the log: the recovery deletes it again and publishes it. Any
-     * other failure is thrown, for the caller to log. Call it where the caller cannot be cancelled.
+     * Sends [notice], the publication for [encoded] in [cache]. A notice that got no answer leaves its key pending, without
+     * a line of its own in the log, and in normal mode enters outage mode: the recovery deletes the key again and publishes
+     * it. A refusal is thrown, for the caller to log. Call it where the caller cannot be cancelled.
      */
     suspend fun deliverNotice(
         cache: String,
@@ -366,7 +369,10 @@ internal class OutageMode(
                         synchronized(lock) { addLocked(Pending(cache, encoded), unsent = false) }
                         break
                     }
-                    if (!failure.refusedByOutage) throw failure
+                    if (!failure.refusedByOutage) {
+                        recordFailure(cache, encoded, failure.reason)
+                        break
+                    }
                 }
             }
         } finally {
@@ -564,19 +570,37 @@ internal class OutageMode(
             checkpoints.beforeRecoveryStep(RecoveryStep.CLEAR_MEMORY)
             all.forEach { it.clearAfterOutage() }
             checkpoints.beforeRecoveryStep(RecoveryStep.SWITCH)
-            synchronized(lock) {
-                if (pending.isEmpty()) {
-                    down = false
-                    overflowLogged = false
-                    logger.log(System.Logger.Level.INFO, "Valkey answers again: the outage mode ended")
-                    anyApart = undeleted.isNotEmpty()
-                    if (anyApart) {
-                        warnUndeletedLocked(refusal)
-                        startRetryingLocked()
-                    }
-                    return true
-                }
+            if (switchToNormal(refusal)) {
+                clearAfterSwitch()
+                return true
             }
+        }
+    }
+
+    /** Step 3: `false`, changing nothing, if a key was noted meanwhile. */
+    private fun switchToNormal(refusal: String?): Boolean =
+        synchronized(lock) {
+            if (pending.isNotEmpty()) return false
+            down = false
+            overflowLogged = false
+            logger.log(System.Logger.Level.INFO, "Valkey answers again: the outage mode ended")
+            anyApart = undeleted.isNotEmpty()
+            if (anyApart) {
+                warnUndeletedLocked(refusal)
+                startRetryingLocked()
+            }
+            true
+        }
+
+    /**
+     * Empties the memories once more, in normal mode. A failure is only logged: thrown to the probe loop, it would run the
+     * recovery again, beside the loop of a new outage if there is one.
+     */
+    private fun clearAfterSwitch() {
+        try {
+            caches().forEach { it.clearAfterOutage() }
+        } catch (failure: Throwable) {
+            warnRefused("Emptying the memory after the outage", failure.javaClass.simpleName)
         }
     }
 
@@ -752,11 +776,8 @@ internal class OutageMode(
                 val message = notice(key.cache, key.encoded)
                 deliverNotice(key.cache, key.encoded) { bus.publish(message) }
             } catch (failure: L2StoreException) {
-                if (failure.unavailable) {
-                    recordFailure(key.cache, key.encoded, failure.reason)
-                } else {
-                    warnRefused("Publishing the notice of a key deleted by a retry", failure.reason)
-                }
+                // Only a refusal gets here: [deliverNotice] keeps as pending a key whose notice got no answer.
+                warnRefused("Publishing the notice of a key deleted by a retry", failure.reason)
             }
         }
     }

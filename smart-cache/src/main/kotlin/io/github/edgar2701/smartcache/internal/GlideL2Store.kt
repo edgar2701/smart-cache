@@ -51,7 +51,7 @@ internal class GlideConnection internal constructor(
     val limiter: RequestLimiter = RequestLimiter(),
     /** Where the instance logs. */
     private val logger: System.Logger = System.getLogger(CacheRuntime.LOGGER_NAME),
-    /** Runs between the check of [closed] and keeping the new client; tests use it to close in between. */
+    /** Runs right before the new client is kept; tests use it to close in between. */
     private val beforeClientKept: () -> Unit = {},
     /** Creates the cluster client on recovery; tests replace it. */
     private val connector: () -> BaseClient = { GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver) },
@@ -166,14 +166,19 @@ internal class GlideConnection internal constructor(
             if (client != null || closed) return
             if (!seeds.anyAnswers()) throw L2StoreException("ConnectException", unavailable = true)
             // A refusal stays a refusal (a wrong password or TLS setting): the probe logs it and keeps trying.
-            val created = withContext(Dispatchers.IO) { connector() }
-            if (closed) {
-                created.close()
-                return
-            }
-            beforeClientKept()
-            client = created
+            // Kept inside the block: a caller cancelled meanwhile gets no result from it, and the client would be lost.
+            withContext(Dispatchers.IO) { keep(connector()) }
         }
+    }
+
+    /**
+     * Keeps [created] as the client, for [close] to close it, and then looks at [closed]: a [close] that ran before the
+     * client was kept did not see it, so it is closed here.
+     */
+    private fun keep(created: BaseClient) {
+        beforeClientKept()
+        client = created
+        if (closed) created.close()
     }
 
     /**
@@ -390,6 +395,7 @@ internal class GlideL2Store internal constructor(
                     .lazyConnect(true)
                     // By default GLIDE gives up a connection attempt after 2 s and reports it as a refusal. Above
                     // requestTimeout, a server that accepts and does not answer ends in a TimeoutException, as it should.
+                    // Never below that default, however short requestTimeout is.
                     .advancedConfiguration(
                         AdvancedGlideClientConfiguration
                             .builder()
@@ -402,9 +408,14 @@ internal class GlideL2Store internal constructor(
         }
 
         private fun connectionTimeoutMillis(config: ValkeyConfig): Int =
-            (config.requestTimeoutMillis.toLong() + CONNECTION_MARGIN_MILLIS).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            (config.requestTimeoutMillis.toLong() + CONNECTION_MARGIN_MILLIS)
+                .coerceIn(MIN_CONNECTION_TIMEOUT_MILLIS, Int.MAX_VALUE.toLong())
+                .toInt()
 
         private const val CONNECTION_MARGIN_MILLIS = 1_000L
+
+        /** GLIDE's own default. */
+        private const val MIN_CONNECTION_TIMEOUT_MILLIS = 2_000L
 
         /**
          * A store whose Valkey answered, for the tests against a real server: unlike `remote`, it throws when Valkey

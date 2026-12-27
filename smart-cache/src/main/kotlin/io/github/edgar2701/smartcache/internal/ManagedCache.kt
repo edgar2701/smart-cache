@@ -28,7 +28,8 @@ internal interface ManagedCache {
 
     /**
      * Step 2 of the recovery, second half, after [changeAllMarks] of every cache: detaches the loads in flight and
-     * empties the memory. In this order, a load of the outage can no longer store anything.
+     * empties the memory. In this order, a load that began before the marks changed can no longer store anything. Called
+     * again after the switch to normal mode, for what a later load of the outage stored before it.
      */
     fun clearAfterOutage() = Unit
 

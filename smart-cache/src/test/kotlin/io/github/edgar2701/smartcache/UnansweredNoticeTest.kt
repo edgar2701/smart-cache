@@ -38,8 +38,15 @@ class UnansweredNoticeTest {
         suspend fun change(change: Notified) {
             when (change) {
                 Notified.INVALIDATE -> users.invalidate(1)
-                Notified.PUT -> users.put(1, UserDto("1", "put"))
+                Notified.PUT -> users.put(1, UserDto("1", "VALUE-SECRET"))
                 Notified.WRITE -> users.write(1) {}
+            }
+        }
+
+        /** Neither a key, nor a value (of the `put` or of the source), nor the text of a notice. */
+        fun assertNoSecretLogged() {
+            for (secret in listOf("app:users", "VALUE-SECRET", "name-1", "\nusers\n")) {
+                assertFalse(logger.text().contains(secret), "'$secret' in the log: ${logger.text()}")
             }
         }
 
@@ -51,6 +58,7 @@ class UnansweredNoticeTest {
         change: Notified,
         failure: Throwable,
     ) {
+        env.users.get(1)
         env.hub.publishFailure = failure
 
         env.change(change)
@@ -58,7 +66,7 @@ class UnansweredNoticeTest {
         assertTrue(env.caches.isInOutage(), "a notice without an answer did not enter outage mode: ${env.warnings}")
         assertEquals(1, env.caches.pendingCount(), "its key is pending")
         assertEquals(1, env.warnings.size, "only the line of the outage mode: ${env.warnings}")
-        assertFalse(env.logger.text().contains("app:users"), env.logger.text())
+        env.assertNoSecretLogged()
 
         env.hub.publishFailure = null
         val from = env.l2.events.size
@@ -69,6 +77,7 @@ class UnansweredNoticeTest {
         assertEquals(0, env.caches.pendingCount())
         val recovery = env.l2.events.drop(from)
         assertTrue("DEL app:users:1" in recovery && "PUBLISH app:inv" in recovery, "the notice goes out again: $recovery")
+        env.assertNoSecretLogged()
     }
 
     @ParameterizedTest

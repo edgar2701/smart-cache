@@ -33,7 +33,8 @@ import kotlin.time.Duration
  *
  * **Valkey refuses an order** (data or permissions, not [L2StoreException.unavailable]): it is a failure of that
  * operation and of nothing else. A load logs it and goes on with the source; it keeps the loaded value in L1 only if
- * L2 has it (a value read from L2, or a SET that wrote). `put`, `invalidate` and `write` throw [SmartCacheException]
+ * L2 has it (a value read from L2, or a SET that wrote). The line of such a refusal is limited ([RefusalWarnings]).
+ * `put`, `invalidate` and `write` throw [SmartCacheException]
  * after trying ([InvalidationFailedException] from a `write` whose block completed), and in `tiered` the notice is
  * published all the same. The key of such a `put`, `invalidate` or `write` is left undeleted: its `DEL` is retried, and
  * meanwhile its `get` behaves as during an outage (§3.2).
@@ -82,8 +83,6 @@ internal class RemoteSmartCache<K : Any, V : Any>(
             scope,
             loadTimeout = options.loadTimeout,
             timerDispatcher = runtime.timerDispatcher,
-            // The late load must store nothing: changing its mark is enough, `load` checks it before the SET and L1.
-            onTimeout = { encoded -> marks.withStripe(encoded) { marks.change(encoded) } },
             timeoutError = { LoadTimeoutException("The load did not finish within loadTimeout") },
             closedError = ::closedException,
             sourceCancelledError = { cancellation ->
@@ -92,7 +91,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
             afterJoin = runtime.checkpoints.afterJoin,
         )
     private val checkpoints = runtime.checkpoints
-    private val logger = runtime.logger
+    private val refusals = RefusalWarnings(runtime.ticker, runtime.logger)
 
     override suspend fun get(key: K): V? {
         val encoded = encode(key)
@@ -249,6 +248,8 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     }
 
     override fun clearAfterOutage() {
+        // Waits for the stores under way, which checked the outage mode before it ended: what they keep is removed below.
+        marks.awaitStores()
         flights.forgetAll()
         local?.invalidateAll()
     }
@@ -430,10 +431,10 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                     if (!error.refusedByOutage) outage.enter(error.reason)
                     return loadDuringOutage(encoded, key, deadline, mark)
                 }
-                warn("Reading from Valkey failed, the source of truth is used: ${error.reason}")
+                refusals.warn(RefusedOperation.READ, error.reason)
                 null
             } catch (error: Exception) {
-                warn("Reading from Valkey failed, the source of truth is used: ${error.javaClass.simpleName}")
+                refusals.warn(RefusedOperation.READ, error.javaClass.simpleName)
                 null
             }
         if (cached != null) {
@@ -451,7 +452,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
             }
         }
         // loadTimeout covers only this call: the reads and writes of L2 are bounded by GLIDE's requestTimeout.
-        val loaded = deadline.around { source(key) }
+        val loaded = deadline.around(onTimeout = { marks.close(mark) }) { source(key) }
         checkpoints.afterSource(encoded)
         val value = loaded ?: return null
         if (!mark.isCurrent) return value
@@ -461,7 +462,10 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                 codec.encode(value)
             } catch (failure: Exception) {
                 // The message of the codec's error can hold the value: only the class name is logged.
-                warn("A loaded value could not be encoded and is not stored in Valkey: ${failure.javaClass.simpleName}")
+                runtime.logger.log(
+                    System.Logger.Level.WARNING,
+                    "A loaded value could not be encoded and is not stored in Valkey: ${failure.javaClass.simpleName}",
+                )
                 return value
             }
         // Without NX the SET would replace the value of a `put` whose SET is over but whose second drop has not changed
@@ -482,10 +486,10 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                     storeDuringOutage(encoded, value, mark)
                     return value
                 }
-                warn("Storing the loaded value in Valkey failed: ${error.reason}")
+                refusals.warn(RefusedOperation.STORE, error.reason)
                 false
             } catch (error: Exception) {
-                warn("Storing the loaded value in Valkey failed: ${error.javaClass.simpleName}")
+                refusals.warn(RefusedOperation.STORE, error.javaClass.simpleName)
                 false
             }
         checkpoints.afterL2Set(encoded)
@@ -506,27 +510,34 @@ internal class RemoteSmartCache<K : Any, V : Any>(
         deadline: SourceDeadline,
         mark: Marks.Mark,
     ): V? {
-        val loaded = deadline.around { source(key) }
+        val loaded = deadline.around(onTimeout = { marks.close(mark) }) { source(key) }
         checkpoints.afterSource(encoded)
         val value = loaded ?: return null
         storeDuringOutage(encoded, value, mark)
         return value
     }
 
-    /** Keeps [value] in memory for `outageTtl` if the mark did not change; in `remote` without `outageTtl`, nothing. */
+    /**
+     * Keeps the loaded [value] in memory for `outageTtl` if the mark did not change and, in that same step, the key still
+     * skips L2: the instance is down, or the key is undeleted. A load that opened its mark during the recovery would
+     * otherwise keep in normal mode a value that L2 does not have. In `remote` without `outageTtl`, nothing.
+     */
     private suspend fun storeDuringOutage(
         encoded: String,
         value: V,
         mark: Marks.Mark,
     ) {
-        options.outageTtl?.let { storeInLocal(encoded, value, mark, it) }
+        options.outageTtl?.let { ttl ->
+            storeInLocal(encoded, value, mark, ttl, onlyIf = { outage.skipsL2(name, encoded) })
+        }
     }
 
     /**
      * §3's `storeInL1(mark)`, with the lifetime [ttl] (`localTtl`, or `outageTtl` during an outage). Checking the mark and
      * storing are one step under the lock of the mark, which `drop` takes too, so a notice that arrives while the value
      * is stored waits and then removes it: the second check of the algorithm is not needed. With [isChange] (a `put`),
-     * that same step also changes the key, so the loads under way store nothing over it.
+     * that same step also changes the key, so the loads under way store nothing over it. [onlyIf] is checked in that step
+     * too; it may take the lock of the outage mode, under which no lock of a key is ever taken.
      */
     private suspend fun storeInLocal(
         encoded: String,
@@ -534,12 +545,13 @@ internal class RemoteSmartCache<K : Any, V : Any>(
         mark: Marks.Mark,
         ttl: Duration,
         isChange: Boolean = false,
+        onlyIf: () -> Boolean = { true },
     ) {
         val l1 = local ?: return
         if (!mark.isCurrent) return
         checkpoints.beforeLocalStore(encoded)
         marks.withStripe(encoded) {
-            if (mark.isCurrent) {
+            if (mark.isCurrent && onlyIf()) {
                 checkpoints.insideStore(encoded)
                 if (isChange) {
                     marks.change(encoded)
@@ -556,10 +568,6 @@ internal class RemoteSmartCache<K : Any, V : Any>(
         val encoded = keyFunction(key)
         requireValidKeyText(encoded)
         return encoded
-    }
-
-    private fun warn(message: String) {
-        logger.log(System.Logger.Level.WARNING, message)
     }
 
     private companion object {

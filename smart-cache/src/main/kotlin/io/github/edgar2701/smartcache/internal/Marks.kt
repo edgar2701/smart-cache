@@ -6,10 +6,10 @@ import kotlin.concurrent.withLock
 
 /**
  * The open marks of one cache. A load, and a `put` that may store in memory, opens a [Mark] of its key before it starts
- * and closes it when it ends; it stores its result only while the mark is current. A change of the key (`drop`, `put`,
- * an expired `loadTimeout`) or the recovery from an outage (§3.2) ends that. A mark belongs to one key, so a change of
- * another key discards nothing, and only keys with an open mark take memory. In `local` a `put` needs no mark: it
- * changes the key and stores in one step under the lock.
+ * and closes it when it ends; it stores its result only while the mark is current. A change of the key (`drop`, `put`)
+ * or the recovery from an outage (§3.2) ends that; an expired `loadTimeout` ends only the mark of its own load. A mark
+ * belongs to one key, so a change of another key discards nothing, and only keys with an open mark take memory. In
+ * `local` a `put` needs no mark: it changes the key and stores in one step under the lock.
  *
  * Keys share 256 locks, [withStripe], taken by whoever changes the marks of a key and by whoever stores under one:
  * checking the mark and storing are then one step, so a `put` that arrives in between is never overwritten or deleted.
@@ -102,6 +102,14 @@ internal class Marks {
                 current[stripe].clear()
             }
         }
+    }
+
+    /**
+     * Takes and releases every lock, one after the other: on return, every [withStripe] step that was under way when this
+     * was called is over, and the later ones see what the caller wrote before it.
+     */
+    fun awaitStores() {
+        for (lock in locks) lock.withLock {}
     }
 
     @PublishedApi
