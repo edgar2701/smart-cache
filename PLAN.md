@@ -918,7 +918,7 @@ Reviewers: the task's; `ecc:security-reviewer` for point 5.
 2. `StartupValkeyTest` waits 8 s with `Thread.sleep` for a probe to pass: wait for the condition, with a maximum deadline. The one of 1 s in `TieredCloseLogsTest` is reviewed with the same criterion.
 3. `TwoInstancesExample` passes without testing the notices if the user lacks `SET`, because no value reaches L1. It must check that the second instance serves from memory before the change. The README shows the same code. A test without the `SET` permission fails the check.
 4. `assertFailsTheCheck` accepts any `IllegalStateException`: require the message of the check that must fail.
-5. `release/consumer-check` runs without dependency verification: give it its own `verification-metadata.xml` with SHA-256 (decision D), except for the library itself, whose signature `release/verify-signatures.sh` checks.
+5. `release/consumer-check` runs without dependency verification: give it its own `verification-metadata.xml` with SHA-256 (decision D), except for the library itself, whose signature `release/verify-signatures.sh` checks. `scripts/check-gradle-verification.sh` checks that file too, with the library as its only trusted artifact.
 
 **Done when** the commands of `CLAUDE.md` and `release/consumer-check/run.sh` pass.
 

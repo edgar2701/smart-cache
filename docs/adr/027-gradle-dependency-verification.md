@@ -36,7 +36,7 @@ Strict verification: `./gradlew clean build koverXmlReport` and `./gradlew -p bu
 - Root: SHA-256 checksums of all the components of the build, without `<trusted-keys>`, `<ignored-keys>`, `<trusting>`, `<pgp>` or `regex`. `build-logic`, the same with its own.
 - Cross-check with Maven Central: no differences. The only checksums that do not match the content of Central are those of the plugin markers the portal serves, and they match the portal.
 - An artifact without an entry, or with an altered checksum, makes the build fail (behavior measured on 2026-12-11 with a local repository and `verify-signatures=true`; with `false` it is the same for the checksums).
-- `scripts/check-gradle-verification.sh` checks the above and that there is no keyring; its test `scripts/test/test-check-gradle-verification.sh` has one negative case per rule.
+- `scripts/check-gradle-verification.sh` checks the above and that there is no keyring; its test `scripts/test/test-check-gradle-verification.sh` has one negative case per rule. It covers the root, `build-logic` and `release/consumer-check`; only the last one may trust an artifact, the library itself, whose signature `release/verify-signatures.sh` checks.
 
 ## Decision and consequences (affected sections of PLAN.md)
 - **Decision:** alternative A (PLAN.md §4, decision D). `gradle/verification-keyring.keys`, `build-logic/gradle/verification-keyring.keys`, `scripts/expand-gradle-trust.sh` and `docs/unsigned-dependencies.md` are removed.
