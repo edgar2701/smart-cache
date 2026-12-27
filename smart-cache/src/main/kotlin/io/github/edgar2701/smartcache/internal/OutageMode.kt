@@ -80,11 +80,12 @@ private const val CLOSE_POLL_MILLIS = 5L
  * succeeds, when a `DEL` or `SET` of it by this instance succeeds, or when the `ttl` of its cache passes since its last
  * refusal by the recovery or by a change. A new outage moves the undeleted keys back to pending.
  *
- * One line in the log on entering (WARNING) and one on leaving (INFO), one WARNING if the pending and undeleted keys
- * overflow, one WARNING per class name of a probe failure that is not a Valkey that does not answer, one WARNING each
- * time there are undeleted keys where there were none, one INFO when a retry or another order takes out the last one (not when they
- * expire, and not during an outage), one WARNING each time some expire, and one WARNING per class name of a retry that
- * fails for another cause. None holds a key, a value or a password.
+ * One line in the log on entering (WARNING) and one on leaving (INFO), one WARNING when the pending and undeleted keys
+ * overflow (again only after a recovery, or after no key is left tracked), one WARNING per class name of a probe failure
+ * that is not a Valkey that does not answer, one WARNING each time there are undeleted keys where there were none, one
+ * INFO when a retry or another order takes out the last one (not when they expire, and not during an outage), one
+ * WARNING each time some expire, and one WARNING per class name of a retry that fails for another cause. None holds a
+ * key, a value or a password.
  */
 internal class OutageMode(
     private val scope: CoroutineScope,
@@ -485,7 +486,13 @@ internal class OutageMode(
         // While down, the line of the end of the outage says what is left.
         if (down || undeleted.isNotEmpty()) return
         anyApart = false
+        rearmOverflowLocked()
         logger.log(System.Logger.Level.INFO, "No key is left undeleted in Valkey")
+    }
+
+    /** In normal mode with no key tracked, the next overflow of the limit is logged again. */
+    private fun rearmOverflowLocked() {
+        if (!down && undeleted.isEmpty() && pending.isEmpty()) overflowLogged = false
     }
 
     /**
@@ -649,7 +656,7 @@ internal class OutageMode(
             System.Logger.Level.WARNING,
             "Valkey refused to delete or replace ${undeleted.size} changed keys ($reason): they are not read from it, " +
                 "and deleting them is tried again every ${OutageLimits.PROBE_INTERVAL.inWholeSeconds} s until their ttl " +
-                "passes",
+                "passes; later refusals are not logged one by one while any of them is left",
         )
     }
 
@@ -697,18 +704,22 @@ internal class OutageMode(
         val expired = before - undeleted.size
         if (expired == 0) return
         anyApart = down || undeleted.isNotEmpty()
+        rearmOverflowLocked()
         logger.log(
             System.Logger.Level.WARNING,
             "The ttl of $expired keys passed and Valkey never accepted to delete them: they are not retried",
         )
     }
 
-    /** One retry: once the `DEL` is accepted, the key leaves the set, is dropped here and then its notice goes out. */
+    /**
+     * One retry: once the `DEL` is accepted, the key leaves the set, is dropped here and then its notice goes out. A key
+     * refused again after this `DEL` was given stays in the set, but is dropped and announced too: the `DEL` was applied.
+     */
     private suspend fun retryDelete(
         key: Pending,
         outage: Long,
     ) {
-        if (!synchronized(lock) { outages == outage && key in undeleted }) return
+        val refusal = synchronized(lock) { if (outages == outage) undeleted[key]?.refusal else null } ?: return
         try {
             l2.delete(l2Key(key))
         } catch (failure: L2StoreException) {
@@ -718,13 +729,13 @@ internal class OutageMode(
             }
             return
         }
-        synchronized(lock) { settleLocked(key) }
+        synchronized(lock) { settleLocked(key, refusal) }
         cacheOf(key)?.dropKey(key.encoded)
         if (bus != null) publishAfterRetry(bus, key)
     }
 
     /**
-     * Not cancellable, as the notices of the operations: the key already left [undeleted], so if another outage cancels
+     * Not cancellable, as the notices of the operations: the key may have left [undeleted], so if another outage cancels
      * the retry loop, only this can leave it pending.
      */
     private suspend fun publishAfterRetry(
