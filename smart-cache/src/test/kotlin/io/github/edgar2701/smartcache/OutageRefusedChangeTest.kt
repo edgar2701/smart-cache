@@ -2,6 +2,7 @@
 package io.github.edgar2701.smartcache
 
 import io.github.edgar2701.smartcache.internal.InvalidationBus
+import io.github.edgar2701.smartcache.internal.L2Store
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -707,6 +708,136 @@ class OutageRefusedChangeTest {
                 for (secret in listOf("app:users", "9870", "secret-")) {
                     assertFalse(secret in env.logger.text(), env.logger.text())
                 }
+            }
+        }
+
+    // 11. A retry does not forget what was refused after it, and the overflow warning starts again with an empty set.
+
+    @ParameterizedTest
+    @EnumSource(RefusedMode::class)
+    internal fun `a retry accepted by Valkey does not forget a change of the key refused after it`(mode: RefusedMode) =
+        runTest {
+            val env = RefusedEnv()
+            val gate = Gate()
+            var old: ByteArray? = null
+            var deletes = 0
+            env.l2.hook = { op, key ->
+                if (op == L2Op.DELETE) {
+                    when (++deletes) {
+                        1 -> {
+                            throw InMemoryL2Store.rejected()
+                        }
+
+                        // The retry, which Valkey accepts.
+                        2 -> {
+                            gate.pass()
+                        }
+
+                        // The change behind it: another instance stored the old value again, and it is refused.
+                        3 -> {
+                            env.l2.seed(key, checkNotNull(old))
+                            throw InMemoryL2Store.rejected()
+                        }
+                    }
+                }
+            }
+            // One uncompleted write per key: the DEL of the second invalidate waits behind the one of the retry.
+            val l2 = LimitedL2Store(env.l2)
+            val caches =
+                if (mode == RefusedMode.TIERED) {
+                    tieredCaches(l2, env.hub.bus(), logger = env.logger)
+                } else {
+                    remoteCaches(l2, logger = env.logger)
+                }
+            caches.use {
+                val users = caches.users(env, mode)
+                users.get(1)
+                old = env.l2.peek("app:users:1")
+                assertThrowsSuspend<SmartCacheException> { users.invalidate(1) }
+                try {
+                    step(5.seconds)
+                    assertTrue(gate.reached.isCompleted, "the retry is under way")
+                    env.version = "new"
+                    val invalidating = async { runCatching { users.invalidate(1) } }
+                    runCurrent()
+                    assertEquals(2, deletes, "the DEL of the second invalidate waits behind the retry")
+
+                    gate.release.complete(Unit)
+                    runCurrent()
+
+                    assertTrue(invalidating.await().exceptionOrNull() is SmartCacheException, "the caller gets the error")
+                    assertEquals(3, deletes)
+                    assertEquals(UserDto("1", "new"), users.get(1), "the refused key is not read from L2")
+
+                    step(5.seconds)
+                    assertEquals(4, deletes, "the refused change is retried in a later round")
+                    assertNull(env.l2.peek("app:users:1"), "that retry removed the old value")
+                } finally {
+                    gate.release.complete(Unit)
+                }
+            }
+        }
+
+    /** Refuses every `DEL` while [refusing], and records nothing: for the tests with more keys than the limit. */
+    private class RefusingDeletes(
+        private val inner: InMemoryL2Store,
+    ) : L2Store by inner {
+        var refusing = true
+
+        override suspend fun delete(key: String) {
+            if (refusing) throw InMemoryL2Store.rejected()
+        }
+    }
+
+    /** One key more than the limit, all of them refused: the set overflows. */
+    private suspend fun overflow(users: SmartCache<Long, UserDto>) {
+        var refused = 0
+        for (key in 0L..100_000L) {
+            if (runCatching { users.invalidate(key) }.exceptionOrNull() is SmartCacheException) refused++
+        }
+        assertEquals(100_001, refused)
+    }
+
+    private fun RefusedEnv.overflowWarnings(): Int = warnings().count { "changed keys are waiting to be deleted from Valkey" in it }
+
+    @Test
+    fun `the overflow warning is logged again after the ttl of every undeleted key passed`() =
+        runTest {
+            val env = RefusedEnv()
+            val l2 = RefusingDeletes(env.l2)
+            remoteCaches(l2, logger = env.logger).use { caches ->
+                // The ttl passes before the first retry round, which so has nothing to send.
+                val users = caches.users(env, RefusedMode.REMOTE, life = 1.seconds)
+                overflow(users)
+                assertEquals(1, env.overflowWarnings(), "one overflow warning")
+
+                step(5.seconds)
+                assertEquals(1, env.warnings().count { "The ttl of 100000 keys passed" in it }, "the set is empty")
+                assertFalse(caches.isInOutage())
+
+                overflow(users)
+                assertEquals(2, env.overflowWarnings(), "the set overflowed again after it was empty")
+            }
+        }
+
+    @Test
+    fun `the overflow warning is logged again after successes settled every undeleted key`() =
+        runTest {
+            val env = RefusedEnv()
+            val l2 = RefusingDeletes(env.l2)
+            remoteCaches(l2, logger = env.logger).use { caches ->
+                val users = caches.users(env, RefusedMode.REMOTE)
+                overflow(users)
+                assertEquals(1, env.overflowWarnings(), "one overflow warning")
+
+                l2.refusing = false
+                for (key in 0L until 100_000L) users.invalidate(key)
+                assertEquals(1, env.logger.messages.count { "No key is left undeleted" in it }, "the set is empty")
+                assertFalse(caches.isInOutage())
+
+                l2.refusing = true
+                overflow(users)
+                assertEquals(2, env.overflowWarnings(), "the set overflowed again after it was empty")
             }
         }
 }
