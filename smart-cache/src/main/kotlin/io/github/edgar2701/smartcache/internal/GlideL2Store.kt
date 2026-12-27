@@ -51,6 +51,8 @@ internal class GlideConnection internal constructor(
     val limiter: RequestLimiter = RequestLimiter(),
     /** Where the instance logs. */
     private val logger: System.Logger = System.getLogger(CacheRuntime.LOGGER_NAME),
+    /** Runs between the check of [closed] and keeping the new client; tests use it to close in between. */
+    private val beforeClientKept: () -> Unit = {},
     /** Creates the cluster client on recovery; tests replace it. */
     private val connector: () -> BaseClient = { GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver) },
 ) {
@@ -169,6 +171,7 @@ internal class GlideConnection internal constructor(
                 created.close()
                 return
             }
+            beforeClientKept()
             client = created
         }
     }
