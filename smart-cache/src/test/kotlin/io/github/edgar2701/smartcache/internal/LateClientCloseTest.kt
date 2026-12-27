@@ -62,7 +62,7 @@ class LateClientCloseTest {
 
             connection.ensureClient()
 
-            assertTrue(client.closes() >= 1, "the client kept after close() was left open")
+            assertEquals(1, client.closes(), "the client kept after close() was not closed exactly once")
             val store = GlideL2Store(connection)
             for (call in listOf<suspend () -> Unit>({ store.get("app:users:1") }, { store.delete("app:users:1") })) {
                 val thrown = runCatching { call() }.exceptionOrNull()
