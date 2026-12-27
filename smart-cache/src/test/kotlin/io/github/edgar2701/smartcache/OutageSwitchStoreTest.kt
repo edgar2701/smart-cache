@@ -82,6 +82,60 @@ class OutageSwitchStoreTest {
         }
     }
 
+    /** The load begins and stores after the memory was emptied, with the instance still down. */
+    @ParameterizedTest
+    @CsvSource("TIERED", "REMOTE")
+    internal fun `a load that stores after the memory was emptied and before the switch leaves nothing in memory`(mode: MarksMode) =
+        runTest {
+            lateinit var env: MarksEnv
+            var loaded: String? = null
+            env =
+                MarksEnv(
+                    this,
+                    mode,
+                    Checkpoints(beforeRecoveryStep = { if (it == RecoveryStep.SWITCH) loaded = env.texts.get("k") }),
+                )
+            env.caches.use {
+                env.enterOutage()
+                recover(env)
+                assertFalse(env.caches.isInOutage())
+                assertEquals("source-k", loaded, "the load ran before the switch")
+
+                assertNull(env.l2.peek("app:texts:k"), "L2 does not hold the value of the outage")
+                assertEquals(0L, env.entries, "the value of the outage was kept in memory in normal mode")
+                if (mode == MarksMode.REMOTE) env.enterOutage()
+                env.answer = { "newer" }
+                assertEquals("newer", env.texts.get("k"), "the value of the outage was served")
+            }
+        }
+
+    /** Guard: after the switch, the value of an undeleted key lives in memory for `outageTtl`. */
+    @ParameterizedTest
+    @CsvSource("TIERED", "REMOTE")
+    internal fun `a key left undeleted and read after the switch keeps its value for outageTtl`(mode: MarksMode) =
+        runTest {
+            val env = MarksEnv(this, mode, memoryTtl = 10.seconds)
+            env.caches.use {
+                env.enterOutage()
+                env.texts.invalidate("k")
+                env.l2.recover()
+                env.l2.failAll(L2Op.DELETE, InMemoryL2Store.rejected())
+                advanceTimeBy(5.seconds)
+                runCurrent()
+                assertFalse(env.caches.isInOutage())
+
+                assertEquals("source-k", env.texts.get("k"))
+                advanceTimeBy(9.seconds)
+                runCurrent()
+                assertEquals("source-k", env.texts.get("k"))
+                assertEquals(1, env.calls("k"), "served from memory within outageTtl")
+                advanceTimeBy(2.seconds)
+                runCurrent()
+                env.texts.get("k")
+                assertEquals(2, env.calls("k"), "outageTtl passed")
+            }
+        }
+
     /** Guard: a key left undeleted by the recovery is not read from L2, so its value is kept in memory. */
     @ParameterizedTest
     @CsvSource("TIERED", "REMOTE")

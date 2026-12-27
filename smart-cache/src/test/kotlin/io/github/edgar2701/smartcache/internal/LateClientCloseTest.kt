@@ -18,10 +18,20 @@ import java.net.InetSocketAddress
  * caller is cancelled, is closed.
  */
 class LateClientCloseTest {
-    private fun TestScope.connection(connector: () -> BaseClient): GlideConnection {
+    private fun TestScope.connection(
+        beforeClientKept: () -> Unit = {},
+        connector: () -> BaseClient,
+    ): GlideConnection {
         val seeds =
             SeedCheck({ listOf(InetSocketAddress.createUnresolved("seed", 1)) }, { true }, StandardTestDispatcher(testScheduler))
-        return GlideConnection(ValkeyConfig.host("seed").withCluster(true), null, seeds, null, connector = connector)
+        return GlideConnection(
+            ValkeyConfig.host("seed").withCluster(true),
+            null,
+            seeds,
+            null,
+            beforeClientKept = beforeClientKept,
+            connector = connector,
+        )
     }
 
     @Test
@@ -41,6 +51,23 @@ class LateClientCloseTest {
             connection.close()
 
             assertEquals(1, client.closes(), "the client created for a cancelled caller was left open")
+        }
+
+    @Test
+    fun `a close between the check of closed and keeping the client leaves the client closed`() =
+        runTest {
+            val client = FakeGlideClient()
+            lateinit var connection: GlideConnection
+            connection = connection(beforeClientKept = { connection.close() }) { client }
+
+            connection.ensureClient()
+
+            assertTrue(client.closes() >= 1, "the client kept after close() was left open")
+            val store = GlideL2Store(connection)
+            for (call in listOf<suspend () -> Unit>({ store.get("app:users:1") }, { store.delete("app:users:1") })) {
+                val thrown = runCatching { call() }.exceptionOrNull()
+                assertTrue(thrown is L2StoreException && thrown.unavailable, "got $thrown")
+            }
         }
 
     /** Guard. */
