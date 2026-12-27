@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.edgar2701.smartcache
+
+import io.github.edgar2701.smartcache.internal.Checkpoints
+import io.github.edgar2701.smartcache.internal.RecoveryStep
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Task 10.5, point 1: a load that opened its mark after step 2 of the recovery stores in memory only if, in the step
+ * where it checks the mark, the instance is still in outage mode or its key is undeleted.
+ */
+class OutageSwitchStoreTest {
+    /** A load of `k` started right before [at], and held after it read its mark and before it stores in memory. */
+    private class Held(
+        scope: TestScope,
+        mode: MarksMode,
+        at: RecoveryStep,
+    ) {
+        val gate = Gate()
+        lateinit var loading: Deferred<Result<String?>>
+        val env: MarksEnv =
+            MarksEnv(
+                scope,
+                mode,
+                Checkpoints(
+                    beforeLocalStore = { if (it == "k") gate.pass() },
+                    beforeRecoveryStep = { step ->
+                        if (step == at) {
+                            loading = scope.async { runCatching { env.texts.get("k") } }
+                            gate.reached.await()
+                        }
+                    },
+                ),
+            )
+    }
+
+    private fun TestScope.recover(env: MarksEnv) {
+        env.l2.recover()
+        advanceTimeBy(5.seconds)
+        runCurrent()
+    }
+
+    private val MarksEnv.entries: Long get() = caches.localEntryCount("texts")
+
+    @ParameterizedTest
+    @CsvSource("TIERED, CLEAR_MEMORY", "TIERED, SWITCH", "REMOTE, CLEAR_MEMORY", "REMOTE, SWITCH")
+    internal fun `a load started after the marks were changed stores nothing once the instance is back to normal`(
+        mode: MarksMode,
+        at: RecoveryStep,
+    ) = runTest {
+        val held = Held(this, mode, at)
+        val env = held.env
+        env.caches.use {
+            try {
+                env.enterOutage()
+                recover(env)
+                assertFalse(env.caches.isInOutage())
+
+                held.gate.release.complete(Unit)
+                assertEquals("source-k", held.loading.await().getOrThrow(), "the caller still gets the loaded value")
+
+                assertNull(env.l2.peek("app:texts:k"), "L2 does not hold the value of the outage")
+                assertEquals(0L, env.entries, "the value of the outage was kept in memory in normal mode")
+                if (mode == MarksMode.REMOTE) env.enterOutage()
+                env.answer = { "newer" }
+                assertEquals("newer", env.texts.get("k"), "the value of the outage was served")
+            } finally {
+                held.gate.release.complete(Unit)
+            }
+        }
+    }
+
+    /** Guard: a key left undeleted by the recovery is not read from L2, so its value is kept in memory. */
+    @ParameterizedTest
+    @CsvSource("TIERED", "REMOTE")
+    internal fun `a load of a key that the recovery left undeleted still keeps its value`(mode: MarksMode) =
+        runTest {
+            val held = Held(this, mode, RecoveryStep.SWITCH)
+            val env = held.env
+            env.caches.use {
+                try {
+                    env.enterOutage()
+                    env.texts.invalidate("k")
+                    env.l2.recover()
+                    env.l2.failAll(L2Op.DELETE, InMemoryL2Store.rejected())
+                    advanceTimeBy(5.seconds)
+                    runCurrent()
+                    assertFalse(env.caches.isInOutage())
+
+                    held.gate.release.complete(Unit)
+                    held.loading.await().getOrThrow()
+
+                    assertEquals(1L, env.entries, "the value of an undeleted key is kept in memory")
+                    assertEquals("source-k", env.texts.get("k"))
+                    assertEquals(1, env.calls("k"), "no new query of the source")
+                } finally {
+                    held.gate.release.complete(Unit)
+                }
+            }
+        }
+
+    /** Guard: being undeleted does not replace the check of the mark. */
+    @ParameterizedTest
+    @CsvSource("TIERED", "REMOTE")
+    internal fun `a change refused after the recovery still discards the load under way`(mode: MarksMode) =
+        runTest {
+            val held = Held(this, mode, RecoveryStep.SWITCH)
+            val env = held.env
+            env.caches.use {
+                try {
+                    env.enterOutage()
+                    recover(env)
+                    env.l2.failAll(L2Op.DELETE, InMemoryL2Store.rejected())
+                    assertThrowsSuspend<SmartCacheException> { env.texts.invalidate("k") }
+                    assertFalse(env.caches.isInOutage())
+
+                    held.gate.release.complete(Unit)
+                    held.loading.await().getOrThrow()
+
+                    assertEquals(0L, env.entries, "the load that the change discarded stored its value")
+                } finally {
+                    held.gate.release.complete(Unit)
+                }
+            }
+        }
+
+    /** Guard: a load that stores while the instance is still down keeps its value. */
+    @ParameterizedTest
+    @CsvSource("TIERED", "REMOTE")
+    internal fun `a load that stores while the instance is down keeps its value`(mode: MarksMode) =
+        runTest {
+            val env = MarksEnv(this, mode)
+            env.caches.use {
+                env.enterOutage()
+                env.texts.get("k")
+
+                assertEquals("source-k", env.texts.get("k"))
+                assertEquals(1, env.calls("k"))
+                assertTrue(env.caches.isInOutage())
+            }
+        }
+}

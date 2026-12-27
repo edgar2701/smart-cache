@@ -70,4 +70,24 @@ class GlideConfigurationTest {
         assertEquals(CREDENTIAL, configuration.credentials.password)
         assertEquals(null, configuration.credentials.username)
     }
+
+    private fun standaloneConnectionTimeout(requestTimeout: Duration): Int {
+        val configuration = GlideL2Store.configurationOf(ValkeyConfig.host("h").withRequestTimeout(requestTimeout))
+        return (configuration as GlideClientConfiguration).advancedConfiguration.connectionTimeout
+    }
+
+    @Test
+    fun `with a requestTimeout below 1 s the connection timeout is not below 2 s`() {
+        for (millis in listOf(1L, 250L, 999L)) {
+            assertEquals(2_000, standaloneConnectionTimeout(Duration.ofMillis(millis)), "requestTimeout of $millis ms")
+        }
+    }
+
+    @Test
+    fun `from 1 s on the connection timeout is 1 s above the requestTimeout, without overflow`() {
+        assertEquals(2_000, standaloneConnectionTimeout(Duration.ofSeconds(1)))
+        assertEquals(2_001, standaloneConnectionTimeout(Duration.ofMillis(1_001)))
+        assertEquals(6_000, standaloneConnectionTimeout(Duration.ofSeconds(5)))
+        assertEquals(Int.MAX_VALUE, standaloneConnectionTimeout(Duration.ofSeconds(Long.MAX_VALUE)))
+    }
 }
