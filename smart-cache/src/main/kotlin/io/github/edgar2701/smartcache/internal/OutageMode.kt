@@ -714,12 +714,17 @@ internal class OutageMode(
     /**
      * One retry: once the `DEL` is accepted, the key leaves the set, is dropped here and then its notice goes out. A key
      * refused again after this `DEL` was given stays in the set, but is dropped and announced too: the `DEL` was applied.
+     * No `DEL` is sent once the ttl of the key has passed; [expireLocked] removes it in the next round.
      */
     private suspend fun retryDelete(
         key: Pending,
         outage: Long,
     ) {
-        val refusal = synchronized(lock) { if (outages == outage) undeleted[key]?.refusal else null } ?: return
+        val refusal =
+            synchronized(lock) {
+                val entry = if (outages == outage) undeleted[key] else null
+                entry?.takeIf { it.deadline - ticker.read() > 0 }?.refusal
+            } ?: return
         try {
             l2.delete(l2Key(key))
         } catch (failure: L2StoreException) {
