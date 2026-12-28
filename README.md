@@ -12,7 +12,7 @@ In Valkey, values are stored as protobuf; you write no codec.
 
 ## Quick start
 
-Add the library (version **0.1.0**):
+Add the library (version **0.1.1**):
 
 <!-- install -->
 ```kotlin
@@ -23,7 +23,7 @@ plugins {
 }
 
 dependencies {
-    implementation("io.github.edgar2701:smart-cache:0.1.0")
+    implementation("io.github.edgar2701:smart-cache:0.1.1")
     // To call the suspend functions from Kotlin (runBlocking, Dispatchers.IO).
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     // Only if your own classes are @Serializable (@ProtoNumber lives here).
@@ -130,7 +130,7 @@ public final class LocalExample {
 
 ## Status
 
-The latest version is **0.1.0**, published on [Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701/smart-cache). Before version 1.0 the API can still change. See [CHANGELOG.md](CHANGELOG.md) for what each version contains; the design is in [PLAN.md](PLAN.md).
+The latest version is **0.1.1**, published on [Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701/smart-cache). Before version 1.0 the API can still change. See [CHANGELOG.md](CHANGELOG.md) for what each version contains; the design is in [PLAN.md](PLAN.md).
 
 - Java 11 or later.
 - To compile Kotlin code against it, Kotlin 2.2 or later; an older compiler cannot read the library. Java projects need no Kotlin plugin.

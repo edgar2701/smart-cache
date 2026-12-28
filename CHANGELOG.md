@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-28
+
+Fixes only: the public API does not change. If you use `remote` or `tiered`, update: 0.1.0 can serve an old value for longer than it should after a failover, a refused change or a load that coincides with a change.
+
 ### Changed
 
 - The warning of a refused read or store of a load is logged at most once per minute for each cache, operation and class name, with the number of those omitted.
@@ -28,6 +32,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Known issues
 
 - GLIDE writes one `ERROR` line when an instance is closed while a `SUBSCRIBE` is still in progress. It loses nothing.
+- A `tiered` instance whose ACL user lacks `UNSUBSCRIBE` (which the `ACL SETUSER` example of the documentation grants) makes GLIDE write one `ERROR` line on each close.
+- With a request timeout of more than about 5 s, a single server behind something that accepts the connection and then closes it, such as a proxy in front of a server that is down, can make `remote` and `tiered` throw at startup instead of starting in outage mode.
 
 ## [0.1.0] - 2026-12-24
 

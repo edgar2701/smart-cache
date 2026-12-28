@@ -342,14 +342,14 @@ Nominal size: S = 0.5 person-days, M = 1, L = 2.5.
 | 10.5 | Minor fixes of the code | 10.4.1 | M |
 | 10.6 | Tests and external project | 10.5 | S |
 | 10.7 | Documentation | 10.6 | S |
-| 10.8 | Publication of 0.1.1 | 10.7 | S |
 | 11 | Recovery under sustained writes | 10.7 | M |
+| 10.8 | Publication of 0.1.1 | 11 | S |
 
 They are run in order, one at a time. The detail and criteria of each are in §7.
 
 Nominal total: 16 person-days (the sum of the table, tasks 1 to 9.3). With the factor 1.7 of the previous plan, about 27; that plan calculated 72 and 122. The estimate is not checked against tasks already done.
 
-Tasks 10.1 to 10.8 are version 0.1.1 (§7, task 10): 7.5 person-days more, not included in that total. Task 11 belongs to 0.2.0 (§8) and is not included either.
+Tasks 10.1 to 10.8 and task 11 are version 0.1.1 (§7, task 10): 8.5 person-days more, not included in that total.
 
 **Short path:** after task 2 there is already a usable in-memory cache; after 6, the three complete modes.
 
@@ -765,13 +765,12 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 
 ### Task 10: Version 0.1.1
 
-**Goal:** fix the cases in which 0.1.0 serves stale data or loses loads for longer than it should, and close the minor findings left from 0.1.0. It is a patch: the public API and the ABI dump do not change. It is done in tasks 10.1 to 10.8, in that order, each with its branch and its PR. The contract of §2 and §3 is changed inside the task that changes the behavior, not before.
+**Goal:** fix the cases in which 0.1.0 serves stale data or loses loads for longer than it should, and close the minor findings left from 0.1.0. It is a patch: the public API and the ABI dump do not change. It is done in tasks 10.1 to 10.7, 11 and 10.8, in that order, each with its branch and its PR. The contract of §2 and §3 is changed inside the task that changes the behavior, not before.
 
 **Origin:** the audit of the tag `v0.1.0` (2026-12-24) and the findings left open by tasks 9.1 and 9.2. The audit reproduced the failures of 10.1 to 10.4 and point 1 of 10.6; its tests are not in the repository, so `probador` writes them again. The points of 10.5 were only seen by reading the code: each is first reproduced with a failing test; if it is not reproduced, it is noted here and nothing is changed.
 
 **Stays out of 0.1.1**
 - TLS with a private CA or a client certificate (0.2.0, §8): they add public API. 10.7 documents the limit.
-- The recovery that may not finish under sustained writes (§3.2): 0.2.0, §8.
 - A `DEL` that shares the send of another waiting one of its key, and a size limit for the waiting queue: improvements without a decision.
 - New versions of GLIDE, Kotlin and the other dependencies: §5.1 and the classification of errors are measured with GLIDE 2.6.0.
 - *Standalone* startup that throws with a `requestTimeout` of more than about 5 s behind something that accepts and closes the connection: the type of the error does not tell it from a refusal, and the message is not read. It stays documented.
@@ -952,12 +951,15 @@ Only text: `redactor` and the verification of the orchestrator.
 **Goal:** leave the version ready. **Edgar does the publishing and creates the tag**, with `docs/publishing.md`.
 
 - `smartcache.version` = 0.1.1, the coordinates of the README and the entry of `CHANGELOG.md` with the date of publication: what changes for whoever uses the library, and the *Known issues* that remain, those of 0.1.0 included if they still apply.
+- The date of `CHANGELOG.md` is the one foreseen: if it is published another day, it is changed first.
 - All the commands of `CLAUDE.md`, and `release/consumer-check/run.sh` against the local repository. CI with JDK 11, 17 and 21.
 - The dump of the ABI is identical to that of `v0.1.0`.
 
 **Done when** everything above passes on the commit that is going to be published and Edgar has the steps. After publishing, the external project is repeated with the version from Maven Central.
 
 ### Task 11: Recovery under sustained writes
+
+Part of 0.1.1: it was planned for 0.2.0, and the maintainer moved it because it does not change the public API (2026-12-28).
 
 Reviewers: the task's and `cache-consistency-reviewer`.
 
@@ -999,13 +1001,12 @@ The keys deleted did not exist in Valkey: the cheapest case.
 
 ## 8. Roadmap
 
-Plans, not commitments. Anything here can change before it is released. 0.1.1 contains fixes only (§7, task 10). Nothing here is started without its own tasks in §5 and §7, approved by the maintainer.
+Plans, not commitments. Anything here can change before it is released. 0.1.1 contains fixes only (§7, tasks 10 and 11). Nothing here is started without its own tasks in §5 and §7, approved by the maintainer.
 
-### 0.2.0: recovery, TLS and observability
+### 0.2.0: TLS and observability
 
 The library does not depend on any framework, and nothing here changes that. It stays a single module without new dependencies (decision C, §4).
 
-- **Recovery under sustained writes** (§7, task 11). The recovery finishes while the writes go on.
 - **TLS with a private CA and with a client certificate.** Both use the same configuration and the same tests. GLIDE 2.6.0 has options for both (seen in its classes, not tried). The first task measures them against a Valkey with TLS, standalone and cluster: right CA, wrong CA, another host name, and with and without a client certificate. The public API uses JDK types only.
 - **Core events and counters.** Counters that the application reads, for the frequent: hits and misses per level. A listener for the infrequent: loads (duration, success, failure, timeout), refused changes, and entry to and exit from outage mode. Neither carries keys, values or the exception of the source.
 - **README: create and close the caches in an application.** An example without a framework.
