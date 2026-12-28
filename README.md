@@ -10,6 +10,8 @@ Cache library for Kotlin and Java with one API and three modes. It calls your **
 
 In Valkey, values are stored as protobuf; you write no codec.
 
+![The three modes of smart-cache. In tiered, a read looks in memory, then in Valkey, then in the source of truth. A write changes the source, deletes the key in Valkey and notifies the other instances, which drop their copy. If Valkey stops answering, reads use memory or the source, and the changed keys are deleted when it is back.](docs/images/smart-cache.png)
+
 ## Quick start
 
 Add the library (version **0.1.1**):
