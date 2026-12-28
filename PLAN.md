@@ -234,11 +234,13 @@ What was already in L1 keeps its `localTtl`. While the outage lasts there are no
 
 **Recovery**, in this order:
 
-1. Delete the pending keys from L2 and publish their notices. They are deleted, not rewritten: another instance may have changed the datum afterwards, and the next read brings the good value from the source.
+1. Take the pending keys, delete them from L2 and publish their notices, several keys at a time (at most 50). They are deleted, not rewritten: another instance may have changed the datum afterwards, and the next read brings the good value from the source.
 2. Change all the open marks, each under the lock of its key, and then empty the memory, so that a load started during the outage stores nothing.
-3. Return to normal mode, only if no new pending keys have come in; if there are any, repeat from 1. Checking that none remain and changing mode is a single operation under the same lock used by whoever notes them. If something fails, it stays in outage mode and the pending ones are kept. Right after returning to normal mode, the memory is emptied again, once the stores under way are over: a load that stored between step 2 and the return left a value that L2 does not have. A `put` of a new outage that begins during that second emptying may lose its memory entry; its key stays pending. And a load of the outage stores in memory only if, in the same step as its mark check, the instance is still in outage mode or the key is undeleted.
+3. Return to normal mode, without repeating step 1. The keys that came in meanwhile become *leftover*: they are deleted in the background, starting at once and also several at a time (below). Taking those keys and changing mode is a single operation under the same lock used by whoever notes them, so none is lost. If something fails, it stays in outage mode and the pending ones are kept. Right after returning to normal mode, the memory is emptied again, once the stores under way are over: a load that stored between step 2 and the return left a value that L2 does not have. A `put` of a new outage that begins during that second emptying may lose its memory entry; its key stays pending. And a load of the outage stores in memory only if, in the same step as its mark check, the instance is still in outage mode or the key is undeleted.
 
 If the instance started down, in `tiered` it subscribes at recovery, after the `PING` and before step 1. If the subscription fails, it stays down. In a cluster started down, the client is created at recovery, when a seed replies. In step 1, if Valkey does not answer, it stops and the remaining keys go back to pending. If it refuses the notice of a key, it is logged and nothing else: `localTtl` bounds it. If it refuses the `DEL`, the key is left undeleted and the recovery goes on.
+
+**Leftover keys.** Those that changed during the recovery itself, after its step 1 took the pending ones. A single pass and not one until none is left, because under sustained writes there is always one left and the recovery would not finish. After the return, the new changes go straight to Valkey, so the leftover keys only decrease. Until its `DEL` succeeds, a leftover key is treated as an undeleted one: a `get` of it in this instance neither reads nor writes L2, a `DEL` or `SET` of it by this instance that succeeds takes it out, and it counts for the limit and for the warning of `close()`. When its `DEL` succeeds, the key is deleted from the memory of the instance and its notice is published. If Valkey refuses its `DEL`, it becomes undeleted, with its log line and its retries. If Valkey does not answer, the instance enters outage mode again and the leftover keys are pending again. They write no log line of their own, except that a notice that Valkey refuses is logged, as in the recovery.
 
 **Undeleted keys.** A key becomes undeleted in two cases: the recovery gets its `DEL` refused, or a change of this instance in normal mode gets its `DEL` (of `invalidate` or `write`) or its `SET` (of `put`) refused. Valkey may refuse for a while (`READONLY` or `NOREPLICAS` in a failover) or always (permissions), so the instance does not stay down for it: a refused change in normal mode is not outage mode, its memory is not emptied, and the caller still gets its exception (§3.1). The instance retries those keys in the background, one at a time, in rounds that start 5 s after the previous one ends (the first, 5 s after the key is refused or the instance returns to normal mode, earlier if a round was already due, later if one is still running). In cluster, while the configured node is down a refused `DEL` or `SET` cannot be told from an outage: the instance stays in outage mode until that node is back or the change is accepted. When a retry succeeds, the key is deleted from the memory of the instance and its notice is published. Meanwhile a `get` of that key in this instance neither reads nor writes L2: it behaves as in outage mode, for that key only. A key stops being undeleted when a retry succeeds, when another `DEL` or `SET` of it by this instance succeeds, or when the `ttl` of its cache has passed since a recovery or a change last got refused for it (a refused retry does not count): the old value has expired by then. That expiry is checked at the start of each round of retries, so a key may leave up to a round later, and no retry is started after it. If the instance enters outage mode, the undeleted keys are pending again. A retry may delete a newer value stored by a `put`: only an entry is lost, and the next read asks the source. In the log: one `WARNING` when the retries start with no key undeleted before, with the number of keys and the class name, not one per key; one `INFO` when a retry, or a successful `DEL` or `SET` of this instance, takes out the last one (not when they expire, and not during an outage); one `WARNING` each time some expire, with their number.
 
@@ -251,13 +253,13 @@ If the instance started down, in `tiered` it subscribes at recovery, after the `
 
 **Limits of the pending keys.** They live in memory, up to 100 000 per instance, counting the undeleted ones. If the instance restarts before they are deleted, or goes over that number (a notice in the log), L2 may keep the old value up to `ttl`.
 
-**The recovery may not finish under sustained writes.** The pending ones are deleted one by one (`DEL` and notice) and, while new ones come in, step 1 is repeated. Measured in `tiered`, with a target of 1 000 invalidations per second: the instance was still down 40 s after Valkey came back, with L1 emptying on each round, and it recovered within the 8 s after the writes stopped. It was not measured in `remote` or with other rates. In 0.1.0 it is left this way.
+**The recovery under sustained writes.** Its length depends on the keys that are pending when its pass starts, up to one probe interval after Valkey comes back, not on the writes that go on arriving afterwards. Up to 0.1.0 it repeated step 1 until no key was left, one key at a time: measured with 10 s of outage, `tiered` did not return in 40 s with 1 000 changes per second, nor `remote` with 3 000.
 
 ### 3.3 What is guaranteed
 
 - **Stale data can be read**, and it is always bounded: up to `localTtl` if a notice is lost, and up to `ttl` + `localTtl` if a load coincides with a change made by **another instance** and writes the previous value to L2 again (with one of the same instance it cannot: §3.2).
 - With Valkey down, another instance may serve the previous value until it expires in its memory (`localTtl` or `outageTtl`).
-- After a change made with Valkey down, L2 keeps the old value until the instance that made the change recovers (about 5 s after Valkey comes back, and more with a long `requestTimeout`), or up to `ttl` if that instance restarted before.
+- After a change made with Valkey down, L2 keeps the old value until the instance that made the change recovers (about 5 s after Valkey comes back, and more with a long `requestTimeout`), or up to `ttl` if that instance restarted before. If the change was made during the recovery itself, L2 may keep it a little longer, until the instance deletes the leftover keys in the background (§3.2): other instances may serve the old value meanwhile, the one that made the change does not.
 - If Valkey refuses a deletion or a `put` of a change, during the recovery or in normal mode, L2 keeps the old value until it accepts a retry of that deletion, or up to `ttl` (also if the instance restarts before), and other instances may serve it meanwhile (up to `ttl` + `localTtl`). The instance that made the change does not serve it: it asks the source for that key (§3.2).
 - The loss of notices is real: on a GLIDE reconnection about 3 s without deliveries were measured.
 - A change made **without going through `write` or `invalidate`** (another application, or the external API itself) is not detected: it is seen when the TTL expires, at most `ttl` + `localTtl`. With external APIs, `ttl` is the delay the service accepts.
@@ -341,12 +343,13 @@ Nominal size: S = 0.5 person-days, M = 1, L = 2.5.
 | 10.6 | Tests and external project | 10.5 | S |
 | 10.7 | Documentation | 10.6 | S |
 | 10.8 | Publication of 0.1.1 | 10.7 | S |
+| 11 | Recovery under sustained writes | 10.7 | M |
 
 They are run in order, one at a time. The detail and criteria of each are in §7.
 
 Nominal total: 16 person-days (the sum of the table, tasks 1 to 9.3). With the factor 1.7 of the previous plan, about 27; that plan calculated 72 and 122. The estimate is not checked against tasks already done.
 
-Tasks 10.1 to 10.8 are version 0.1.1 (§7, task 10): 7.5 person-days more, not included in that total.
+Tasks 10.1 to 10.8 are version 0.1.1 (§7, task 10): 7.5 person-days more, not included in that total. Task 11 belongs to 0.2.0 (§8) and is not included either.
 
 **Short path:** after task 2 there is already a usable in-memory cache; after 6, the three complete modes.
 
@@ -767,8 +770,9 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 **Origin:** the audit of the tag `v0.1.0` (2026-12-24) and the findings left open by tasks 9.1 and 9.2. The audit reproduced the failures of 10.1 to 10.4 and point 1 of 10.6; its tests are not in the repository, so `probador` writes them again. The points of 10.5 were only seen by reading the code: each is first reproduced with a failing test; if it is not reproduced, it is noted here and nothing is changed.
 
 **Stays out of 0.1.1**
-- TLS with a private CA (0.2.0, §8) or a client certificate: they add public API. 10.7 documents the limit.
-- The recovery that may not finish under sustained writes (§3.2), a `DEL` that shares the send of another waiting one of its key, and a size limit for the waiting queue: improvements without a decision.
+- TLS with a private CA or a client certificate (0.2.0, §8): they add public API. 10.7 documents the limit.
+- The recovery that may not finish under sustained writes (§3.2): 0.2.0, §8.
+- A `DEL` that shares the send of another waiting one of its key, and a size limit for the waiting queue: improvements without a decision.
 - New versions of GLIDE, Kotlin and the other dependencies: §5.1 and the classification of errors are measured with GLIDE 2.6.0.
 - *Standalone* startup that throws with a `requestTimeout` of more than about 5 s behind something that accepts and closes the connection: the type of the error does not tell it from a refusal, and the message is not read. It stays documented.
 - The TCP check that lengthens the *standalone* startup: it lasts at most `requestTimeout` per address, which whoever uses the library chooses. 10.7 documents it.
@@ -947,28 +951,81 @@ Only text: `redactor` and the verification of the orchestrator.
 
 **Goal:** leave the version ready. **Edgar does the publishing and creates the tag**, with `docs/publishing.md`.
 
-- `smartcache.version` = 0.1.1, the coordinates of the README and the entry of `CHANGELOG.md` with the date of publication: what changes for whoever uses the library, and the *Known issues* that remain.
+- `smartcache.version` = 0.1.1, the coordinates of the README and the entry of `CHANGELOG.md` with the date of publication: what changes for whoever uses the library, and the *Known issues* that remain, those of 0.1.0 included if they still apply.
 - All the commands of `CLAUDE.md`, and `release/consumer-check/run.sh` against the local repository. CI with JDK 11, 17 and 21.
 - The dump of the ABI is identical to that of `v0.1.0`.
 
 **Done when** everything above passes on the commit that is going to be published and Edgar has the steps. After publishing, the external project is repeated with the version from Maven Central.
 
+### Task 11: Recovery under sustained writes
+
+Reviewers: the task's and `cache-consistency-reviewer`.
+
+**The failure** (reproduced): `OutageMode.recover` deletes the pending keys one by one and returns to normal mode only if none came in meanwhile. Measured with a real Valkey, 10 s of outage and writes that go on:
+
+| Changes per second | `tiered` | `remote` |
+|---|---|---|
+| 100 | 4.3 s | 2.6 s |
+| 300 | 7.6 s | 5.1 s |
+| 1 000 | not in 40 s | 36 s |
+| 3 000 | not in 40 s | not in 40 s |
+
+After the change, with the same method (12 runs; 1 000 and 3 000 twice). No change failed and no instance went back to outage mode. Most of the time is the wait for the probe; the pass took between 0.1 and 1.8 s, and the leftover keys were gone at most 0.32 s after the return:
+
+| Changes per second | `tiered` | `remote` |
+|---|---|---|
+| 100 | 8.1 s | 2.0 s |
+| 300 | 1.8 s | 2.0 s |
+| 1 000 | 2.2 and 3.1 s | 8.0 and 1.8 s |
+| 3 000 | 4.4 and 3.1 s | 2.9 and 2.5 s |
+
+The keys deleted did not exist in Valkey: the cheapest case.
+
+**Files:** in `internal/`, `OutageMode.kt`.
+
+**Detail**
+- One pass over the pending keys, and then normal mode. Those noted meanwhile become leftover (§3.2), in the same step under the lock that changes the mode.
+- The leftover keys reuse the mechanism of the undeleted keys. Their first `DEL` does not wait 5 s, and they do not write the log lines of a refusal.
+- The pass and the deletion of the leftover keys send at most 50 keys at a time. With the 500 requests of the operations they stay below the limit of GLIDE (`GLIDE_LIMIT`), also if what an earlier outage left uncompleted is still counted. The retries of refused keys stay one at a time.
+- If Valkey stops answering during the pass, every key whose `DEL` and notice are not both done is pending again.
+- No public API changes.
+
+**Tests**
+- With doubles and virtual time, in `remote` and `tiered`: the instance returns to normal mode with changes arriving faster and slower than what is deleted; every key changed is deleted after its change and announced; no `get` of the instance returns an old value.
+- A leftover key: refused, changed again, without answer, and with `close()` before its deletion.
+- With a real Valkey, 1 000 changes per second.
+
+**Done when** the commands of `CLAUDE.md` pass and the measurement is repeated and noted here and in the README.
+
 ## 8. Roadmap
 
 Plans, not commitments. Anything here can change before it is released. 0.1.1 contains fixes only (§7, task 10). Nothing here is started without its own tasks in §5 and §7, approved by the maintainer.
 
-### 0.2.0: observability and frameworks
+### 0.2.0: recovery, TLS and observability
 
-- **Core events.** The core exposes a small listener for cache events, with no new dependencies: hits and misses per level, loads (duration, success, failure, timeout), invalidations, and time spent in outage mode. Events never carry keys or values.
-- **OpenTelemetry (optional module).** Publishes the events as metrics. Depends only on the OpenTelemetry API. Delivered first.
-- **Micrometer (optional module).** The same metrics, with the same names, for applications that already use Micrometer.
-- **Spring Boot starter (optional module).** Configures caches and metrics from `application.yml`.
-- **TLS with a private CA.** Connect to a Valkey server whose certificate is signed by a private authority.
+The library does not depend on any framework, and nothing here changes that. It stays a single module without new dependencies (decision C, §4).
 
-To settle when 0.2.0 is planned: the optional modules change decision C (§4), and the listener and the private CA add public API (§2.2).
+- **Recovery under sustained writes** (§7, task 11). The recovery finishes while the writes go on.
+- **TLS with a private CA and with a client certificate.** Both use the same configuration and the same tests. GLIDE 2.6.0 has options for both (seen in its classes, not tried). The first task measures them against a Valkey with TLS, standalone and cluster: right CA, wrong CA, another host name, and with and without a client certificate. The public API uses JDK types only.
+- **Core events and counters.** Counters that the application reads, for the frequent: hits and misses per level. A listener for the infrequent: loads (duration, success, failure, timeout), refused changes, and entry to and exit from outage mode. Neither carries keys, values or the exception of the source.
+- **README: create and close the caches in an application.** An example without a framework.
+
+To settle before writing the tasks:
+
+- The listener and the TLS options add public API (§2.2), and what is published is hard to change. In particular: where the listener is registered, so that it sees an outage at startup and the existing functions stay binary compatible.
+- What happens if the listener throws or blocks, on which thread it is called (never with a lock held) and in which order.
+- What counts as a hit or a miss: a caller that joins a load, a `null`, unreadable bytes, a key that skips Valkey.
+- Whether invalidations are counted, and which: own, received or both.
+- The cost of the counters on a read from memory, measured.
+- Whether the private CA replaces those of the system or is added to them, and what happens when a certificate is renewed.
 
 ### Under consideration
 
+Integrations with a framework or with another library are only made if users ask for them, and always as separate artifacts. With the events and counters, each application can already connect its own metrics.
+
+- OpenTelemetry (optional module): publishes the events and counters as metrics. Depends only on the OpenTelemetry API. It would change decision C (§4).
+- Micrometer (optional module): the same metrics, with the same names.
+- Spring Boot starter (optional module): configures the caches from `application.yml`. Spring Boot 3 and later require Java 17, and the library is Java 11.
 - Cache annotations for Spring (`@Cacheable` style).
 - Ktor integration.
 - Caching of absences: off by default, with its own short TTL.
