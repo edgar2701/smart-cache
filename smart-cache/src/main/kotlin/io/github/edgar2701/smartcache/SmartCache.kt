@@ -39,11 +39,14 @@ public interface SmartCache<K : Any, V : Any> {
      *
      * In `remote` and `tiered` modes, throws [InvalidationFailedException] when [block] completed and Valkey refuses to
      * delete a key (data or permissions; a Valkey that does not answer is not an error). The change is in the source of
-     * truth: do not run [block] again. Valkey may keep the old value until its `ttl`; the library tries to delete the key
-     * again every 5 s until Valkey accepts it or `ttl` passes, and meanwhile this instance asks the source for it. The
-     * exception does not carry the result of [block]: keep it inside the block if you need it. Every key is tried even if
-     * one fails. If [block] failed, its error is thrown and a [SmartCacheException] of the refusal is added to it as
-     * suppressed.
+     * truth: do not run [block] again. Valkey may keep the old value until its `ttl`; the library tries to delete the
+     * key again in the background until Valkey accepts it or `ttl` passes, and meanwhile this instance does not read it
+     * from Valkey: it asks the source and, with `outageTtl` (in `tiered` it is `localTtl` by default), keeps what it
+     * loads in memory for that time. The keys are retried one at a time, in rounds that start 5 s after the previous
+     * one ends. At most 100 000 changed keys are tracked: beyond that, a key is not retried and this instance can read
+     * its old value from Valkey until `ttl`. The exception does not carry the result of [block]: keep it inside the
+     * block if you need it. Every key is tried even if one fails. If [block] failed, its error is thrown and a
+     * [SmartCacheException] of the refusal is added to it as suppressed.
      *
      * A `write` made inside [block], on another cache, throws [InvalidationFailedException] too, and that cuts [block]
      * short. So catching it does not prove that [block] got to its end, and what [block] committed before that `write`
@@ -60,10 +63,10 @@ public interface SmartCache<K : Any, V : Any> {
     /**
      * Removes [key] from the cache and discards any load of it that is in flight. Call it after the change is committed.
      *
-     * In `remote` and `tiered` modes, throws [SmartCacheException] when Valkey refuses the order (data or permissions; a
-     * Valkey that does not answer is not an error): Valkey may keep the old value until its `ttl`. The library tries to
-     * delete the key again every 5 s until Valkey accepts it or `ttl` passes, and meanwhile this instance asks the source
-     * for it.
+     * In `remote` and `tiered` modes, throws [SmartCacheException] when Valkey refuses the order (data or permissions;
+     * a Valkey that does not answer is not an error): Valkey may keep the old value until its `ttl`. The library tries
+     * to delete the key again in the background, and meanwhile this instance does not read it from Valkey, as [write]
+     * explains, with the same limit.
      *
      * Once the order is given, cancelling the caller only ends its wait: the order is sent all the same, and a later
      * failure of it is logged.
@@ -75,8 +78,8 @@ public interface SmartCache<K : Any, V : Any> {
      *
      * In `remote` and `tiered` modes, throws [SmartCacheException] when the value cannot be encoded, or when Valkey
      * refuses the order (data or permissions; a Valkey that does not answer is not an error). When Valkey refuses the
-     * store, the library tries to delete the key every 5 s until Valkey accepts it or `ttl` passes, and meanwhile
-     * this instance asks the source for it.
+     * store, the library tries to delete the key in the background, and meanwhile this instance does not read it from
+     * Valkey, as [write] explains, with the same limit.
      *
      * Once the order is given, cancelling the caller does not undo it: the value is stored all the same.
      */
