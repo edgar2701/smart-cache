@@ -240,7 +240,7 @@ What was already in L1 keeps its `localTtl`. While the outage lasts there are no
 
 If the instance started down, in `tiered` it subscribes at recovery, after the `PING` and before step 1. If the subscription fails, it stays down. In a cluster started down, the client is created at recovery, when a seed replies. In step 1, if Valkey does not answer, it stops and the remaining keys go back to pending. If it refuses the notice of a key, it is logged and nothing else: `localTtl` bounds it. If it refuses the `DEL`, the key is left undeleted and the recovery goes on.
 
-**Leftover keys.** Those that changed during the recovery itself, after its step 1 took the pending ones. A single pass and not one until none is left, because under sustained writes there is always one left and the recovery would not finish. After the return, the new changes go straight to Valkey, so the leftover keys only decrease. Until its `DEL` succeeds, a leftover key is treated as an undeleted one: a `get` of it in this instance neither reads nor writes L2, a `DEL` or `SET` of it by this instance that succeeds takes it out, and it counts for the limit and for the warning of `close()`. When its `DEL` succeeds, the key is deleted from the memory of the instance and its notice is published. If Valkey refuses its `DEL`, it becomes undeleted, with its log line and its retries. If Valkey does not answer, the instance enters outage mode again and the leftover keys are pending again. They write no log line of their own.
+**Leftover keys.** Those that changed during the recovery itself, after its step 1 took the pending ones. A single pass and not one until none is left, because under sustained writes there is always one left and the recovery would not finish. After the return, the new changes go straight to Valkey, so the leftover keys only decrease. Until its `DEL` succeeds, a leftover key is treated as an undeleted one: a `get` of it in this instance neither reads nor writes L2, a `DEL` or `SET` of it by this instance that succeeds takes it out, and it counts for the limit and for the warning of `close()`. When its `DEL` succeeds, the key is deleted from the memory of the instance and its notice is published. If Valkey refuses its `DEL`, it becomes undeleted, with its log line and its retries. If Valkey does not answer, the instance enters outage mode again and the leftover keys are pending again. They write no log line of their own, except that a notice that Valkey refuses is logged, as in the recovery.
 
 **Undeleted keys.** A key becomes undeleted in two cases: the recovery gets its `DEL` refused, or a change of this instance in normal mode gets its `DEL` (of `invalidate` or `write`) or its `SET` (of `put`) refused. Valkey may refuse for a while (`READONLY` or `NOREPLICAS` in a failover) or always (permissions), so the instance does not stay down for it: a refused change in normal mode is not outage mode, its memory is not emptied, and the caller still gets its exception (§3.1). The instance retries those keys in the background, one at a time, in rounds that start 5 s after the previous one ends (the first, 5 s after the key is refused or the instance returns to normal mode, earlier if a round was already due, later if one is still running). In cluster, while the configured node is down a refused `DEL` or `SET` cannot be told from an outage: the instance stays in outage mode until that node is back or the change is accepted. When a retry succeeds, the key is deleted from the memory of the instance and its notice is published. Meanwhile a `get` of that key in this instance neither reads nor writes L2: it behaves as in outage mode, for that key only. A key stops being undeleted when a retry succeeds, when another `DEL` or `SET` of it by this instance succeeds, or when the `ttl` of its cache has passed since a recovery or a change last got refused for it (a refused retry does not count): the old value has expired by then. That expiry is checked at the start of each round of retries, so a key may leave up to a round later, and no retry is started after it. If the instance enters outage mode, the undeleted keys are pending again. A retry may delete a newer value stored by a `put`: only an entry is lost, and the next read asks the source. In the log: one `WARNING` when the retries start with no key undeleted before, with the number of keys and the class name, not one per key; one `INFO` when a retry, or a successful `DEL` or `SET` of this instance, takes out the last one (not when they expire, and not during an outage); one `WARNING` each time some expire, with their number.
 
@@ -253,7 +253,7 @@ If the instance started down, in `tiered` it subscribes at recovery, after the `
 
 **Limits of the pending keys.** They live in memory, up to 100 000 per instance, counting the undeleted ones. If the instance restarts before they are deleted, or goes over that number (a notice in the log), L2 may keep the old value up to `ttl`.
 
-**The recovery under sustained writes.** Its length depends on the keys that were pending when Valkey came back, not on the writes that go on arriving. Up to 0.1.0 it repeated step 1 until no key was left, one key at a time: measured with 10 s of outage, `tiered` did not return in 40 s with 1 000 changes per second, nor `remote` with 3 000.
+**The recovery under sustained writes.** Its length depends on the keys that are pending when its pass starts, up to one probe interval after Valkey comes back, not on the writes that go on arriving afterwards. Up to 0.1.0 it repeated step 1 until no key was left, one key at a time: measured with 10 s of outage, `tiered` did not return in 40 s with 1 000 changes per second, nor `remote` with 3 000.
 
 ### 3.3 What is guaranteed
 
@@ -969,6 +969,17 @@ Reviewers: the task's and `cache-consistency-reviewer`.
 | 300 | 7.6 s | 5.1 s |
 | 1 000 | not in 40 s | 36 s |
 | 3 000 | not in 40 s | not in 40 s |
+
+After the change, with the same method (12 runs; 1 000 and 3 000 twice). No change failed and no instance went back to outage mode. Most of the time is the wait for the probe; the pass took between 0.1 and 1.8 s, and the leftover keys were gone at most 0.32 s after the return:
+
+| Changes per second | `tiered` | `remote` |
+|---|---|---|
+| 100 | 8.1 s | 2.0 s |
+| 300 | 1.8 s | 2.0 s |
+| 1 000 | 2.2 and 3.1 s | 8.0 and 1.8 s |
+| 3 000 | 4.4 and 3.1 s | 2.9 and 2.5 s |
+
+The keys deleted did not exist in Valkey: the cheapest case.
 
 **Files:** in `internal/`, `OutageMode.kt`.
 

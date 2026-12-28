@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A load that exceeded `loadTimeout` could make a newer load or a `put` of the same key not keep its value in memory.
 - A client created while the instance was closing could stay open.
 - With a `requestTimeout` below 1 s, a slow connection was given up before 2 s and taken for a refusal.
+- Under sustained writes, an instance could stay in outage mode after Valkey was back, emptying its memory again and again. The recovery now goes over the changed keys once, up to 50 at a time, goes back to normal and deletes in the background those that changed meanwhile.
 
 ### Known issues
 
