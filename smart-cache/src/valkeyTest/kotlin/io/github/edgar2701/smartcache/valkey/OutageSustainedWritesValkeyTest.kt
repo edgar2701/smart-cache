@@ -34,6 +34,7 @@ class OutageSustainedWritesValkeyTest {
             val writers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val sent = AtomicInteger()
             val failed = AtomicInteger()
+            val ended = AtomicInteger()
             try {
                 val items =
                     caches.cache<String, String>("items", source = { "v" }) {
@@ -49,7 +50,9 @@ class OutageSustainedWritesValkeyTest {
                             val due = (System.nanoTime() - start) * RATE / 1_000_000_000L
                             while (sent.get() < due) {
                                 val key = "k${sent.getAndIncrement()}"
-                                writers.launch { runCatching { items.invalidate(key) }.onFailure { failed.incrementAndGet() } }
+                                writers
+                                    .launch { runCatching { items.invalidate(key) }.onFailure { failed.incrementAndGet() } }
+                                    .invokeOnCompletion { ended.incrementAndGet() }
                             }
                             delay(2)
                         }
@@ -75,7 +78,19 @@ class OutageSustainedWritesValkeyTest {
                 awaitCondition("3 s more of changes in normal mode") { sent.get() >= sentAtRecovery + 3 * RATE }
                 assertTrue(writer.isActive, "the writes were still arriving")
                 assertFalse(caches.isInOutage(), "it stays in normal mode under the same writes")
+
+                // Once the producer has ended it launches nothing more, so what it sent is final.
+                writer.cancel()
+                awaitCondition("the producer stops", timeout = BOUND) { writer.isCompleted }
+                val launched = sent.get()
+                val allEnded =
+                    runCatching {
+                        awaitCondition("every invalidation ends", timeout = BOUND) { ended.get() == launched }
+                    }.isSuccess
+                assertTrue(allEnded, "${launched - ended.get()} of $launched invalidations did not end in $BOUND")
                 assertEquals(0, failed.get(), "no invalidate failed")
+                assertFalse(caches.isInOutage(), "it is still in normal mode once every invalidation ended")
+                assertEquals(0, caches.pendingCount(), "no key is left pending")
             } finally {
                 writers.cancel()
                 caches.close()

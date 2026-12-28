@@ -11,9 +11,9 @@
 #
 # Before publication:
 #   ./gradlew :smart-cache:publishAllPublicationsToReleaseStagingRepository
-#   release/consumer-check/run.sh 0.1.0 build/release/repository
+#   release/consumer-check/run.sh X.Y.Z build/release/repository
 # After publication:
-#   release/consumer-check/run.sh 0.1.0 central
+#   release/consumer-check/run.sh X.Y.Z central
 #
 # It uses an empty Gradle home, so nothing comes from a cache: everything is downloaded again.
 #
