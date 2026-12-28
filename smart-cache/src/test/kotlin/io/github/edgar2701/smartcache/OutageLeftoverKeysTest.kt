@@ -4,6 +4,8 @@ package io.github.edgar2701.smartcache
 import io.github.edgar2701.smartcache.RecoveryScene.Companion.idOf
 import io.github.edgar2701.smartcache.RecoveryScene.Companion.l2Key
 import io.github.edgar2701.smartcache.internal.InvalidationBus
+import io.github.edgar2701.smartcache.internal.L2Store
+import io.github.edgar2701.smartcache.internal.OutageLimits
 import io.github.edgar2701.smartcache.internal.RecoveryStep
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.EnumSource
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -424,6 +427,161 @@ class OutageLeftoverKeysTest {
                 } finally {
                     gate.release.complete(Unit)
                 }
+            }
+        }
+
+    /** A foreign `CancellationException`, twice for each of some keys: in the first deletion and in the next round. */
+    @ParameterizedTest
+    @EnumSource(RefusedMode::class)
+    internal fun `a foreign CancellationException in a leftover DEL loses no key`(mode: RefusedMode) =
+        runTest {
+            val scene = RecoveryScene(this, mode)
+            val env = scene.env
+            val leftovers = (100L until 160L).toList()
+            val failing = setOf(100L, 101L, 130L)
+            val thrown = HashMap<Long, Int>()
+            var armed = false
+            env.l2.hook = { op, key ->
+                if (op == L2Op.DELETE && armed) {
+                    scene.spend(10.milliseconds)
+                    val id = idOf(key)
+                    if (id in failing && thrown.getOrDefault(id, 0) < 2) {
+                        thrown.merge(id, 1, Int::plus)
+                        throw CancellationException("foreign")
+                    }
+                }
+            }
+            scene.duringRecovery = {
+                leftovers.forEach { scene.users.invalidate(it) }
+                armed = true
+            }
+            scene.caches.use {
+                scene.outage(pending = listOf(1), others = leftovers)
+                scene.recover()
+                step(1.seconds)
+
+                assertFalse(scene.caches.isInOutage())
+                (leftovers - failing).forEach { assertNull(scene.inL2(it), "key $it") }
+                val from = env.l2.events.size
+                failing.forEach { assertEquals(UserDto("$it", "new"), scene.users.get(it)) }
+                assertEquals(emptyList<String>(), scene.events(from), "still set apart")
+
+                step(11.seconds)
+
+                assertEquals(failing.associateWith { 2 }, thrown)
+                leftovers.forEach {
+                    assertNull(scene.inL2(it), "key $it")
+                    if (mode == RefusedMode.TIERED) assertTrue(it in scene.announced(), "key $it")
+                }
+                assertEquals(0, scene.caches.pendingCount())
+            }
+        }
+
+    /** Guard: the leftover keys, not deleted yet, take their place in the limit also after the return to normal mode. */
+    @ParameterizedTest
+    @EnumSource(RefusedMode::class)
+    internal fun `leftover keys count in the shared limit after the return to normal mode`(mode: RefusedMode) =
+        runTest {
+            // The keys from 1 000 on are refused and announced to nobody, without a record: there are 100 000 of them.
+            val scene =
+                RecoveryScene(
+                    this,
+                    mode,
+                    wrapStore = { real ->
+                        object : L2Store by real {
+                            override suspend fun delete(key: String) {
+                                if (idOf(key) >= 1_000L) throw InMemoryL2Store.rejected()
+                                real.delete(key)
+                            }
+                        }
+                    },
+                    wrapBus = { real ->
+                        object : InvalidationBus by real {
+                            override suspend fun publish(message: String) {
+                                if (message.substringAfterLast('\n').toLong() < 1_000L) real.publish(message)
+                            }
+                        }
+                    },
+                )
+            val env = scene.env
+            val gate = Gate()
+            var hold = false
+            env.l2.hook = { op, _ -> if (op == L2Op.DELETE && hold) gate.pass() }
+            val leftovers = (100L until 110L).toList()
+            scene.duringRecovery = {
+                leftovers.forEach { scene.users.invalidate(it) }
+                hold = true
+            }
+
+            suspend fun refused(key: Long) {
+                runCatching { scene.users.invalidate(key) }
+            }
+
+            fun overflows() = env.warnings().count { "changed keys are waiting to be deleted from Valkey" in it }
+            scene.caches.use {
+                try {
+                    scene.outage(pending = listOf(1), others = leftovers)
+                    scene.recover()
+                    assertFalse(scene.caches.isInOutage())
+
+                    val room = OutageLimits.PENDING_LIMIT - leftovers.size
+                    for (key in 1_000L until 1_000L + room) refused(key)
+                    assertEquals(0, overflows(), "the limit is just reached")
+
+                    refused(1_000L + room)
+                    assertEquals(1, overflows(), "one key over the limit, counting the 10 leftover ones")
+                    assertFalse(scene.caches.isInOutage())
+                } finally {
+                    gate.release.complete(Unit)
+                }
+            }
+        }
+
+    /**
+     * Guard: the `DEL` of the leftover key fails for a cause that is neither a refusal nor no answer, so it stays
+     * leftover until the `ttl` of its cache (10 minutes) passes.
+     */
+    @ParameterizedTest
+    @EnumSource(RefusedMode::class)
+    internal fun `a leftover key whose ttl passes before its DEL succeeds is not tracked any more, without a line`(mode: RefusedMode) =
+        runTest {
+            val scene = RecoveryScene(this, mode)
+            val env = scene.env
+            var broken = false
+            env.l2.hook = { op, key ->
+                if (op == L2Op.DELETE && broken && idOf(key) == 7L) throw IllegalStateException("broken")
+            }
+            scene.duringRecovery = {
+                scene.users.invalidate(7)
+                broken = true
+            }
+            scene.caches.use {
+                scene.outage(pending = listOf(1), others = listOf(7))
+                scene.recover()
+                assertFalse(scene.caches.isInOutage())
+
+                step(9.minutes)
+                assertTrue(env.dels(7) > 2, "retried in rounds: ${env.dels(7)}")
+                var from = env.l2.events.size
+                scene.users.get(7)
+                assertFalse("GET ${l2Key(7)}" in scene.events(from), "still set apart before its ttl")
+                val lines = env.logger.messages.toList()
+                assertEquals(
+                    listOf("WARNING", "INFO", "WARNING"),
+                    lines.map { it.substringBefore(' ') },
+                    "entering, leaving and one line for the failure of the retry: $lines",
+                )
+
+                step(1.minutes + 10.seconds)
+                val sent = env.dels(7)
+                from = env.l2.events.size
+                scene.users.get(7)
+                assertTrue("GET ${l2Key(7)}" in scene.events(from), "uses L2 again: ${scene.events(from)}")
+                step(1.minutes)
+                assertEquals(sent, env.dels(7), "no more retries")
+
+                scene.caches.close()
+                assertEquals(lines, env.logger.messages.toList(), "no line when it expires, nor when closing")
             }
         }
 }

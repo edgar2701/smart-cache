@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.EnumSource
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -276,6 +277,88 @@ class OutageRecoveryBatchTest {
                 assertEquals(0, scene.caches.pendingCount())
             } finally {
                 silence.release.complete(Unit)
+            }
+        }
+    }
+
+    /**
+     * A `CancellationException` that does not come from cancelling the probe is a failure of the pass, as any other one:
+     * 60 pending keys, and one `DEL` or one notice of the first recovery throws it while the others are in flight.
+     */
+    @ParameterizedTest(name = "{0}: thrown by the {1}")
+    @CsvSource("TIERED, DEL", "TIERED, notice", "REMOTE, DEL", "REMOTE_WITH_OUTAGE_TTL, DEL")
+    internal fun `a foreign CancellationException in the pass keeps the outage mode and every key not done`(
+        mode: RefusedMode,
+        failing: String,
+    ) = runTest {
+        var armed = false
+
+        fun thrown(
+            order: String,
+            key: Long,
+        ) {
+            if (armed && order == failing && key == 4L) {
+                armed = false
+                throw CancellationException("foreign")
+            }
+        }
+        lateinit var scene: RecoveryScene
+        scene =
+            RecoveryScene(
+                this,
+                mode,
+                wrapBus = { real ->
+                    object : InvalidationBus by real {
+                        override suspend fun publish(message: String) {
+                            scene.spend(5.milliseconds)
+                            thrown("notice", message.substringAfterLast('\n').toLong())
+                            real.publish(message)
+                        }
+                    }
+                },
+            )
+        val env = scene.env
+        env.l2.hook = { op, key ->
+            if (op == L2Op.DELETE) {
+                scene.spend(10.milliseconds)
+                thrown("DEL", idOf(key))
+            }
+        }
+        val keys = (1L..60L).toList()
+        scene.caches.use {
+            scene.outage(pending = keys)
+            armed = true
+
+            scene.recover()
+            step(1.seconds)
+
+            assertFalse(armed, "the exception was thrown: ${env.l2.events}")
+            assertTrue(scene.caches.isInOutage(), "a failed pass keeps the outage mode: ${env.logger.messages}")
+            val done =
+                keys.count { scene.inL2(it) == null && (mode != RefusedMode.TIERED || it in scene.announced()) }
+            assertTrue(
+                scene.caches.pendingCount() in maxOf(1, keys.size - done)..keys.size,
+                "$done keys done, ${scene.caches.pendingCount()} pending",
+            )
+            assertEquals(UserDto("4", "new"), scene.users.get(4))
+
+            val from = env.l2.events.size
+            val published = env.hub.published.size
+            scene.recover()
+            step(1.seconds)
+
+            assertFalse(scene.caches.isInOutage())
+            assertEquals(0, scene.caches.pendingCount())
+            val again = scene.events(from)
+            val announced = scene.announced()
+            assertTrue("DEL ${l2Key(4)}" in again, "key 4 is deleted again: $again")
+            if (mode == RefusedMode.TIERED) {
+                assertTrue(4L in announced.drop(published), "key 4 is announced by the next recovery: $announced")
+            }
+            keys.forEach {
+                assertNull(scene.inL2(it), "key $it")
+                if (mode == RefusedMode.TIERED) assertTrue(it in announced, "key $it is announced: $announced")
+                assertEquals(UserDto("$it", "new"), scene.users.get(it))
             }
         }
     }
