@@ -22,8 +22,8 @@ internal interface OutageGate {
 }
 
 /**
- * Marks the coroutine that probes and recovers, and the one that retries the undeleted keys (§3.2): its requests take no
- * turn, see [RequestLimiter.send].
+ * Marks the coroutine that probes and recovers, and the one that retries the leftover or undeleted keys (§3.2): its
+ * requests take no turn, see [RequestLimiter.send].
  */
 internal object RecoveryTraffic : CoroutineContext.Element, CoroutineContext.Key<RecoveryTraffic> {
     override val key: CoroutineContext.Key<*> get() = this

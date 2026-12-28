@@ -28,8 +28,8 @@ import kotlin.time.Duration
  * lasts no operation calls Valkey: `get` reads memory and then the source, and keeps what it loads in memory for
  * `outageTtl`; `put` keeps the value in memory for `outageTtl`; `put`, `invalidate` and `write` note their keys as
  * pending, which the recovery deletes from L2. In `remote` the memory exists only when `outageTtl` is set (decision F),
- * and it is read only during the outage, or for an undeleted key (§3.2). A `put`, `invalidate` or `write` whose order
- * timed out is pending too: it may have been applied or not.
+ * and it is read only during the outage, or for a leftover or undeleted key (§3.2). A `put`, `invalidate` or `write`
+ * whose order timed out is pending too: it may have been applied or not.
  *
  * **Valkey refuses an order** (data or permissions, not [L2StoreException.unavailable]): it is a failure of that
  * operation and of nothing else. A load logs it and goes on with the source; it keeps the loaded value in L1 only if
@@ -74,7 +74,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
 
     /**
      * The memory: L1 in `tiered` (entries live [ResolvedOptions.localTtl], or `outageTtl` when stored during an outage);
-     * in `remote` only with `outageTtl`, and used only during an outage or for an undeleted key.
+     * in `remote` only with `outageTtl`, and used only during an outage or for a leftover or undeleted key.
      */
     private val local: LocalCache? =
         if (tiered || options.outageTtl != null) LocalCache(options.maxEntries, runtime.ticker, runtime.executor) else null
@@ -406,7 +406,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
      * §3's `get` after the single flight: read L2; on a miss ask the source and store with `SET NX` (without `NX` over
      * unreadable bytes), which is not sent if the mark changed, the key has an uncompleted write or, without `NX`, an
      * order of the key is under way in this instance; in `tiered`, keep in L1 what L2 holds if the mark did not change.
-     * During an outage, for an undeleted key, or once an order of this load gets no answer, §3.2's instead
+     * During an outage, for a leftover or undeleted key, or once an order of this load gets no answer, §3.2's instead
      * ([loadDuringOutage]).
      */
     private suspend fun load(
@@ -507,8 +507,8 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     }
 
     /**
-     * §3.2's `get` during an outage, or for an undeleted key: the source, and memory for `outageTtl` if there is memory.
-     * Never Valkey.
+     * §3.2's `get` during an outage, or for a leftover or undeleted key: the source, and memory for `outageTtl` if there
+     * is memory. Never Valkey.
      */
     private suspend fun loadDuringOutage(
         encoded: String,
@@ -525,8 +525,9 @@ internal class RemoteSmartCache<K : Any, V : Any>(
 
     /**
      * Keeps the loaded [value] in memory for `outageTtl` if the mark did not change and, in that same step, the key still
-     * skips L2: the instance is down, or the key is undeleted. A load that opened its mark during the recovery would
-     * otherwise keep in normal mode a value that L2 does not have. In `remote` without `outageTtl`, nothing.
+     * skips L2: the instance is down, or the key is leftover or undeleted. A load that opened its mark during the
+     * recovery would otherwise keep in normal mode a value that L2 does not have. In `remote` without `outageTtl`,
+     * nothing.
      */
     private suspend fun storeDuringOutage(
         encoded: String,

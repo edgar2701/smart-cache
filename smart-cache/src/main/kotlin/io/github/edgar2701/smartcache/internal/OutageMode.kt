@@ -86,7 +86,7 @@ private const val CLOSE_POLL_MILLIS = 5L
  * **Leftover keys** are deleted in the background right after the switch, at most [OutageLimits.KEYS_IN_FLIGHT] at a
  * time; each one deleted is dropped from memory and announced. If Valkey refuses its `DEL`, it becomes undeleted; if it
  * does not answer, a new outage begins and the leftover keys are pending again. They write no line of their own in the
- * log.
+ * log, except that a notice Valkey refuses is logged, as in the recovery.
  *
  * **Undeleted keys.** A key is undeleted when the recovery, or the deletion of the leftover keys, gets its `DEL`
  * refused, or when, in normal mode, the `DEL` of an `invalidate` or `write`, or the `SET` of a `put`, is refused
@@ -177,9 +177,9 @@ internal class OutageMode(
     @Volatile private var anyApart = false
 
     /**
-     * The loop of [leftover] and [undeleted] of the current outage number, or `null`, and how many outages there were: a loop of an
-     * earlier one stops. Guarded by [lock]; a loop that ends on its own clears [retrying] in the step where it decides to,
-     * so that a key added later finds either a loop that will see it or none.
+     * The loop of [leftover] and [undeleted] of the current outage number, or `null`, and how many outages there were:
+     * a loop of an earlier one stops. Guarded by [lock]; a loop that ends on its own clears [retrying] in the step where
+     * it decides to, so that a key added later finds either a loop that will see it or none.
      */
     private var retrying: Job? = null
     private var outages = 0L
@@ -593,7 +593,13 @@ internal class OutageMode(
         try {
             // The first failure cancels the other keys in flight and is thrown.
             severalAtATime(batch) { key ->
-                deletePending(key)?.let(refusal::set)
+                try {
+                    deletePending(key)?.let(refusal::set)
+                } catch (cancelled: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    // Not ours: rethrown as it is, it would only end this worker, and its keys would be lost.
+                    throw L2StoreException(cancelled.javaClass.simpleName, unavailable = false)
+                }
                 synchronized(lock) { recovering.remove(key) }
             }
         } catch (failure: Throwable) {

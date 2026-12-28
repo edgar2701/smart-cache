@@ -5,10 +5,10 @@ import kotlin.time.Duration
 
 /** What [io.github.edgar2701.smartcache.SmartCaches] needs from each of its caches, whatever the mode. */
 internal interface ManagedCache {
-    /** The name of the cache, for the undeleted keys of the outage mode; only caches with L2 have them. */
+    /** The name of the cache, for the leftover or undeleted keys of the outage mode; only caches with L2 have them. */
     val name: String get() = ""
 
-    /** The `ttl` of the cache: how long the retries of an undeleted key of it last. */
+    /** The `ttl` of the cache: how long the retries of a leftover or undeleted key of it last. */
     val ttl: Duration get() = Duration.ZERO
 
     /** §3's `drop` of one key, after a retried `DEL` of it was accepted. */
