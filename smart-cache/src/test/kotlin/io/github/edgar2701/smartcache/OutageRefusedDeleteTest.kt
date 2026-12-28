@@ -22,73 +22,15 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** The three ways of §3.2 to behave for a key whose `DEL` the recovery could not get accepted. */
-internal enum class RefusedMode { TIERED, REMOTE, REMOTE_WITH_OUTAGE_TTL }
-
 /** §3.2, a `DEL` that Valkey refuses during the recovery (task 10.1), with test doubles and virtual time. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class OutageRefusedDeleteTest {
-    private class Env {
-        val l2 = InMemoryL2Store()
-        val hub = InMemoryBusHub(l2.events)
-        val logger = CapturingLogger()
-
-        /** The value the source of truth has now. */
-        var version = "old"
-
-        /** How many more `DEL`s Valkey refuses; `Int.MAX_VALUE` is all of them. */
-        var refusals = 0
-
-        val source = CountingSource { UserDto(it.toString(), version) }
-
-        init {
-            l2.hook = { op, _ ->
-                if (op == L2Op.DELETE && refusals > 0) {
-                    if (refusals != Int.MAX_VALUE) refusals--
-                    throw InMemoryL2Store.rejected()
-                }
-            }
-        }
-
-        fun dels(key: Long): Int = l2.events.count { it == "DEL app:users:$key" }
-
-        fun warnings(from: Int = 0): List<String> = logger.messages.drop(from).filter { it.startsWith("WARNING") }
-    }
-
-    private fun TestScope.step(duration: Duration) {
-        advanceTimeBy(duration)
-        runCurrent()
-    }
-
-    private fun TestScope.open(
-        env: Env,
-        mode: RefusedMode = RefusedMode.TIERED,
-        checkpoints: Checkpoints = Checkpoints.NONE,
-    ): SmartCaches =
-        if (mode == RefusedMode.TIERED) {
-            tieredCaches(env.l2, env.hub.bus(), checkpoints = checkpoints, logger = env.logger)
-        } else {
-            remoteCaches(env.l2, checkpoints = checkpoints, logger = env.logger)
-        }
-
-    private fun SmartCaches.users(
-        env: Env,
-        mode: RefusedMode = RefusedMode.TIERED,
-        life: Duration = 10.minutes,
-        name: String = "users",
-    ): SmartCache<Long, UserDto> =
-        cache(name, source = env.source::invoke) {
-            ttl = life
-            if (mode == RefusedMode.TIERED) localTtl = minOf(life, 5.minutes)
-            if (mode != RefusedMode.REMOTE) outageTtl = 10.seconds
-        }
-
     /**
      * L2 holds the old value of [keys], the source changes, the keys are invalidated while Valkey does not answer, and
      * the recovery runs with [refusals] `DEL`s refused. It ends 5 s after the outage began, when the instance switched.
      */
     private suspend fun TestScope.refuseOnRecovery(
-        env: Env,
+        env: RefusedEnv,
         users: SmartCache<Long, UserDto>,
         keys: List<Long> = listOf(1L),
         refusals: Int = Int.MAX_VALUE,
@@ -109,7 +51,7 @@ class OutageRefusedDeleteTest {
     @EnumSource(RefusedMode::class)
     internal fun `REPRODUCTION a DEL refused once during the recovery must not leave the old value being served`(mode: RefusedMode) =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env, mode).use { caches ->
                 val users = caches.users(env, mode)
                 val other = if (mode == RefusedMode.TIERED) open(env, mode) else null
@@ -143,7 +85,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `the first retry round starts 5 s after the return to normal mode and each next one 5 s after the previous`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env).use { caches ->
                 val users = caches.users(env)
                 refuseOnRecovery(env, users)
@@ -166,7 +108,7 @@ class OutageRefusedDeleteTest {
     @EnumSource(RefusedMode::class)
     internal fun `a DEL refused always does not keep the instance down and get returns the new value`(mode: RefusedMode) =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env, mode).use { caches ->
                 val users = caches.users(env, mode, life = 1.minutes)
                 refuseOnRecovery(env, users)
@@ -182,7 +124,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `the retries of a key refused always stop once the ttl of its cache has passed`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env).use { caches ->
                 val users = caches.users(env, life = 1.minutes)
                 refuseOnRecovery(env, users)
@@ -204,7 +146,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `each cache expires its undeleted keys with its own ttl`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env).use { caches ->
                 val short = caches.users(env, life = 30.seconds, name = "short")
                 val long = caches.users(env, life = 2.minutes, name = "long")
@@ -228,7 +170,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `several keys refused in one recovery log one warning with their number and the class name`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env).use { caches ->
                 val users = caches.users(env)
                 refuseOnRecovery(env, users, keys = THREE_KEYS)
@@ -244,7 +186,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `keys that expire undeleted log one warning with their number`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env).use { caches ->
                 val users = caches.users(env, life = 1.minutes)
                 refuseOnRecovery(env, users, keys = THREE_KEYS)
@@ -262,7 +204,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `when no undeleted key remains one INFO line is logged`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env).use { caches ->
                 val users = caches.users(env)
                 refuseOnRecovery(env, users, keys = THREE_KEYS, refusals = 3)
@@ -278,7 +220,7 @@ class OutageRefusedDeleteTest {
             }
         }
 
-    private fun assertNoKeys(env: Env) {
+    private fun assertNoKeys(env: RefusedEnv) {
         assertFalse(env.logger.text().contains("app:users"), env.logger.text())
         THREE_KEYS.forEach { assertFalse(env.logger.text().contains("$it"), env.logger.text()) }
     }
@@ -289,7 +231,7 @@ class OutageRefusedDeleteTest {
     @EnumSource(RefusedMode::class)
     internal fun `a put that succeeds on an undeleted key takes it out of the set`(mode: RefusedMode) =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env, mode).use { caches ->
                 val users = caches.users(env, mode)
                 refuseOnRecovery(env, users)
@@ -312,7 +254,7 @@ class OutageRefusedDeleteTest {
     @EnumSource(RefusedMode::class)
     internal fun `an invalidate that succeeds on an undeleted key takes it out of the set`(mode: RefusedMode) =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env, mode).use { caches ->
                 val users = caches.users(env, mode)
                 refuseOnRecovery(env, users)
@@ -335,7 +277,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `a put or an invalidate that Valkey refuses leaves the key undeleted`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env).use { caches ->
                 val users = caches.users(env)
                 refuseOnRecovery(env, users)
@@ -356,7 +298,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `a retried DEL that gets no answer enters outage mode with the key pending and the next recovery deletes it`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env).use { caches ->
                 val users = caches.users(env)
                 refuseOnRecovery(env, users)
@@ -378,7 +320,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `a notice refused after a retried DEL is logged and not retried`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env).use { caches ->
                 val users = caches.users(env)
                 refuseOnRecovery(env, users, refusals = 1)
@@ -401,7 +343,7 @@ class OutageRefusedDeleteTest {
     @EnumSource(RefusedMode::class)
     internal fun `a new outage moves the undeleted keys back to pending and the next recovery deletes them`(mode: RefusedMode) =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env, mode).use { caches ->
                 val users = caches.users(env, mode)
                 refuseOnRecovery(env, users)
@@ -423,7 +365,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `the undeleted keys count in the limit of 100 000 pending keys`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env).use { caches ->
                 val users = caches.users(env)
                 refuseOnRecovery(env, users, keys = (1L..10L).toList())
@@ -441,7 +383,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `close with undeleted keys warns with their number and stops the retries`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             val caches = open(env)
             caches.use {
                 val users = caches.users(env)
@@ -466,7 +408,7 @@ class OutageRefusedDeleteTest {
     @EnumSource(RefusedMode::class)
     internal fun `a get of an undeleted key neither reads nor writes L2 and other keys behave normally`(mode: RefusedMode) =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env, mode).use { caches ->
                 val users = caches.users(env, mode)
                 refuseOnRecovery(env, users)
@@ -488,7 +430,7 @@ class OutageRefusedDeleteTest {
     @EnumSource(value = RefusedMode::class, names = ["TIERED", "REMOTE_WITH_OUTAGE_TTL"])
     internal fun `the value of an undeleted key stays in memory only for outageTtl`(mode: RefusedMode) =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env, mode).use { caches ->
                 val users = caches.users(env, mode)
                 refuseOnRecovery(env, users)
@@ -511,7 +453,7 @@ class OutageRefusedDeleteTest {
     @EnumSource(value = RefusedMode::class, names = ["TIERED", "REMOTE_WITH_OUTAGE_TTL"])
     internal fun `a load waiting in the source when the retried DEL succeeds leaves no older value in memory`(mode: RefusedMode) =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             val gate = Gate()
             var hold = false
             val checkpoints =
@@ -559,9 +501,9 @@ class OutageRefusedDeleteTest {
 
     @ParameterizedTest
     @EnumSource(RefusedMode::class)
-    internal fun `a refused DEL in normal mode is thrown to the caller and nothing is retried`(mode: RefusedMode) =
+    internal fun `a refused DEL in normal mode is thrown to the caller and the key is left undeleted`(mode: RefusedMode) =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env, mode).use { caches ->
                 val users = caches.users(env, mode)
                 users.get(1)
@@ -571,17 +513,17 @@ class OutageRefusedDeleteTest {
                 repeat(6) { step(5.seconds) }
 
                 assertFalse(caches.isInOutage())
-                assertEquals(1, env.dels(1))
+                assertEquals(7, env.dels(1), "the one of the caller and one retry per round")
                 val from = env.l2.events.size
                 users.get(1)
-                assertTrue("GET app:users:1" in env.l2.events.drop(from), "the key is not set apart")
+                assertFalse("GET app:users:1" in env.l2.events.drop(from), "the key is set apart")
             }
         }
 
     @Test
     fun `a refused notice with an accepted DEL during the recovery is logged and not retried`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env).use { caches ->
                 val users = caches.users(env)
                 env.hub.publishFailure = InMemoryL2Store.rejected()
@@ -605,7 +547,7 @@ class OutageRefusedDeleteTest {
     @EnumSource(RefusedMode::class)
     internal fun `a key refused again in the same recovery is kept until the ttl after its last refusal`(mode: RefusedMode) =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             val gate = Gate()
             var hold = true
             val checkpoints =
@@ -641,7 +583,7 @@ class OutageRefusedDeleteTest {
     @EnumSource(RefusedMode::class)
     internal fun `a key refused again after a new outage is kept until the ttl after its last refusal`(mode: RefusedMode) =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env, mode).use { caches ->
                 val users = caches.users(env, mode, life = 1.minutes)
                 // The first refusal is at 5 s.
@@ -664,7 +606,7 @@ class OutageRefusedDeleteTest {
      * not read L2; after [lastExpiry] more, when the `ttl` since the last one has, it does.
      */
     private suspend fun TestScope.assertKeptUntilTtlAfterRefusal(
-        env: Env,
+        env: RefusedEnv,
         users: SmartCache<Long, UserDto>,
         firstExpiry: Duration,
         lastExpiry: Duration,
@@ -686,7 +628,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `a DEL given before the refusal and finishing after it does not take the key out of the set`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             val gate = Gate()
             var hold = false
             env.l2.afterOp = { op, _ ->
@@ -733,7 +675,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `an outage that starts while the notice of a retry is being published does not lose it`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             val gate = Gate()
             var hold = false
             val real = env.hub.bus()
@@ -777,7 +719,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `a notice of a retry that gets no answer enters outage mode and the recovery publishes it`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             open(env).use { caches ->
                 val users = caches.users(env)
                 refuseOnRecovery(env, users, refusals = 1)
@@ -798,7 +740,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `keys changed while a recovery holds undeleted keys share the limit of 100 000 with them`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             val gate = Gate()
             val checkpoints =
                 Checkpoints(beforeRecoveryStep = { if (it == RecoveryStep.BUMP_MARKS) gate.pass() })
@@ -820,7 +762,7 @@ class OutageRefusedDeleteTest {
     @Test
     fun `a recovery that fails after a refused DEL sends that DEL again in the next one`() =
         runTest {
-            val env = Env()
+            val env = RefusedEnv()
             var refuse = false
             var silent = false
             env.l2.hook = { op, key ->

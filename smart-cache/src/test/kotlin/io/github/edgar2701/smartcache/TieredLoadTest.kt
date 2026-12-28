@@ -235,7 +235,7 @@ class TieredLoadTest {
     private enum class Step { AFTER_MARK, DURING_L2_READ, AFTER_SOURCE, BEFORE_L2_STORE, AFTER_L2_STORE, BEFORE_L1_STORE }
 
     @Test
-    fun `a notice during a load from the source keeps the value out of L1, at every step of §3`() {
+    fun `a notice during a load from the source keeps the value out of L1, at every step of the load`() {
         for (step in Step.values()) {
             runTest {
                 val l2 = InMemoryL2Store()
@@ -270,7 +270,7 @@ class TieredLoadTest {
     }
 
     @Test
-    fun `a notice during a load from L2 keeps the value out of L1, at every step of §3`() {
+    fun `a notice during a load from L2 keeps the value out of L1, at every step of the load`() {
         for (step in listOf(Step.AFTER_MARK, Step.DURING_L2_READ, Step.BEFORE_L1_STORE)) {
             runTest {
                 val l2 = InMemoryL2Store()

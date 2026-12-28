@@ -28,7 +28,9 @@ public class LoadTimeoutException(
 /**
  * Thrown by `write` and `writeAll` of `remote` and `tiered` when the block completed but Valkey refused to delete a key
  * (permissions or data). **The source of truth has already been written**: do not run the write again as if it had
- * failed. Valkey can keep the old value of the key until `ttl`; `invalidate` tries to delete it again.
+ * failed. Valkey can keep the old value of the key until `ttl`. The library tries to delete it again every 5 s, and
+ * other instances can serve the old value until Valkey accepts that deletion, or until `ttl` at most (plus their
+ * `localTtl`); this instance asks the source for the key meanwhile.
  *
  * A `write` inside the block of another throws it too, and then the outer block did not complete: check that yours did.
  *

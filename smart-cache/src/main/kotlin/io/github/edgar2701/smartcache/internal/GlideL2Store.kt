@@ -51,6 +51,8 @@ internal class GlideConnection internal constructor(
     val limiter: RequestLimiter = RequestLimiter(),
     /** Where the instance logs. */
     private val logger: System.Logger = System.getLogger(CacheRuntime.LOGGER_NAME),
+    /** Runs right before the new client is kept; tests use it to close in between. */
+    private val beforeClientKept: () -> Unit = {},
     /** Creates the cluster client on recovery; tests replace it. */
     private val connector: () -> BaseClient = { GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver) },
 ) {
@@ -58,6 +60,9 @@ internal class GlideConnection internal constructor(
 
     @Volatile private var closed = false
     private val creating = Mutex()
+
+    // Makes keeping a late client and close() agree on which of the two closes it. Never held while creating or closing.
+    private val clientLock = Any()
 
     // The probe goes to the client itself: no turn of the limiter, no hold of a key and no classification of its failure.
     private val clusterCheck =
@@ -164,13 +169,24 @@ internal class GlideConnection internal constructor(
             if (client != null || closed) return
             if (!seeds.anyAnswers()) throw L2StoreException("ConnectException", unavailable = true)
             // A refusal stays a refusal (a wrong password or TLS setting): the probe logs it and keeps trying.
-            val created = withContext(Dispatchers.IO) { connector() }
-            if (closed) {
-                created.close()
-                return
-            }
-            client = created
+            // Kept inside the block: a caller cancelled meanwhile gets no result from it, and the client would be lost.
+            withContext(Dispatchers.IO) { keep(connector()) }
         }
+    }
+
+    /**
+     * Keeps [created] as the client, for [close] to close it, and in the same step looks at [closed]: a [close] that ran
+     * before the client was kept did not see it, so it is closed here. Only one of the two closes it: GLIDE's check of a
+     * closed client is not atomic.
+     */
+    private fun keep(created: BaseClient) {
+        beforeClientKept()
+        val late =
+            synchronized(clientLock) {
+                client = created
+                closed
+            }
+        if (late) created.close()
     }
 
     /**
@@ -217,9 +233,13 @@ internal class GlideConnection internal constructor(
         }
 
     fun close() {
-        closed = true
+        val kept =
+            synchronized(clientLock) {
+                closed = true
+                client
+            }
         limiter.close()
-        client?.close()
+        kept?.close()
     }
 
     companion object {
@@ -387,6 +407,7 @@ internal class GlideL2Store internal constructor(
                     .lazyConnect(true)
                     // By default GLIDE gives up a connection attempt after 2 s and reports it as a refusal. Above
                     // requestTimeout, a server that accepts and does not answer ends in a TimeoutException, as it should.
+                    // Never below that default, however short requestTimeout is.
                     .advancedConfiguration(
                         AdvancedGlideClientConfiguration
                             .builder()
@@ -399,9 +420,14 @@ internal class GlideL2Store internal constructor(
         }
 
         private fun connectionTimeoutMillis(config: ValkeyConfig): Int =
-            (config.requestTimeoutMillis.toLong() + CONNECTION_MARGIN_MILLIS).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            (config.requestTimeoutMillis.toLong() + CONNECTION_MARGIN_MILLIS)
+                .coerceIn(MIN_CONNECTION_TIMEOUT_MILLIS, Int.MAX_VALUE.toLong())
+                .toInt()
 
         private const val CONNECTION_MARGIN_MILLIS = 1_000L
+
+        /** GLIDE's own default. */
+        private const val MIN_CONNECTION_TIMEOUT_MILLIS = 2_000L
 
         /**
          * A store whose Valkey answered, for the tests against a real server: unlike `remote`, it throws when Valkey

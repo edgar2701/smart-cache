@@ -130,8 +130,6 @@ internal class DefaultSmartCache<K : Any, V : Any>(
             scope,
             loadTimeout = options.loadTimeout,
             timerDispatcher = runtime.timerDispatcher,
-            // The late load must store nothing: changing its mark is enough, `storeInLocal` checks it under the lock.
-            onTimeout = { encoded -> marks.withStripe(encoded) { marks.change(encoded) } },
             timeoutError = { LoadTimeoutException("The load did not finish within loadTimeout") },
             closedError = ::closedException,
             sourceCancelledError = { cancellation ->
@@ -241,7 +239,8 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     ): V? =
         marks.during(encoded) { mark ->
             checkpoints.afterMark(encoded)
-            val loaded = deadline.around { source(key) }
+            // A late load must store nothing: closing its mark is enough, `storeInLocal` checks it under the lock.
+            val loaded = deadline.around(onTimeout = { marks.close(mark) }) { source(key) }
             checkpoints.afterSource(encoded)
             loaded?.also { storeInLocal(encoded, it, mark) }
         }

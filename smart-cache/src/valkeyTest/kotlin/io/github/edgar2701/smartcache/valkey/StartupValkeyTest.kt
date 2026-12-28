@@ -5,6 +5,11 @@ import io.github.edgar2701.smartcache.SmartCacheException
 import io.github.edgar2701.smartcache.SmartCaches
 import io.github.edgar2701.smartcache.ValkeyConfig
 import io.github.edgar2701.smartcache.internal.CacheRuntime
+import io.github.edgar2701.smartcache.internal.GlideConnection
+import io.github.edgar2701.smartcache.internal.L2Store
+import io.github.edgar2701.smartcache.internal.L2StoreException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -13,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -30,6 +36,56 @@ class StartupValkeyTest {
             "remote" to { config, runtime -> SmartCaches.connectRemote(config, "app", runtime) },
             "tiered" to { config, runtime -> SmartCaches.connectTiered(config, "app", runtime) },
         )
+
+    /**
+     * Tells when a probe of the outage mode has failed and the instance has finished handling that failure, its line in
+     * the log included. It is the dispatcher of the instance: the handling ends in the same dispatched task in which
+     * `probe()` throws, so it is over once that task returns.
+     */
+    private class FailedProbe : CoroutineDispatcher() {
+        private val threwHere = ThreadLocal<Boolean>()
+
+        @Volatile var handled = false
+            private set
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) = Dispatchers.Default.dispatch(
+            context,
+            Runnable {
+                threwHere.set(false)
+                block.run()
+                if (threwHere.get()) handled = true
+            },
+        )
+
+        fun watch(store: L2Store): L2Store =
+            object : L2Store by store {
+                override suspend fun probe() {
+                    try {
+                        store.probe()
+                    } catch (failure: L2StoreException) {
+                        threwHere.set(true)
+                        throw failure
+                    }
+                }
+            }
+    }
+
+    /** What `connectRemote` (no [channel]) and `connectTiered` do, with the probes of the outage mode watched. */
+    private fun openWatched(
+        config: ValkeyConfig,
+        channel: String?,
+        logger: System.Logger,
+        probe: FailedProbe,
+    ): SmartCaches {
+        val runtime = CacheRuntime(logger = logger, dispatcher = probe)
+        val opened = GlideConnection.open(config, channel, logger)
+        return SmartCaches.buildOrClose(opened.store, opened.bus, runtime) {
+            SmartCaches(runtime, probe.watch(opened.store), "app", bus = opened.bus, startDown = opened.down?.reason)
+        }
+    }
 
     private fun awaitRecovered(caches: SmartCaches) = awaitCondition("the instance recovers") { !caches.isInOutage() }
 
@@ -130,16 +186,16 @@ class StartupValkeyTest {
     fun `a server that refuses the connection starts the outage mode, and the instance recovers`() {
         StandaloneValkey.start().use { valkey ->
             for (timeout in timeouts) {
-                for ((mode, open) in modes) {
+                for ((mode, channel) in listOf("remote" to null, "tiered" to "app:inv")) {
                     valkey.stop()
                     val logger = LinesLogger()
-                    val caches = open(valkey.config(requestTimeout = timeout), CacheRuntime(logger = logger))
+                    val probe = FailedProbe()
+                    val caches = openWatched(valkey.config(requestTimeout = timeout), channel, logger, probe)
                     try {
                         assertTrue(caches.isInOutage(), "$mode, $timeout")
                         val texts = caches.cache<String, String>("texts", source = { "loaded" }) { ttl = 1.minutes }
                         assertEquals("loaded", runBlocking { texts.get("k") })
-                        // Long enough for one probe against the stopped server.
-                        Thread.sleep(8_000)
+                        awaitCondition("a probe against the stopped server fails, $mode, $timeout") { probe.handled }
                         assertEquals(1, logger.lines.count { it.startsWith("WARNING") }, "$mode, $timeout: ${logger.lines}")
 
                         valkey.restart()

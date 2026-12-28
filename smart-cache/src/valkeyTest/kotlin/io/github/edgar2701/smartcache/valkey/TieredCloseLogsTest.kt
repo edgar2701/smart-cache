@@ -32,10 +32,13 @@ internal object TieredCloseProbe {
         if (user != null) config = config.withCredentials(user, args[3])
         repeat(3) {
             val start = System.nanoTime()
+            // Not a wait for a condition: `tiered` returns already subscribed. It is the case to test, an instance that
+            // stays open for a while, in which the `ERROR` of each close was found.
             SmartCaches.tiered(config, "app").use { Thread.sleep(1_000) }
             println("PROBE-MILLIS ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) - 1_000}")
         }
-        // What GLIDE writes for a client that was just closed may come a moment later.
+        // What GLIDE writes for a client that was just closed may come a moment later. There is no condition to wait for:
+        // the test checks that such a line does not appear, so it can only give it time.
         Thread.sleep(2_000)
         println("PROBE-END")
     }
@@ -63,6 +66,7 @@ internal object TieredCloseWithoutValkeyProbe {
         val start = System.nanoTime()
         caches.close()
         println("PROBE-CLOSED ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)}")
+        // Time for a late line of GLIDE's native core. The test checks its absence, so there is no condition to wait for.
         Thread.sleep(2_000)
         println("PROBE-END")
     }

@@ -196,9 +196,12 @@ class OrderDeliveryTest {
                     answer.complete(Unit)
                     runCurrent()
 
-                    assertEquals(1, env.warnings.size, env.logger.text())
-                    assertTrue(name in env.warnings.single(), env.warnings.single())
-                    assertFalse("users" in env.warnings.single(), env.warnings.single())
+                    // A refusal also leaves the key undeleted, which has its own line (task 10.4.1).
+                    val lines = if (thrown is L2StoreException) 2 else 1
+                    assertEquals(lines, env.warnings.size, env.logger.text())
+                    val abandoned = env.warnings.single { "had stopped waiting" in it }
+                    assertTrue(name in abandoned, abandoned)
+                    assertFalse(env.warnings.any { "users" in it }, env.logger.text())
                 }
             }
         }

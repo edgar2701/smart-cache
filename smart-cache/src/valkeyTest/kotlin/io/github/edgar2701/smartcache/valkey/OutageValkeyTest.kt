@@ -2,6 +2,7 @@
 package io.github.edgar2701.smartcache.valkey
 
 import glide.api.models.exceptions.RequestException
+import io.github.edgar2701.smartcache.InvalidationFailedException
 import io.github.edgar2701.smartcache.SmartCache
 import io.github.edgar2701.smartcache.SmartCacheException
 import io.github.edgar2701.smartcache.SmartCaches
@@ -12,6 +13,9 @@ import io.github.edgar2701.smartcache.internal.GlideL2Store
 import io.github.edgar2701.smartcache.internal.L2StoreException
 import io.github.edgar2701.smartcache.internal.SeedCheck
 import io.github.edgar2701.smartcache.internal.sameSlotKey
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -390,19 +394,18 @@ class OutageValkeyTest {
 
                     assertFalse(invalidating.isInOutage())
                     assertFalse(putting.isInOutage())
+                    // Everything about `invalidating` comes before the put: its probe runs 5 s after it enters outage mode, and
+                    // while a recovery is at work its pending keys are not counted.
                     val firstInvalidate = runCatching { runBlocking { onInvalidating.invalidate(invalidated.first()) } }
-                    val firstPut = runCatching { runBlocking { onPutting.put(putId, Item(putId, "put")) } }
-                    assertEquals(
-                        listOf(null, null),
-                        listOf(firstInvalidate.exceptionOrNull(), firstPut.exceptionOrNull()),
-                        "neither the invalidate nor the put is taken for refused",
-                    )
+                    assertNull(firstInvalidate.exceptionOrNull(), "the invalidate is not taken for refused")
                     assertTrue(invalidating.isInOutage())
-                    assertTrue(putting.isInOutage())
                     assertEquals(1, invalidating.pendingCount(), "the first invalidation is pending")
-                    assertEquals(1, putting.pendingCount(), "the put is pending")
                     runBlocking { invalidated.drop(1).forEach { onInvalidating.invalidate(it) } }
                     assertEquals(invalidated.size, invalidating.pendingCount(), "every invalidation is pending")
+                    val firstPut = runCatching { runBlocking { onPutting.put(putId, Item(putId, "put")) } }
+                    assertNull(firstPut.exceptionOrNull(), "the put is not taken for refused")
+                    assertTrue(putting.isInOutage())
+                    assertEquals(1, putting.pendingCount(), "the put is pending")
 
                     val absentKey = "$prefix:items:$absentId"
                     assertEquals("0", cluster.cliOnNode(live, "-c", "EXISTS", absentKey), "premise: its get is answered, with nothing")
@@ -427,6 +430,175 @@ class OutageValkeyTest {
                     invalidating.close()
                     putting.close()
                     loading.close()
+                }
+            }
+        }
+    }
+
+    /** One id for each of the three primaries, in the order of the nodes: each owns a third of the slots. */
+    private fun ClusterValkey.idOfEachNode(prefix: String): List<String> {
+        val ids = (0 until 40).map { "k$it" }
+        return (0..2).map { node -> ids.first { cli("cluster", "keyslot", "$prefix:items:$it").toInt() * 3 / 16384 == node } }
+    }
+
+    private fun ClusterValkey.awaitDown(nodes: List<Int>) {
+        awaitCondition("the live nodes report the cluster down", timeout = 60.seconds) {
+            nodes.all { "cluster_state:fail" in cliOnNode(it, "cluster", "info") }
+        }
+    }
+
+    /** An `invalidate`, a `put` and a `write`, sent at once and in that order; [afterSending] runs before their answers. */
+    private fun changeAtOnce(
+        items: SmartCache<String, Item>,
+        ids: List<String>,
+        afterSending: (List<Deferred<Result<Unit>>>) -> Unit = {},
+    ): List<Throwable?> =
+        runBlocking {
+            val (invalidated, put, written) = ids
+            val orders =
+                listOf<suspend () -> Unit>(
+                    { items.invalidate(invalidated) },
+                    { items.put(put, Item(put, "put")) },
+                    { items.write(written) { } },
+                ).map { order -> async(start = CoroutineStart.UNDISPATCHED) { runCatching { order() } } }
+            afterSending(orders)
+            orders.map { it.await().exceptionOrNull() }
+        }
+
+    private fun assertRefused(
+        errors: List<Throwable?>,
+        caches: SmartCaches,
+    ) {
+        assertEquals(
+            listOf(SmartCacheException::class.java, SmartCacheException::class.java, InvalidationFailedException::class.java),
+            errors.map { it?.javaClass },
+            "the caller gets the error of each change: $errors",
+        )
+        assertFalse(caches.isInOutage(), "a refused change is not outage mode")
+        assertEquals(0, caches.pendingCount())
+    }
+
+    private fun ClusterValkey.awaitDeleted(
+        node: Int,
+        keys: List<String>,
+    ) {
+        keys.forEach {
+            awaitCondition("the old value of $it is gone", timeout = 45.seconds) { cliOnNode(node, "-c", "EXISTS", it) == "0" }
+        }
+    }
+
+    @Test
+    fun `with another node of the cluster stopped, refused changes are retried and none is lost once it is back`() {
+        ClusterValkey.start().use { cluster ->
+            val (configured, live, stopped) = cluster.nodePorts
+            val prefix = prefix()
+            val ids = cluster.idOfEachNode(prefix)
+            val keys = ids.map { "$prefix:items:$it" }
+            val config = cluster.config(requestTimeout = java.time.Duration.ofSeconds(5))
+            val caches = SmartCaches.tiered(config, prefix)
+            try {
+                val items = caches.items(AtomicInteger())
+                keys.forEach { assertEquals("OK", cluster.cliOnNode(configured, "-c", "SET", it, "old", "PX", "300000")) }
+
+                cluster.stopNode(stopped)
+                cluster.awaitDown(listOf(configured, live))
+
+                assertRefused(changeAtOnce(items, ids), caches)
+
+                cluster.startNode(stopped)
+                cluster.awaitDeleted(configured, keys)
+            } finally {
+                caches.close()
+            }
+        }
+    }
+
+    @Test
+    fun `changes sent while the configured node is down, which replies by the time they fail, are not lost`() {
+        ClusterValkey.start().use { cluster ->
+            val (configured, live, other) = cluster.nodePorts
+            SeedForwarder(cluster.port).use { seed ->
+                val prefix = prefix()
+                val ids = cluster.idOfEachNode(prefix)
+                val keys = ids.map { "$prefix:items:$it" }
+                val config = cluster.configThrough(seed).withRequestTimeout(java.time.Duration.ofSeconds(5))
+                val caches = SmartCaches.tiered(config, prefix)
+                var back: SeedForwarder? = null
+                try {
+                    val items = caches.items(AtomicInteger())
+                    keys.forEach { assertEquals("OK", cluster.cliOnNode(configured, "-c", "SET", it, "old", "PX", "300000")) }
+
+                    cluster.stopNode(configured)
+                    seed.close()
+                    seed.assertRefused()
+                    cluster.awaitDown(listOf(live, other))
+
+                    val errors =
+                        changeAtOnce(items, ids) { orders ->
+                            // The configured address answers again before any order has failed.
+                            back = SeedForwarder(cluster.port, listenPort = seed.port)
+                            assertTrue(orders.all { it.isActive }, "premise: no order has ended yet")
+                        }
+
+                    assertRefused(errors, caches)
+
+                    cluster.startNode(configured)
+                    cluster.awaitDeleted(live, keys)
+                } finally {
+                    back?.close()
+                    caches.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `with reads allowed, a refused get and then a change in a cluster that is down leave nothing lost`() {
+        ClusterValkey.start().use { cluster ->
+            val (configured, live, other) = cluster.nodePorts
+            cluster.nodePorts.forEach {
+                assertEquals("OK", cluster.cliOnNode(it, "config", "set", "cluster-allow-reads-when-down", "yes"))
+            }
+            SeedForwarder(cluster.port).use { seed ->
+                val prefix = prefix()
+                val ids = cluster.idOfEachNode(prefix)
+                val keys = ids.map { "$prefix:items:$it" }
+                // A list, in a node that stays: a GET of it is refused with WRONGTYPE.
+                val listId =
+                    (0 until 40).map { "list$it" }.first {
+                        cluster.cli("cluster", "keyslot", "$prefix:items:$it").toInt() * 3 / 16384 > 0
+                    }
+                val config = cluster.configThrough(seed).withRequestTimeout(java.time.Duration.ofSeconds(5))
+                val caches = SmartCaches.tiered(config, prefix)
+                var back: SeedForwarder? = null
+                try {
+                    // No value for the list: its load stores nothing, so the refused GET is the only order of that `get`. The SET
+                    // of a load, refused with no seed answering, would be an outage.
+                    val items =
+                        caches.cache<String, Item>("items", source = { if (it == listId) null else Item(it, "v1") }) {
+                            ttl = 5.minutes
+                            localTtl = 1.minutes
+                        }
+                    keys.forEach { assertEquals("OK", cluster.cliOnNode(configured, "-c", "SET", it, "old", "PX", "300000")) }
+                    assertEquals("1", cluster.cliOnNode(configured, "-c", "RPUSH", "$prefix:items:$listId", "x"))
+
+                    cluster.stopNode(configured)
+                    seed.close()
+                    seed.assertRefused()
+                    cluster.awaitDown(listOf(live, other))
+
+                    assertNull(runBlocking { items.get(listId) }, "the answer of the source")
+                    assertFalse(caches.isInOutage(), "a WRONGTYPE that the slot answers is a refusal")
+
+                    back = SeedForwarder(cluster.port, listenPort = seed.port)
+                    // The invalidate goes first to a node that stays.
+                    assertRefused(changeAtOnce(items, ids.drop(1) + ids.first()), caches)
+
+                    cluster.startNode(configured)
+                    cluster.awaitDeleted(live, keys)
+                } finally {
+                    back?.close()
+                    caches.close()
                 }
             }
         }
