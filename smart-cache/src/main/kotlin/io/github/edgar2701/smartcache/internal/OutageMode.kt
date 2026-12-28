@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.internal
 
+import com.github.benmanes.caffeine.cache.Ticker
 import io.github.edgar2701.smartcache.SmartCacheException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -23,11 +30,14 @@ import kotlin.time.Duration.Companion.seconds
 internal enum class RecoveryStep { DELETE_PENDING, BUMP_MARKS, CLEAR_MEMORY, SWITCH }
 
 internal object OutageLimits {
-    /** How often the probe asks Valkey while it is down (§3.2). */
+    /** How often the probe asks Valkey while it is down, and the wait between retry rounds (§3.2). */
     val PROBE_INTERVAL: Duration = 5.seconds
 
-    /** The most pending keys an instance keeps (§3.2). */
+    /** The most pending, leftover and undeleted keys an instance keeps together (§3.2). */
     const val PENDING_LIMIT = 100_000
+
+    /** The most keys the recovery, or the deletion of the leftover keys, has in flight at a time (§3.2). */
+    const val KEYS_IN_FLIGHT = 50
 }
 
 /**
@@ -48,11 +58,11 @@ private const val CLOSE_POLL_MILLIS = 5L
 /**
  * The outage mode of §3.2, one per [io.github.edgar2701.smartcache.SmartCaches], shared by its caches.
  *
- * **State.** [isDown], and the pending keys: a set of (cache, key) changed while Valkey was down (or by an order whose
- * answer timed out, which may or may not have been applied), at most [OutageLimits.PENDING_LIMIT]. One lock guards
- * both: noting a pending key ([notePending], [recordFailure]) and switching back to normal mode are one step each under
- * it, so a key noted while the recovery runs is never lost. Nothing calls Valkey, the source or a listener with the
- * lock held, and nothing suspends inside it.
+ * **State.** [isDown], the pending keys (a set of (cache, key) changed while Valkey was down, or by an order whose answer
+ * timed out, which may or may not have been applied), the leftover keys and the undeleted keys (both below). The three
+ * share the limit [OutageLimits.PENDING_LIMIT], and one lock guards them all: noting a pending key ([notePending],
+ * [recordFailure]) and switching back to normal mode are one step each under it, so a key noted while the recovery runs
+ * is never lost. Nothing calls Valkey, the source or a listener with the lock held, and nothing suspends inside it.
  *
  * **Probe.** On entering, a coroutine in the scope of the instance waits [OutageLimits.PROBE_INTERVAL], asks [probe]
  * (`PING`, and in `tiered` the subscription when it is missing), and if Valkey answers runs the recovery; otherwise it
@@ -60,17 +70,42 @@ private const val CLOSE_POLL_MILLIS = 5L
  * and do not wait in line ([RecoveryTraffic]); a write of the recovery does wait behind the uncompleted write of its key
  * ([RequestLimiter]).
  *
- * **Recovery**, in the order of §3.2:
- * 1. Take the pending keys (the set is emptied), and for each one `DEL` it in L2 and publish its notice. If Valkey does
- *    not answer, the keys not yet done go back to the set and the instance stays down. An order Valkey refuses (data or
- *    permissions) is logged and that key is dropped: it would fail the same way in normal mode.
+ * **Recovery**, in the order of §3.2, a single pass:
+ * 1. Take the pending keys (the set is emptied), and `DEL` each one in L2 and publish its notice, at most
+ *    [OutageLimits.KEYS_IN_FLIGHT] keys at a time. If Valkey does not answer, it stops at once, every key without both
+ *    done goes back to the set and the instance stays down. A notice Valkey refuses is logged. A `DEL` it refuses (data
+ *    or permissions) leaves that key undeleted, and the recovery goes on.
  * 2. Increment every mark of every cache, each under its own lock, and only then empty the memories and detach the
  *    loads in flight: a load that began during the outage no longer stores anything.
- * 3. Under the lock: if no key was noted meanwhile, go back to normal mode; otherwise repeat from 1.
+ * 3. In one step under the lock: the keys noted meanwhile become leftover keys, and the instance goes back to normal
+ *    mode.
  *
- * One line in the log on entering (WARNING) and one on leaving (INFO), one WARNING if the pending keys overflow, and
- * one WARNING per class name of a probe failure that is not a Valkey that does not answer. None holds a key, a value or
- * a password.
+ * After the switch, and outside the lock, the memories are emptied again: a load that began after step 2 and stored
+ * before the switch left a value that L2 may not have.
+ *
+ * **Leftover keys** are deleted in the background right after the switch, at most [OutageLimits.KEYS_IN_FLIGHT] at a
+ * time; each one deleted is dropped from memory and announced. If Valkey refuses its `DEL`, it becomes undeleted; if it
+ * does not answer, a new outage begins and the leftover keys are pending again. They write no line of their own in the
+ * log, except that a notice Valkey refuses is logged, as in the recovery.
+ *
+ * **Undeleted keys.** A key is undeleted when the recovery, or the deletion of the leftover keys, gets its `DEL`
+ * refused, or when, in normal mode, the `DEL` of an `invalidate` or `write`, or the `SET` of a `put`, is refused
+ * ([deliver]). A refusal does not put or keep the instance down, because Valkey may refuse for a while (a failover) or
+ * always (permissions). The retries run in the background, one `DEL` at a time, in rounds that start
+ * [OutageLimits.PROBE_INTERVAL] after the previous one ends; there is at most one loop per outage number, the one that
+ * first deletes the leftover keys. A retry that succeeds drops the key from memory and publishes its notice.
+ *
+ * Until a leftover or undeleted key leaves its set, [skipsL2] is true for it: its `get` neither reads nor writes L2. It
+ * leaves when its `DEL` in the background succeeds, when a `DEL` or `SET` of it by this instance succeeds, or when the
+ * `ttl` of its cache passes (since it became leftover, or since its last refusal by the recovery or by a change). A new
+ * outage moves both sets back to pending.
+ *
+ * One line in the log on entering (WARNING) and one on leaving (INFO), one WARNING when the tracked keys overflow (again
+ * only after a recovery, or after no key is left tracked), one WARNING per class name of a probe failure that is not a
+ * Valkey that does not answer, one WARNING each time there are undeleted keys where there were none, one INFO when a
+ * retry or another order takes out the last undeleted one (not when they expire, and not during an outage), one WARNING
+ * each time some undeleted ones expire, and one WARNING per class name of a retry that fails for another cause. None
+ * holds a key, a value or a password.
  */
 internal class OutageMode(
     private val scope: CoroutineScope,
@@ -80,10 +115,12 @@ internal class OutageMode(
     private val keyPrefix: String,
     /** The notice of a pending key, as [InvalidationMessage.encode] gives it. */
     private val notice: (cache: String, encoded: String) -> String,
-    /** Every cache of the instance, for step 2. */
+    /** Every cache of the instance, for steps 2 and 3. */
     private val caches: () -> List<ManagedCache>,
     private val checkpoints: Checkpoints,
     private val logger: System.Logger,
+    /** The clock of the deadlines of the leftover and undeleted keys. */
+    private val ticker: Ticker = Ticker.systemTicker(),
 ) : OutageGate {
     private data class Pending(
         val cache: String,
@@ -97,7 +134,10 @@ internal class OutageMode(
     /** Set by [close]: from then on nothing enters outage mode, and no line says so. */
     @Volatile private var closing = false
 
-    /** The keys of the orders and notices under way, with how many of each; guarded by [lock]. */
+    /**
+     * The keys of the orders and notices under way, with how many of each, for [close] and [isUnderWay]; guarded by
+     * [lock]. An order is counted from before it is handed over until what follows it, its drop included, is done.
+     */
     private val sending = HashMap<Pending, Int>()
 
     /** The keys that the recovery took from [pending] and has not deleted yet; guarded by [lock]. */
@@ -115,8 +155,53 @@ internal class OutageMode(
     private val pending = LinkedHashSet<Pending>()
     private var overflowLogged = false
 
+    /**
+     * A leftover or undeleted key: when to give up, and its place among those that became one, so that only what was
+     * ordered later settles it.
+     */
+    private class Undeleted(
+        val deadline: Long,
+        val refusal: Long,
+    )
+
+    /** The keys whose old value L2 may still hold because Valkey refused their `DEL` or `SET`; guarded by [lock]. */
+    private val undeleted = LinkedHashMap<Pending, Undeleted>()
+
+    /** The keys changed during a recovery and not deleted yet; never also in [undeleted]; guarded by [lock]. */
+    private val leftover = LinkedHashMap<Pending, Undeleted>()
+
+    /** The last number given to an entry of [undeleted] or [leftover]; written with [lock] held. */
+    @Volatile private var refusals = 0L
+
+    /** [down], or [undeleted] or [leftover] is not empty, in one value for [skipsL2]; written with [lock] held. */
+    @Volatile private var anyApart = false
+
+    /**
+     * The loop of [leftover] and [undeleted] of the current outage number, or `null`, and how many outages there were:
+     * a loop of an earlier one stops. Guarded by [lock]; a loop that ends on its own clears [retrying] in the step where
+     * it decides to, so that a key added later finds either a loop that will see it or none.
+     */
+    private var retrying: Job? = null
+    private var outages = 0L
+
     /** Whether the instance is in outage mode. Read without the lock: [notePending] checks it again under the lock. */
     override val isDown: Boolean get() = down
+
+    /**
+     * Whether [encoded] of [cache] must not be read from or written to L2 now: the instance is down, or the key is
+     * leftover or undeleted. One step: a key that moves between the two is never missed.
+     */
+    fun skipsL2(
+        cache: String,
+        encoded: String,
+    ): Boolean {
+        if (!anyApart) return false
+        return down ||
+            synchronized(lock) {
+                val key = Pending(cache, encoded)
+                down || key in undeleted || key in leftover
+            }
+    }
 
     /** A request with no answer, whoever was waiting for it, as [enter]. */
     override fun noAnswer(reason: String) {
@@ -133,15 +218,19 @@ internal class OutageMode(
         synchronized(lock) { enterLocked(reason, atStartup) }
     }
 
-    /** An order to L2 about [encoded] of [cache] got no answer: enter outage mode and keep the key as pending. */
+    /**
+     * An order to L2 about [encoded] of [cache] got no answer: enter outage mode and keep the key as pending. [unsent] is
+     * false when only the notice of the change was not sent.
+     */
     fun recordFailure(
         cache: String,
         encoded: String,
         reason: String,
+        unsent: Boolean = true,
     ) {
         synchronized(lock) {
             enterLocked(reason, atStartup = false)
-            addLocked(Pending(cache, encoded))
+            addLocked(Pending(cache, encoded), unsent)
         }
     }
 
@@ -250,9 +339,16 @@ internal class OutageMode(
         synchronized(lock) { sending.computeIfPresent(Pending(cache, encoded)) { _, count -> (count - 1).takeIf { it > 0 } } }
     }
 
+    /** Whether an order or a notice of [encoded] in [cache] is counted as under way ([count]). */
+    fun isUnderWay(
+        cache: String,
+        encoded: String,
+    ): Boolean = synchronized(lock) { Pending(cache, encoded) in sending }
+
     /**
      * Sends [order], the `DEL` or `SET` of [encoded] in [cache]. `false` if it got no answer or was not sent: the key is
-     * then pending and the instance in outage mode. A refusal of Valkey is thrown. Call it in [apart].
+     * then pending and the instance in outage mode. A refusal of Valkey is thrown, after keeping the key as undeleted, or
+     * as pending if the instance is down. Call it in [apart].
      */
     suspend fun deliver(
         cache: String,
@@ -260,11 +356,17 @@ internal class OutageMode(
         order: suspend () -> Unit,
     ): Boolean {
         while (true) {
+            // A key refused after this order was given is not settled by it.
+            val before = refusals
             try {
                 order()
+                if (anyApart) synchronized(lock) { settleLocked(Pending(cache, encoded), before) }
                 return true
             } catch (failure: L2StoreException) {
-                if (!failure.unavailable) throw failure
+                if (!failure.unavailable) {
+                    keepRefusedChange(Pending(cache, encoded), failure.reason)
+                    throw failure
+                }
                 if (!failure.refusedByOutage) {
                     recordFailure(cache, encoded, failure.reason)
                     return false
@@ -276,9 +378,9 @@ internal class OutageMode(
     }
 
     /**
-     * Sends [notice], the publication for [encoded] in [cache]. In outage mode, or closing, a notice that did not get
-     * through leaves its key pending, without a line in the log: the recovery deletes it again and publishes it. Any
-     * other failure is thrown, for the caller to log. Call it where the caller cannot be cancelled.
+     * Sends [notice], the publication for [encoded] in [cache]. A notice that got no answer leaves its key pending, without
+     * a line of its own in the log, and in normal mode enters outage mode: the recovery deletes the key again and publishes
+     * it. A refusal is thrown, for the caller to log. Call it where the caller cannot be cancelled.
      */
     suspend fun deliverNotice(
         cache: String,
@@ -298,7 +400,10 @@ internal class OutageMode(
                         synchronized(lock) { addLocked(Pending(cache, encoded), unsent = false) }
                         break
                     }
-                    if (!failure.refusedByOutage) throw failure
+                    if (!failure.refusedByOutage) {
+                        recordFailure(cache, encoded, failure.reason, unsent = false)
+                        break
+                    }
                 }
             }
         } finally {
@@ -326,6 +431,8 @@ internal class OutageMode(
             synchronized(lock) {
                 closed = true
                 val keys = HashSet(sending.keys).apply { addAll(pending) }.apply { addAll(recovering) }
+                keys.addAll(undeleted.keys)
+                keys.addAll(leftover.keys)
                 if (keys.isNotEmpty()) warned = true
                 keys.size
             }
@@ -343,7 +450,12 @@ internal class OutageMode(
         atStartup: Boolean,
     ) {
         if (down || closing) return
+        anyApart = true
         down = true
+        outages++
+        retrying?.cancel()
+        retrying = null
+        apartToPendingLocked()
         val message =
             if (atStartup) {
                 "Valkey did not answer at startup ($reason): starting in outage mode, with memory only, and trying again " +
@@ -378,18 +490,56 @@ internal class OutageMode(
                 )
             }
         }
-        if (pending.size >= OutageLimits.PENDING_LIMIT && key !in pending) {
-            if (!overflowLogged) {
-                overflowLogged = true
-                logger.log(
-                    System.Logger.Level.WARNING,
-                    "More than ${OutageLimits.PENDING_LIMIT} keys changed during the outage: the later ones are not " +
-                        "tracked, and Valkey may keep their old values until ttl",
-                )
-            }
-            return
-        }
+        if (fullLocked(key)) return
         pending += key
+    }
+
+    /** Whether [key] cannot be tracked: [pending], [leftover] and [undeleted] share the limit. Logs the first time. */
+    private fun fullLocked(key: Pending): Boolean {
+        val tracked = pending.size + leftover.size + undeleted.size
+        if (tracked < OutageLimits.PENDING_LIMIT || key in pending || key in leftover || key in undeleted) return false
+        if (!overflowLogged) {
+            overflowLogged = true
+            logger.log(
+                System.Logger.Level.WARNING,
+                "More than ${OutageLimits.PENDING_LIMIT} changed keys are waiting to be deleted from Valkey: the later " +
+                    "ones are not tracked, and Valkey may keep their old values until ttl",
+            )
+        }
+        return true
+    }
+
+    private fun apartToPendingLocked() {
+        pending.addAll(leftover.keys)
+        pending.addAll(undeleted.keys)
+        leftover.clear()
+        undeleted.clear()
+    }
+
+    private fun anyKeyApartLocked(): Boolean = undeleted.isNotEmpty() || leftover.isNotEmpty()
+
+    /** Takes [key] out of [leftover] or [undeleted], unless it got its number after [upTo]. */
+    private fun settleLocked(
+        key: Pending,
+        upTo: Long = Long.MAX_VALUE,
+    ) {
+        val refused = undeleted[key]
+        val entry = refused ?: leftover[key] ?: return
+        if (entry.refusal > upTo) return
+        if (refused == null) leftover.remove(key) else undeleted.remove(key)
+        // While down, the line of the end of the outage says what is left.
+        if (down) return
+        anyApart = anyKeyApartLocked()
+        rearmOverflowLocked()
+        // Only the refused keys have this line.
+        if (refused != null && undeleted.isEmpty()) {
+            logger.log(System.Logger.Level.INFO, "No key is left undeleted in Valkey")
+        }
+    }
+
+    /** In normal mode with no key tracked, the next overflow of the limit is logged again. */
+    private fun rearmOverflowLocked() {
+        if (!down && !anyKeyApartLocked() && pending.isEmpty()) overflowLogged = false
     }
 
     /**
@@ -405,7 +555,8 @@ internal class OutageMode(
             try {
                 l2.probe()
                 bus?.subscribe()
-                if (recover()) return
+                recover()
+                return
             } catch (cancelled: CancellationException) {
                 // Rethrown only when this coroutine is cancelled (close()); any other one is a failure of the probe.
                 currentCoroutineContext().ensureActive()
@@ -430,61 +581,328 @@ internal class OutageMode(
         )
     }
 
-    /** Steps 1 to 3; `true` once back in normal mode. Throws while Valkey does not answer, keeping the pending keys. */
-    private suspend fun recover(): Boolean {
-        while (true) {
-            checkpoints.beforeRecoveryStep(RecoveryStep.DELETE_PENDING)
-            val batch =
-                synchronized(lock) {
-                    recovering.addAll(pending)
-                    pending.toList().also { pending.clear() }
-                }
-            var done = 0
-            try {
-                for (key in batch) {
-                    deletePending(key)
-                    done++
-                    synchronized(lock) { recovering.remove(key) }
-                }
-            } catch (failure: Throwable) {
-                synchronized(lock) {
-                    batch.subList(done, batch.size).forEach { addLocked(it) }
-                    recovering.clear()
-                }
-                throw failure
-            }
-            checkpoints.beforeRecoveryStep(RecoveryStep.BUMP_MARKS)
-            val all = caches()
-            all.forEach { it.bumpAllMarks() }
-            checkpoints.beforeRecoveryStep(RecoveryStep.CLEAR_MEMORY)
-            all.forEach { it.clearAfterOutage() }
-            checkpoints.beforeRecoveryStep(RecoveryStep.SWITCH)
+    /** Steps 1 to 3, once. Throws while Valkey does not answer, keeping the pending keys. */
+    private suspend fun recover() {
+        val refusal = AtomicReference<String>()
+        checkpoints.beforeRecoveryStep(RecoveryStep.DELETE_PENDING)
+        val batch =
             synchronized(lock) {
-                if (pending.isEmpty()) {
-                    down = false
-                    overflowLogged = false
-                    logger.log(System.Logger.Level.INFO, "Valkey answers again: the outage mode ended")
-                    return true
+                recovering.addAll(pending)
+                pending.toList().also { pending.clear() }
+            }
+        try {
+            // The first failure cancels the other keys in flight and is thrown.
+            severalAtATime(batch) { key ->
+                try {
+                    deletePending(key)?.let(refusal::set)
+                } catch (cancelled: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    // Not ours: rethrown as it is, it would only end this worker, and its keys would be lost.
+                    throw L2StoreException(cancelled.javaClass.simpleName, unavailable = false)
+                }
+                synchronized(lock) { recovering.remove(key) }
+            }
+        } catch (failure: Throwable) {
+            synchronized(lock) {
+                apartToPendingLocked()
+                recovering.forEach { addLocked(it) }
+                recovering.clear()
+            }
+            throw failure
+        }
+        checkpoints.beforeRecoveryStep(RecoveryStep.BUMP_MARKS)
+        val all = caches()
+        all.forEach { it.changeAllMarks() }
+        checkpoints.beforeRecoveryStep(RecoveryStep.CLEAR_MEMORY)
+        all.forEach { it.clearAfterOutage() }
+        checkpoints.beforeRecoveryStep(RecoveryStep.SWITCH)
+        // The caches are asked outside the lock; again if one of a new cache was noted meanwhile.
+        while (true) {
+            if (switchToNormal(caches().associate { it.name to it.ttl }, refusal.get())) break
+        }
+        clearAfterSwitch()
+    }
+
+    /** Runs [action] on each of [keys], at most [OutageLimits.KEYS_IN_FLIGHT] at a time. */
+    private suspend fun severalAtATime(
+        keys: List<Pending>,
+        action: suspend (Pending) -> Unit,
+    ) {
+        val next = AtomicInteger()
+        coroutineScope {
+            repeat(minOf(keys.size, OutageLimits.KEYS_IN_FLIGHT)) {
+                launch {
+                    while (true) action(keys.getOrNull(next.getAndIncrement()) ?: break)
                 }
             }
         }
     }
 
-    /** Step 1 for one key: `DEL` in L2, then its notice. Only a Valkey that does not answer stops the recovery. */
-    private suspend fun deletePending(key: Pending) {
+    /**
+     * Step 3: the pending keys become leftover and the mode changes. `false`, changing nothing, if [ttls] lacks the cache
+     * of one of them.
+     */
+    private fun switchToNormal(
+        ttls: Map<String, Duration>,
+        refusal: String?,
+    ): Boolean =
+        synchronized(lock) {
+            if (pending.any { it.cache !in ttls }) return false
+            val now = ticker.read()
+            val number = ++refusals
+            for (key in pending) {
+                // One refused by this recovery and changed again is leftover too.
+                undeleted.remove(key)
+                leftover[key] = Undeleted(now + ttls.getValue(key.cache).inWholeNanoseconds, number)
+            }
+            pending.clear()
+            down = false
+            overflowLogged = false
+            logger.log(System.Logger.Level.INFO, "Valkey answers again: the outage mode ended")
+            anyApart = anyKeyApartLocked()
+            if (undeleted.isNotEmpty()) warnUndeletedLocked(refusal)
+            if (anyApart) startRetryingLocked()
+            true
+        }
+
+    /**
+     * Empties the memories once more, in normal mode. A failure is only logged: thrown to the probe loop, it would run the
+     * recovery again, beside the loop of a new outage if there is one.
+     */
+    private fun clearAfterSwitch() {
         try {
-            l2.delete("$keyPrefix${key.cache}:${key.encoded}")
+            caches().forEach { it.clearStoredDuringOutage() }
+        } catch (failure: Throwable) {
+            warnRefused("Emptying the memory after the outage", failure.javaClass.simpleName)
+        }
+    }
+
+    /**
+     * Step 1 for one key: `DEL` in L2, then its notice. Only a Valkey that does not answer stops the recovery. Returns
+     * the class name of a refused `DEL`, whose key is then undeleted.
+     */
+    private suspend fun deletePending(key: Pending): String? {
+        var refusal: String? = null
+        try {
+            l2.delete(l2Key(key))
         } catch (failure: L2StoreException) {
             if (failure.unavailable) throw failure
-            warnRefused("Deleting a key changed during the outage", failure.reason)
+            refusal = failure.reason
         }
-        if (bus == null) return
+        if (refusal == null) synchronized(lock) { settleLocked(key) } else keepUndeleted(key)
+        if (bus == null) return refusal
         try {
             bus.publish(notice(key.cache, key.encoded))
         } catch (failure: L2StoreException) {
             if (failure.unavailable) throw failure
             warnRefused("Publishing the notice of a key changed during the outage", failure.reason)
         }
+        return refusal
+    }
+
+    private fun l2Key(key: Pending): String = "$keyPrefix${key.cache}:${key.encoded}"
+
+    private fun cacheOf(key: Pending): ManagedCache? = caches().firstOrNull { it.name == key.cache }
+
+    /**
+     * A change whose `DEL` or `SET` Valkey refused with [reason]: in outage mode the key is pending; otherwise it is
+     * undeleted and retried. Once closing, it is only kept, for the warning of [close].
+     */
+    private fun keepRefusedChange(
+        key: Pending,
+        reason: String,
+    ) {
+        // Outside the lock, as every call to the caches.
+        val ttl = cacheOf(key)?.ttl
+        synchronized(lock) {
+            if (down) {
+                addLocked(key)
+                return
+            }
+            val none = undeleted.isEmpty()
+            if (ttl == null || !keepUndeletedLocked(key, ttl) || closing) return
+            if (none) warnUndeletedLocked(reason)
+            startRetryingLocked()
+        }
+    }
+
+    /** [keepUndeletedLocked] for a `DEL` that the recovery got refused. */
+    private fun keepUndeleted(key: Pending) {
+        // Without its cache nothing of this instance can read the key, and there is no ttl to end its retries.
+        val ttl = cacheOf(key)?.ttl ?: return
+        synchronized(lock) { keepUndeletedLocked(key, ttl) }
+    }
+
+    /**
+     * Keeps [key] as undeleted until [ttl] passes; `false` if the limit does not let it. One already there gets a new
+     * deadline and refusal number: the instance changed it again, and another one may have stored a value in between. The
+     * limit never rejects such a renewal.
+     */
+    private fun keepUndeletedLocked(
+        key: Pending,
+        ttl: Duration,
+    ): Boolean {
+        if (fullLocked(key)) return false
+        leftover.remove(key)
+        undeleted[key] = Undeleted(ticker.read() + ttl.inWholeNanoseconds, ++refusals)
+        anyApart = true
+        return true
+    }
+
+    private fun warnUndeletedLocked(reason: String?) {
+        logger.log(
+            System.Logger.Level.WARNING,
+            "Valkey refused to delete or replace ${undeleted.size} changed keys ($reason): they are not read from it, " +
+                "and deleting them is tried again every ${OutageLimits.PROBE_INTERVAL.inWholeSeconds} s until their ttl " +
+                "passes; later refusals are not logged one by one while any of them is left",
+        )
+    }
+
+    private fun startRetryingLocked() {
+        if (retrying != null) return
+        val outage = outages
+        retrying = scope.launch(RecoveryTraffic) { retryUndeleted(outage) }
+    }
+
+    /**
+     * First the leftover keys, at once and several at a time. Then rounds over what is left, one `DEL` at a time, until
+     * nothing is or another outage begins. Like the probe, it survives any failure, and logs it once per class name.
+     */
+    private suspend fun retryUndeleted(outage: Long) {
+        val logged = ConcurrentHashMap.newKeySet<String>()
+        val first =
+            synchronized(lock) {
+                if (outages != outage) return
+                leftover.keys.toList()
+            }
+        severalAtATime(first) { retrySafely(it, outage, logged) }
+        while (true) {
+            synchronized(lock) {
+                if (outages != outage) return
+                if (!anyKeyApartLocked()) {
+                    retrying = null
+                    return
+                }
+            }
+            delay(OutageLimits.PROBE_INTERVAL)
+            val round =
+                synchronized(lock) {
+                    if (outages != outage) return
+                    expireLocked()
+                    // A leftover key is still here only if its deletion failed for another cause.
+                    undeleted.keys + leftover.keys
+                }
+            for (key in round) retrySafely(key, outage, logged)
+        }
+    }
+
+    private suspend fun retrySafely(
+        key: Pending,
+        outage: Long,
+        logged: MutableSet<String>,
+    ) {
+        try {
+            retryDelete(key, outage)
+        } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            reportRetryFailure(cancelled, logged)
+        } catch (failure: Throwable) {
+            reportRetryFailure(failure, logged)
+        }
+    }
+
+    private fun expireLocked() {
+        val now = ticker.read()
+        // The leftover keys expire without a line.
+        leftover.values.removeIf { it.deadline - now <= 0 }
+        val before = undeleted.size
+        undeleted.values.removeIf { it.deadline - now <= 0 }
+        val expired = before - undeleted.size
+        anyApart = down || anyKeyApartLocked()
+        rearmOverflowLocked()
+        if (expired == 0) return
+        logger.log(
+            System.Logger.Level.WARNING,
+            "The ttl of $expired keys passed and Valkey never accepted to delete them: they are not retried",
+        )
+    }
+
+    /**
+     * One `DEL` of a leftover or undeleted key: once accepted, the key leaves its set, is dropped here and then its
+     * notice goes out. A key refused again after this `DEL` was given stays in the set, but is dropped and announced too:
+     * the `DEL` was applied. No `DEL` is started once the ttl of the key has passed; [expireLocked] removes it in the next
+     * round. A `DEL` started before, and queued behind an uncompleted write of its key, may still be sent after the ttl:
+     * at most, it deletes a newer value, and the next read asks the source.
+     */
+    private suspend fun retryDelete(
+        key: Pending,
+        outage: Long,
+    ) {
+        val number =
+            synchronized(lock) {
+                val entry = if (outages == outage) undeleted[key] ?: leftover[key] else null
+                entry?.takeIf { it.deadline - ticker.read() > 0 }?.refusal
+            } ?: return
+        try {
+            l2.delete(l2Key(key))
+        } catch (failure: L2StoreException) {
+            if (failure.unavailable) {
+                currentCoroutineContext().ensureActive()
+                recordFailure(key.cache, key.encoded, failure.reason)
+            } else {
+                keepRefusedLeftover(key, number, failure.reason)
+            }
+            return
+        }
+        synchronized(lock) { settleLocked(key, number) }
+        cacheOf(key)?.dropKey(key.encoded)
+        if (bus != null) publishAfterRetry(bus, key)
+    }
+
+    /**
+     * The leftover key [key], still with [number], becomes undeleted after a `DEL` refused with [reason]. It keeps the
+     * number: a change ordered after it became leftover, which waits for that `DEL`, still takes it out.
+     */
+    private fun keepRefusedLeftover(
+        key: Pending,
+        number: Long,
+        reason: String,
+    ) {
+        val ttl = cacheOf(key)?.ttl ?: return
+        synchronized(lock) {
+            if (leftover[key]?.refusal != number) return
+            val none = undeleted.isEmpty()
+            leftover.remove(key)
+            undeleted[key] = Undeleted(ticker.read() + ttl.inWholeNanoseconds, number)
+            if (none) warnUndeletedLocked(reason)
+        }
+    }
+
+    /**
+     * Not cancellable, as the notices of the operations: the key may have left [undeleted], so if another outage cancels
+     * the retry loop, only this can leave it pending.
+     */
+    private suspend fun publishAfterRetry(
+        bus: InvalidationBus,
+        key: Pending,
+    ) {
+        withContext(NonCancellable) {
+            try {
+                val message = notice(key.cache, key.encoded)
+                deliverNotice(key.cache, key.encoded) { bus.publish(message) }
+            } catch (failure: L2StoreException) {
+                // Only a refusal gets here: [deliverNotice] keeps as pending a key whose notice got no answer.
+                warnRefused("Publishing the notice of a key deleted by a retry", failure.reason)
+            }
+        }
+    }
+
+    private fun reportRetryFailure(
+        failure: Throwable,
+        logged: MutableSet<String>,
+    ) {
+        val reason = failure.javaClass.simpleName
+        if (logged.add(reason)) warnRefused("Retrying to delete a key from Valkey", reason)
     }
 
     private fun warnRefused(

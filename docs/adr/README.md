@@ -2,6 +2,8 @@
 
 Index of ADRs. A new ADR is created in the task that makes the decision, with status **Proposed**, and moves to **Accepted** when the task closes. PLAN.md is the source of truth for the scope and the contract.
 
+The sections that the ADRs cite as "PLAN §…" are those of the previous plan (`git show 71f5797:PLAN.md`), except where they name the current one. Some numbers do not exist today (§10, §11, §14, §0.12), and others exist with another content (§3 in ADR-000).
+
 | ADR | Subject | Status |
 |---|---|---|
 | [ADR-000](000-name-and-collisions.md) | Project name and known collisions | Accepted |

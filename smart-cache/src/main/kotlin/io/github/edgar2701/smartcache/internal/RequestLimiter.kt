@@ -21,7 +21,10 @@ internal interface OutageGate {
     }
 }
 
-/** Marks the coroutine that probes and recovers (§3.2): its requests take no turn, see [RequestLimiter.send]. */
+/**
+ * Marks the coroutine that probes and recovers, and the one that retries the leftover or undeleted keys (§3.2): its
+ * requests take no turn, see [RequestLimiter.send].
+ */
 internal object RecoveryTraffic : CoroutineContext.Element, CoroutineContext.Key<RecoveryTraffic> {
     override val key: CoroutineContext.Key<*> get() = this
 }
@@ -42,12 +45,15 @@ internal object RecoveryTraffic : CoroutineContext.Element, CoroutineContext.Key
  * **A hung Valkey.** A request with no answer tells the [gate] before it gives its turn back, so those in line find the
  * instance in outage mode and fail at once, without being sent, instead of each waiting for its own timeout.
  *
- * **Recovery** ([RecoveryTraffic]) is one coroutine per instance, with one request at a time: it takes no turn and does
- * not wait in line, but its writes do wait behind the uncompleted write of their key. [GLIDE_LIMIT] leaves room for it.
+ * **Recovery** ([RecoveryTraffic]) takes no turn and does not wait in line, but its writes do wait behind the
+ * uncompleted write of their key. It has at most [OutageLimits.KEYS_IN_FLIGHT] keys in flight, and so does the deletion
+ * of the leftover keys, which runs in normal mode, as the retries of the undeleted keys, one at a time, do. What a new
+ * outage leaves uncompleted of them stays counted by GLIDE until it completes. [GLIDE_LIMIT] leaves room for all of it.
  *
  * **One uncompleted write per key.** GLIDE does not keep the order of its calls (measured with 2.6.0): a `DEL` handed
  * to it while a `SET` of the key is uncompleted may be applied first, and the value stays. So a write waits until the
- * one before it of the same key is completed.
+ * one before it of the same key is completed. The `SET` of a load ([sendLoaded]) takes its key too, but never waits for
+ * it: behind another write of the key it is not sent.
  */
 internal class RequestLimiter(
     maxRequests: Int = MAX_REQUESTS,
@@ -85,7 +91,31 @@ internal class RequestLimiter(
     suspend fun <T> send(
         writes: String?,
         request: () -> CompletableFuture<T>,
-    ): CompletableFuture<T> {
+    ): CompletableFuture<T> = checkNotNull(submit(writes, waitsForKey = true, request))
+
+    /**
+     * [send] of the `SET` of a load on the key [writes], which is not sent if another write of the key is uncompleted,
+     * or if [isCurrent] is `false` once the key is taken and the turn has come, right before [request] would be called.
+     * A request that is not sent for these reasons completes the future with `null`; it is not a failure.
+     *
+     * [isCurrent] may be called from any thread, the one that completed another request included: it must not block.
+     */
+    suspend fun <T : Any> sendLoaded(
+        writes: String,
+        isCurrent: () -> Boolean,
+        request: () -> CompletableFuture<T?>,
+    ): CompletableFuture<T?> =
+        submit(writes, waitsForKey = false) {
+            // Over at once when skipped: its turn and its key are passed on as those of any completed request.
+            if (isCurrent()) request() else CompletableFuture.completedFuture(null)
+        } ?: CompletableFuture.completedFuture(null)
+
+    /** [send]; without [waitsForKey], gives back `null`, and takes nothing, if the key has an uncompleted write. */
+    private suspend fun <T> submit(
+        writes: String?,
+        waitsForKey: Boolean,
+        request: () -> CompletableFuture<T>,
+    ): CompletableFuture<T>? {
         val turnless = currentCoroutineContext()[RecoveryTraffic] != null
         val waiting = Waiting(writes, turnless, request, CompletableFuture<T>())
         val now =
@@ -93,6 +123,7 @@ internal class RequestLimiter(
                 if (closed) throw closedFailure()
                 val behind = writes?.let { writing[it] }
                 if (behind != null) {
+                    if (!waitsForKey) return null
                     behind.addLast(waiting)
                     false
                 } else {
@@ -136,8 +167,9 @@ internal class RequestLimiter(
     private fun <T> start(waiting: Waiting<T>) {
         waiting.request().whenComplete { value, failure ->
             try {
-                // The requests of the recovery run in outage mode already.
-                if (failure != null && !waiting.turnless) report(failure)
+                // Those of the recovery too: the retries of the undeleted keys run in normal mode. While the instance
+                // is down, the gate does nothing.
+                if (failure != null) report(failure)
             } finally {
                 // The next in line first: whoever waits for this outcome cannot hold the line.
                 finish(waiting)

@@ -63,6 +63,13 @@ shorten_first_sha() {
     && mv t gradle/verification-metadata.xml
 }
 
+# Mutations of the metadata of release/consumer-check. Each one returns non-zero, so that its case
+# reports FAIL, when it does not change the file: such a mutation would prove nothing.
+CONSUMER_METADATA="release/consumer-check/gradle/verification-metadata.xml"
+consumer_awk() { # awk-program
+  awk "$1" "$CONSUMER_METADATA" > t && ! cmp -s "$CONSUMER_METADATA" t && mv t "$CONSUMER_METADATA"
+}
+
 # The check must pass on the repository itself.
 if bash "$CHECK" "$REPO" >/dev/null 2>&1; then
   report "repo_passes" OK
@@ -133,6 +140,58 @@ expect_fail "AT-OS13_neg_buildlogic_no_metadata" \
 expect_fail "AT-OS13_neg_buildlogic_signatures_on" \
   "sed 's#<verify-signatures>false</verify-signatures>#<verify-signatures>true</verify-signatures>#' build-logic/gradle/verification-metadata.xml > t && mv t build-logic/gradle/verification-metadata.xml" \
   "build-logic/: verify-signatures is not false"
+
+# AT-OS13: release/consumer-check carries its own verification metadata, with the same rules. Its only
+# exception is one <trust> entry, for the library under test.
+
+expect_fail "AT-OS13_neg_consumer_no_metadata" \
+  "test -f \"\$CONSUMER_METADATA\" && rm \"\$CONSUMER_METADATA\"" \
+  "release/consumer-check/ lacks gradle/verification-metadata.xml"
+
+expect_fail "AT-OS13_neg_consumer_signatures_on" \
+  "consumer_awk '{ sub(/<verify-signatures>false</, \"<verify-signatures>true<\"); print }'" \
+  "release/consumer-check/: verify-signatures is not false"
+
+expect_fail "AT-OS13_neg_consumer_metadata_off" \
+  "consumer_awk '{ sub(/<verify-metadata>true</, \"<verify-metadata>false<\"); print }'" \
+  "release/consumer-check/: verify-metadata is not true"
+
+expect_fail "AT-OS13_neg_consumer_missing_sha" \
+  "consumer_awk '/<sha256 / && !done { done = 1; next } { print }'" \
+  "release/consumer-check/: artifact without SHA-256"
+
+ONLY_LIBRARY="release/consumer-check/: only io.github.edgar2701:smart-cache may be trusted"
+
+expect_fail "AT-OS13_neg_consumer_second_trust" \
+  "consumer_awk '{ print } /<trust / { print \"<trust group=\\\"com.example\\\"/>\" }'" \
+  "$ONLY_LIBRARY"
+
+# Counting the lines with a <trust> is not enough.
+expect_fail "AT-OS13_neg_consumer_second_trust_same_line" \
+  "consumer_awk '{ sub(/<trust [^>]*\\/>/, \"&<trust group=\\\"com.example\\\"/>\"); print }'" \
+  "$ONLY_LIBRARY"
+
+expect_fail "AT-OS13_neg_consumer_trust_without_name" \
+  "consumer_awk '/<trust / { sub(/ name=\"smart-cache\"/, \"\") } { print }'" \
+  "$ONLY_LIBRARY"
+
+expect_fail "AT-OS13_neg_consumer_trust_other_module" \
+  "consumer_awk '/<trust / { sub(/ name=\"smart-cache\"/, \" name=\\\"smart-cache-other\\\"\") } { print }'" \
+  "$ONLY_LIBRARY"
+
+expect_fail "AT-OS16_neg_consumer_regex" \
+  "consumer_awk '{ sub(/<trust /, \"<trust regex=\\\"true\\\" \"); print }'" \
+  "release/consumer-check/: regex=\"true\" entries are not allowed"
+
+# Without the entry, the check of a version that is not published yet fails.
+expect_fail "AT-OS13_neg_consumer_no_trust" \
+  "consumer_awk '!/<trust / { print }'" \
+  "$ONLY_LIBRARY"
+
+# The entry carries only group, name and reason: any other attribute is rejected.
+expect_fail "AT-OS13_neg_consumer_trust_extra_attribute" \
+  "consumer_awk '{ sub(/<trust /, \"<trust version=\\\"0.1.0\\\" \"); print }'" \
+  "$ONLY_LIBRARY"
 
 # AT-OS13: the wrapper does not pin the distribution.
 expect_fail "AT-OS13_neg_wrapper_sha" \

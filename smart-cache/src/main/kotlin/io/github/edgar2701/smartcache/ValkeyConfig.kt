@@ -84,7 +84,9 @@ public class ValkeyConfig private constructor(
      * each operation when Valkey does not answer, before the outage mode starts, and the wait of [SmartCaches.remote] and
      * [SmartCaches.tiered] for a server that accepts the connection and does not answer. With a timeout of more than about
      * 5 s, something that accepts the connection and then closes it, such as a proxy in front of a server that is down,
-     * can make them throw instead of starting in outage mode.
+     * can make them throw instead of starting in outage mode. A long value also lengthens the TCP check of the startup
+     * (up to this long for each address of the host) and the return from an outage (each probe, every 5 s, can wait
+     * this long).
      */
     public fun withRequestTimeout(requestTimeout: Duration): ValkeyConfig = copy(requestTimeout = requestTimeout)
 

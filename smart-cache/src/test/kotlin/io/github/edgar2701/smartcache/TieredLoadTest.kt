@@ -235,7 +235,7 @@ class TieredLoadTest {
     private enum class Step { AFTER_MARK, DURING_L2_READ, AFTER_SOURCE, BEFORE_L2_STORE, AFTER_L2_STORE, BEFORE_L1_STORE }
 
     @Test
-    fun `a notice during a load from the source keeps the value out of L1, at every step of §3`() {
+    fun `a notice during a load from the source keeps the value out of L1, at every step of the load`() {
         for (step in Step.values()) {
             runTest {
                 val l2 = InMemoryL2Store()
@@ -270,7 +270,7 @@ class TieredLoadTest {
     }
 
     @Test
-    fun `a notice during a load from L2 keeps the value out of L1, at every step of §3`() {
+    fun `a notice during a load from L2 keeps the value out of L1, at every step of the load`() {
         for (step in listOf(Step.AFTER_MARK, Step.DURING_L2_READ, Step.BEFORE_L1_STORE)) {
             runTest {
                 val l2 = InMemoryL2Store()
@@ -319,18 +319,19 @@ class TieredLoadTest {
         }
 
     /**
-     * With unreadable bytes in L2 the load stores without NX. A `put` of the same instance that runs
-     * after the load checked its mark and before it sent its SET is overwritten in L2. This pins that known window;
-     * L1 still never keeps the loaded value, because the `put` changed the mark.
+     * With unreadable bytes in L2 the load stores without NX. A `put` of the same instance that runs after the load
+     * checked its mark and before it sent its SET is not overwritten: the mark is checked again before the SET is handed
+     * over, and it is not sent.
      */
     @Test
-    fun `regression - a put between the mark check and the SET of a load over unreadable bytes is overwritten in L2`() =
+    fun `regression - a put between the mark check and the SET of a load over unreadable bytes is not lost in L2`() =
         runTest {
             val l2 = InMemoryL2Store()
             l2.seed("app:texts:k", byteArrayOf(0xC3.toByte(), 0x28))
             val hub = InMemoryBusHub()
             val gate = Gate()
-            val caches = tieredCaches(l2, hub.bus(), checkpoints = Checkpoints(beforeStore = { gate.pass() }))
+            val caches =
+                tieredCaches(LimitedL2Store(l2), hub.bus(), checkpoints = Checkpoints(beforeStore = { gate.pass() }))
             val texts = caches.cache<String, String>("texts", source = { "loaded" }) { ttl = 10.minutes }
 
             val loading = async { texts.get("k") }
@@ -339,10 +340,40 @@ class TieredLoadTest {
             gate.release.complete(Unit)
 
             assertEquals("loaded", loading.await())
-            assertEquals("loaded", l2.peek("app:texts:k")!!.decodeToString(), "the known window: the load's SET wins")
-            assertEquals(listOf("SET app:texts:k", "SET app:texts:k"), l2.events.filter { it.startsWith("SET") })
-            assertEquals(0L, caches.localEntryCount("texts"), "L1 does not keep it")
+            assertEquals("put", l2.peek("app:texts:k")!!.decodeToString(), "the load overwrote the put: ${l2.events}")
+            assertEquals(listOf("SET app:texts:k"), l2.events.filter { it.startsWith("SET") }, "only the put's SET")
+            assertEquals(0L, caches.localEntryCount("texts"), "L1 does not keep the loaded value")
             assertEquals(1, hub.published.size, "the put published its notice")
+            assertEquals("put", texts.get("k"))
             caches.close()
+        }
+
+    /** The window between instances (§3.3): the SET of A's load is handed over before the notice of B's `put` arrives. */
+    @Test
+    fun `regression - a put of another instance whose notice is late is overwritten by a load over unreadable bytes`() =
+        runTest {
+            val l2 = InMemoryL2Store()
+            l2.seed("app:texts:k", byteArrayOf(0xC3.toByte(), 0x28))
+            val hub = InMemoryBusHub()
+            val gate = Gate()
+            val a =
+                tieredCaches(LimitedL2Store(l2), hub.bus(), checkpoints = Checkpoints(beforeStore = { gate.pass() }))
+            val b = tieredCaches(LimitedL2Store(l2), hub.bus())
+            val onA = a.cache<String, String>("texts", source = { "loaded" }) { ttl = 10.minutes }
+            val onB = b.cache<String, String>("texts", source = { "source of B" }) { ttl = 10.minutes }
+
+            val loading = async { onA.get("k") }
+            gate.reached.await()
+            hub.hold = true
+            onB.put("k", "put")
+            gate.release.complete(Unit)
+
+            assertEquals("loaded", loading.await())
+            assertEquals("loaded", l2.peek("app:texts:k")!!.decodeToString(), "the known window: the load's SET wins")
+            hub.releaseHeld()
+            assertEquals(0L, a.localEntryCount("texts"), "the notice removes it from the L1 of A")
+            assertEquals("loaded", onB.get("k"), "but L2 holds it, also for the instance of the put")
+            a.close()
+            b.close()
         }
 }

@@ -67,6 +67,7 @@ public class SmartCaches internal constructor(
                 caches = { synchronized(lock) { caches.values.toList() } },
                 checkpoints = runtime.checkpoints,
                 logger = runtime.logger,
+                ticker = runtime.ticker,
             ).also(store::follow)
         }
 
@@ -185,6 +186,9 @@ public class SmartCaches internal constructor(
     /** Test probe: loads in flight in the cache [name]. */
     internal fun loadsInFlight(name: String): Int = synchronized(lock) { caches[name] }?.loadsInFlight() ?: 0
 
+    /** Test probe: keys with an open mark held in memory now in the cache [name]. */
+    internal fun openMarks(name: String): Int = synchronized(lock) { caches[name] }?.openMarks() ?: 0
+
     /** Test probe: whether a thread waits for the lock of the mark of [encodedKey] in the cache [name]. */
     internal fun hasThreadWaitingForMark(
         name: String,
@@ -235,19 +239,24 @@ public class SmartCaches internal constructor(
          * **`ByteArray` values are not copied.** Do not modify an array after you pass it to `put`, or after you get it
          * from `get`: the library hands the same array to the Valkey client and returns the same array it got from it.
          *
-         * **When Valkey does not answer** (at startup, or when an order times out or loses its connection), the instance
-         * enters outage mode and logs one warning: no operation waits for Valkey, which is probed every 5 s. Meanwhile
-         * `get` goes to the source of truth (one load per key) and keeps nothing, unless the cache sets `outageTtl`: then
-         * what it loads or `put`s stays in memory for `outageTtl`. `put`, `invalidate` and `write` end without error, and
-         * the keys they changed are deleted from Valkey when it answers again. A wrong host, port or TLS setting looks the
-         * same and starts the instance in outage mode; on a cluster, a wrong TLS setting throws instead, because a node
-         * answers.
+         * **When Valkey does not answer** (at startup, or when an order times out or loses its connection), the
+         * instance enters outage mode and logs one warning: no operation waits for Valkey, which is probed every 5 s.
+         * Meanwhile `get` goes to the source of truth (one load per key) and keeps nothing, unless the cache sets
+         * `outageTtl`: then what it loads or `put`s stays in memory for `outageTtl`. `put`, `invalidate` and `write`
+         * end without error, and the keys they changed are deleted from Valkey when it answers again. A deletion that
+         * Valkey refuses then is tried again as below. A wrong host, port or TLS setting looks the same and starts the
+         * instance in outage mode; on a cluster, a wrong TLS setting throws instead, because a node answers. With a
+         * `requestTimeout` of more than about 5 s, a wrong TLS setting may throw instead.
          *
-         * **When Valkey refuses an order** (permissions or data), only that operation fails: a load uses the source, and
-         * `put`, `invalidate` and `write` throw [SmartCacheException] after trying ([InvalidationFailedException] from a
-         * `write` whose block completed). The user needs `PING`, `INFO` (the
-         * client uses it to connect) and `GET`, `SET` and `DEL` on the keys `prefix:*`; on a cluster also
-         * `CLUSTER SLOTS`, granted on every node.
+         * **When Valkey refuses an order** (permissions or data), only that operation fails: a load uses the source,
+         * and `put`, `invalidate` and `write` throw [SmartCacheException] after trying ([InvalidationFailedException]
+         * from a `write` whose block completed). The library tries to delete that key again in the background until
+         * Valkey accepts it or `ttl` passes, and meanwhile this instance does not read it from Valkey: it asks the
+         * source and, with `outageTtl`, keeps what it loads in memory for that time. The keys are retried one at a
+         * time, in rounds that start 5 s after the previous one ends. At most 100 000 changed keys are tracked, those
+         * of an outage included: beyond that, a key is not retried and this instance can read its old value from Valkey
+         * until `ttl`. The user needs `PING`, `INFO` (the client uses it to connect) and `GET`, `SET` and `DEL` on the
+         * keys `prefix:*`; on a cluster also `CLUSTER SLOTS`, granted on every node.
          *
          * Each instance owns a Valkey client and one daemon thread, `smart-cache-timer`; [close] releases both. Neither the
          * messages nor the logs hold keys, values or passwords.
@@ -292,17 +301,20 @@ public class SmartCaches internal constructor(
          * **`ByteArray` values are not copied**, in memory or in Valkey: do not modify an array after `put` or `get`.
          *
          * **When Valkey does not answer**, as in [remote], the instance enters outage mode and works as a plain memory
-         * cache: `get` keeps what it loads for `outageTtl` (by default `localTtl`), `put` keeps its value for `outageTtl`,
-         * and what was already in memory keeps its `localTtl`. No notices are sent meanwhile, so another instance can serve
-         * an old value until it expires in its memory. When Valkey answers again the instance subscribes if it was not yet
-         * subscribed, deletes from Valkey the keys changed meanwhile, publishes their notices, empties its memory and goes
-         * back to normal. A user without `SUBSCRIBE` or without access to the channel keeps the instance in outage mode,
-         * with the warning in the log.
+         * cache: `get` keeps what it loads for `outageTtl` (by default `localTtl`), `put` keeps its value for
+         * `outageTtl`, and what was already in memory keeps its `localTtl`. No notices are sent meanwhile, so another
+         * instance can serve an old value until it expires in its memory. When Valkey answers again the instance
+         * subscribes if it was not yet subscribed, deletes from Valkey the keys changed meanwhile, publishes their
+         * notices, empties its memory and goes back to normal. A deletion that Valkey refuses then is tried again as in
+         * [remote], with the same limit; meanwhile this instance asks the source for that key and keeps what it loads
+         * for `outageTtl`. A user without `SUBSCRIBE` or without access to the channel keeps the instance in outage
+         * mode, with the warning in the log.
          *
          * **When Valkey refuses an order**, as in [remote]; the notice of a failed `put` or `invalidate` is published all
          * the same. A notice that Valkey refuses is logged and the operation succeeds; one that gets no
          * answer starts the outage mode, and its key is deleted and published again on recovery. The user needs, besides what
-         * [remote] needs, `PUBLISH` and `SUBSCRIBE` on the channel `prefix:inv`.
+         * [remote] needs, `PUBLISH`, `SUBSCRIBE` and `UNSUBSCRIBE` on the channel `prefix:inv`. `UNSUBSCRIBE` is used
+         * only on close: without it all works, but GLIDE writes one `ERROR` line per close.
          *
          * Each instance owns one Valkey client, which also receives the notices, and one daemon thread,
          * `smart-cache-timer`; [close] releases both. Neither the messages nor the logs hold keys, values or passwords.

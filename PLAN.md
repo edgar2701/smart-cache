@@ -14,7 +14,7 @@ A cache library for Kotlin and Java with a single API and three modes:
 
 Values are stored in Valkey as protobuf. Whoever uses the library writes no codec.
 
-**Out of the first version:** channel degradation, gap detection and heartbeats, configurable circuit breaker (§3.2 uses a fixed rule), compression, metrics, counters and events, distributed *lock*, preloading, other formats (JSON, Jackson), profiles, caching of absences, `invalidateAll`, per-entry TTL, weight limit, choosing the Valkey database (0 is used), configuration file, BOM and published testkit. A new idea is noted in an issue; it does not enter this plan.
+**Out of the first version:** channel degradation, gap detection and heartbeats, configurable circuit breaker (§3.2 uses a fixed rule), compression, metrics, counters and events, distributed *lock*, preloading, other formats (JSON, Jackson), profiles, caching of absences, `invalidateAll`, per-entry TTL, weight limit, choosing the Valkey database (0 is used), configuration file, BOM and published testkit. What is planned for later is in §8; any other new idea is noted in an issue and does not enter this plan.
 
 **Rate limit: the gateway sets it**, not the library (decided by the maintainer, 2026-12-21). The single load per key protects the source from simultaneous reads of the same datum in one instance. It does not protect it from many nonexistent keys: since `null` is not stored, each request reaches the source.
 
@@ -65,7 +65,7 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 - **Cache names and `prefix`:** `[A-Za-z0-9_.-]{1,64}`, ASCII only (they form the Valkey keys, the channel and the notices; a *surrogate* does not pass). A repeated name is rejected. The message does not carry the value.
 - **`ValkeyConfig`:** it is created with `ValkeyConfig.host(host)` and is immutable: each `with...` returns another instance. Default values: `port` = 6379, no user or password, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. The user is only set together with the password (`withCredentials`), so there is no "user without password"; `withPassword` afterwards changes only the password and keeps the user. `withPassword(null)` is "no password" (an undefined environment variable can be passed as is); with a user set it throws `IllegalArgumentException`. An invalid value throws `IllegalArgumentException` in the call that sets it. `toString()` does not show the password. `requestTimeout` must be > 0; above `Integer.MAX_VALUE` ms (about 24.8 days, the most GLIDE accepts) it is trimmed to that value, so that no order waits for Valkey without limit.
 - **Startup:** `remote` and `tiered` block until Valkey answers (and confirms the subscription, in `tiered`) or until it is established that it does not answer. If it does not answer, they start in outage mode (§3.2), with a `WARNING` notice in the log that says what to check (*host*, port, TLS and ACL permissions), without password or user. A wrong password, or none when the server asks for one (`NOAUTH`), throws `SmartCacheException` with only the class name of the error. How it is told apart (GLIDE 2.6.0 gives the same type of error on connect in both cases; measured with Valkey 9.2.1):
-  - *Standalone:* the client connects lazily and the first order is a `PING`. A `TimeoutException` is "does not answer"; a `RequestException`, "refuses". A wrong *host*, port or TLS look like Valkey down: they start in outage mode and the log notice says so. The client carries a `connectionTimeout` of `requestTimeout` + 1 s (by default GLIDE abandons each attempt at 2 s with `RequestException`), so a server that accepts TCP and does not answer is "does not answer" and startup waits for it up to `requestTimeout`. If the connection fails, GLIDE gives up after a few seconds with `RequestException`: that is why the `PING` and the subscription that fail this way also probe the address over TCP, as in cluster; if it does not reply, it is "does not answer". With a `requestTimeout` of more than about 5 s, something that accepts TCP and then closes or replies with something else (a proxy in front of a dead server) throws (measured: with 5 s it starts in outage mode; with 30 s it throws at 5 or 6 s).
+  - *Standalone:* the client connects lazily and the first order is a `PING`. A `TimeoutException` is "does not answer"; a `RequestException`, "refuses". A wrong *host*, port or TLS look like Valkey down: they start in outage mode and the log notice says so. The client carries a `connectionTimeout` of `requestTimeout` + 1 s, and at least 2 s (by default GLIDE abandons each attempt at 2 s with `RequestException`), so a server that accepts TCP and does not answer is "does not answer" and startup waits for it up to `requestTimeout`. If the connection fails, GLIDE gives up after a few seconds with `RequestException`: that is why the `PING` and the subscription that fail this way also probe the address over TCP, as in cluster; if it does not reply, it is "does not answer". With a `requestTimeout` of more than about 5 s, something that accepts TCP and then closes or replies with something else (a proxy in front of a dead server) throws (measured: with 5 s it starts in outage mode; with 30 s it throws at 5 or 6 s).
   - *Cluster:* before creating the client, each address `host` resolves to is probed over TCP, on `port`, with `requestTimeout` as the limit for each. If none replies, it starts in outage mode without a client, and the client is created at recovery. If some reply and the client does not connect, it throws `SmartCacheException`. That is why, in cluster, a wrong TLS throws instead of starting down, and a node that accepts TCP but takes more than 30 s to answer (starting up or saturated) also throws.
 - **Valkey permissions (ACL), measured with Valkey 9.2.1 and GLIDE 2.6.0** (the README's `ACL SETUSER` includes `UNSUBSCRIBE`, which only the closing of `tiered` uses: without it everything works, but each `close()` leaves a GLIDE `ERROR` line and takes about 0.5 s more): the user needs `PING` and `INFO` (GLIDE runs `INFO` on connect), and `GET`, `SET` and `DEL` on the keys `prefix:*`. In `tiered`, also `PUBLISH`, `SUBSCRIBE` and `UNSUBSCRIBE` on the channel `prefix:inv`. In cluster, also `CLUSTER SLOTS`, granted on each node; without it, startup throws `SmartCacheException` (measured in task 8; `ReadmeAclTest` pins it).
   - Without `INFO` or without `PING`, startup throws `SmartCacheException`. A user with only `GET`, `SET`, `DEL`, `PUBLISH`, `SUBSCRIBE` and `PING` is not enough, because it lacks `INFO`.
@@ -163,21 +163,22 @@ public class CacheOptions {                                      // immutable, j
 
 Key in Valkey: `prefix:cache:key`, without braces (here `{prefix}`, `{cache}` and `{key}` are placeholders; without braces there are no cluster *hash tags*). Channel: `prefix:inv`. UTF-8 message: `originId \n cache \n key`. The value carries no header of its own.
 
-`marks` are 256 counters per cache; each key falls into one. `drop(key)` increments its counter, removes the load in flight and deletes the L1 entry, in that order.
+A **mark** belongs to one key. Each load, and each `put` that may store in memory, opens its own when it starts and closes it when it ends, however it ends. `drop(key)` changes all the open marks of that key, removes the load in flight and deletes the L1 entry, in that order. A changed or closed mark never becomes valid again. Only keys with an open mark take memory. Each cache has 256 locks shared by its keys: checking a mark and storing are one step under the lock of the key, and sharing a lock only makes a thread wait.
 
 ```
 get(key):
   if it is in L1 → return
   a single load per key and instance; the other callers wait for the same result:
-    mark = marks[key]
+    mark = open a mark of key
     read L2 → if there is a readable value: storeInL1(mark) and return
     value = source(key) with loadTimeout;  null → return null
-    if marks[key] changed → return value without storing
-    SET in L2 with NX (without NX if what was there was unreadable)
-    if NX found another value → return value without storing in L1
+    if the mark changed → return value without storing
+    SET in L2 with NX (without NX if what was there was unreadable), unless the key has an uncompleted write or the mark changed before sending it
+      (without NX, also unless a change of the key by this instance is not over yet)
+    if it was not sent or NX found another value → return value without storing in L1
     storeInL1(mark) and return value
 
-storeInL1(mark): if marks[key] changed, do not store; store; if it changed meanwhile, delete
+storeInL1(mark): if the mark changed, do not store; store; if it changed meanwhile, delete
 
 put(key, value):    drop(key); SET in L2; always: drop(key) and publish notice
 invalidate(key):    drop(key); DEL in L2; always: drop(key) and publish notice
@@ -185,7 +186,7 @@ write(key, block):  run block; always, even if it fails or is cancelled: invalid
 notice received:    if originId is one's own, ignore; if not, drop(key)
 ```
 
-- `local`: without L2 or notices; `put` stores directly in L1. Since `put` writes to L1, checking the mark and storing in L1 (`storeInL1`) is a single step under the lock of that mark, like `drop` and `put`: the second check of `storeInL1` would delete the value of a concurrent `put`.
+- `local`: without L2 or notices; `put` stores directly in L1. Since `put` writes to L1, checking the mark and storing in L1 (`storeInL1`) is a single step under the lock of the key, like `drop` and `put`: the second check of `storeInL1` would delete the value of a concurrent `put`.
 - `remote`: without L1 or notices; the single load per key is kept.
 - `put` in `tiered` does not write to L1: the next read brings the value from L2. It prevents two simultaneous `put`s from leaving the loser in L1.
 - The load runs in its own *scope*: cancelling a waiter does not cancel it.
@@ -196,11 +197,11 @@ notice received:    if originId is one's own, ignore; if not, drop(key)
 | Failure | Result |
 |---|---|
 | Valkey does not answer in any operation | Outage mode (§3.2). The operation ends without error |
-| Valkey refuses the order (permissions or data: GLIDE's `RequestException` in *standalone*, or in cluster with some seed that replies over TCP) | It is not outage mode; it is logged with the class name. In a load, the source is used and L1 does not store the value if L2 does not have it; in `put`, `invalidate` and `write`, `SmartCacheException` after trying, and in `tiered` the notice is published anyway; except GLIDE's refusal because of its request limit, which was never sent and is treated as a lack of answer (§3.2). In `write` and `writeAll`, if the block ended well, it is `InvalidationFailedException`: the source is already written; if the block failed or was cancelled, its error arrives, with the `SmartCacheException` as *suppressed*. `local` does not throw it |
-| The notice cannot be published | Notice in the log; the operation ends well |
+| Valkey refuses the order (permissions or data: GLIDE's `RequestException` in *standalone*, or in cluster if a seed replies or, for a read, its slot answers, §3.2) | It is not outage mode; the line of the refused reads and stores of the loads is written at most once per minute for each cache, operation and class name, with the number omitted since the last one. In a load, the source is used and L1 does not store the value if L2 does not have it; in `put`, `invalidate` and `write`, `SmartCacheException` after trying, and in `tiered` the notice is published anyway, and the key is left undeleted and its deletion is retried (§3.2); except GLIDE's refusal because of its request limit, which was never sent and is treated as a lack of answer (§3.2). In `write` and `writeAll`, if the block ended well, it is `InvalidationFailedException`: the source is already written; if the block failed or was cancelled, its error arrives, with the `SmartCacheException` as *suppressed*. `local` does not throw it |
+| The notice cannot be published | Valkey refuses it: notice in the log, the operation ends well. No answer: outage mode, the operation ends well and its key is left pending (§3.2) |
 | The value cannot be encoded | After a load: it is returned without storing it, with a notice in the log. In `put`: `SmartCacheException` |
 | Unreadable bytes in L2 | Treated as absent and overwritten |
-| The source throws or `loadTimeout` expires (only the call to the source counts) | The exception (`LoadTimeoutException` if it expired) reaches all waiters. If it throws, nothing is stored. If it expires just when the source answers, the load may already have passed the mark check and send its `SET NX` to L2 (without `NX` if the bytes were unreadable) with the value just read, and L1 may store it or not depending on who wins the tie. In both cases it is the value just read from the source: it leaves no stale data |
+| The source throws or `loadTimeout` expires (only the call to the source counts) | The exception (`LoadTimeoutException` if it expired) reaches all waiters. An expired load ends only its own mark: a newer load or a `put` of the key is not affected. If it throws, nothing is stored. If it expires just when the source answers, the load may already have passed the mark check and send its `SET NX` to L2 (without `NX` if the bytes were unreadable) with the value just read, and L1 may store it or not depending on who wins the tie. In both cases it is the value just read from the source: it leaves no stale data |
 | The source throws a `CancellationException` that does not come from `close()` or from `loadTimeout`, also if the source cancels its own load | It reaches all waiters as one same `SmartCacheException`, with the original as cause; nothing is stored. If a waiter is cancelled, it receives its own `CancellationException`, unwrapped, and the load goes on |
 
 Log with `System.Logger` (no dependencies). It never includes keys, values or passwords.
@@ -211,17 +212,17 @@ In `tiered`, a Valkey outage leaves each instance working as a simple L1 cache, 
 
 **Entry.** The first connection error or `requestTimeout` in a read, a write or a notice puts the instance in outage mode, also at startup (§2). From then on no operation waits for Valkey; the connection is probed every 5 s in the background (`PING` and, in `tiered`, the subscription if missing). A single rule, without thresholds to configure: the cost is that an isolated failure also activates the mode for a few seconds. A `WARNING` notice in the log on entering and an `INFO` on leaving. If the probe fails for another cause (Valkey refuses the `PING` or the subscription, the cluster client does not connect although a seed replies, or an unexpected exception), a `WARNING` with the class name is logged, once per class and per outage, and probing goes on: it may be permanent, for example a changed password or permission. The probe survives any failure; only `close()` stops it.
 
-The error is classified by its type in GLIDE, never by its message. `TimeoutException`, `ConnectionException`, `ClosingException` and `CircuitBreakerException` are "does not answer". `RequestException` is "refuses the order" (§3.1), except the refusal because of the request limit (below). In cluster, with the cluster stopped, GLIDE gives `RequestException` ("connection in recovery") instantly (measured). That is why a `RequestException` in cluster runs the TCP probe of the seeds of §2, only one at a time: orders that fail together wait for the same probe. If no seed replies, it is outage mode; if one replies, it is a failure of that order. A `put`, `invalidate` or `write` whose order gets no answer is left pending: it may or may not have been applied.
+The error is classified by its type in GLIDE, never by its message. `TimeoutException`, `ConnectionException`, `ClosingException` and `CircuitBreakerException` are "does not answer". `RequestException` is "refuses the order" (§3.1), except the refusal because of the request limit (below). In cluster, with the cluster stopped, GLIDE gives `RequestException` ("connection in recovery") instantly (measured). A cluster in `CLUSTERDOWN` gives it too, after about 4 s, if `requestTimeout` is about that long or longer (§5.1). That is why a `RequestException` in cluster is checked: first the TCP probe of the seeds of §2, only one at a time (orders that fail together wait for the same one). If a seed replies, it is a failure of that order. If none replies, it is outage mode, and the key of a change is left pending; except for a read, which may have been refused by a cluster that works without the configured node. The client, which knows the nodes it discovered, then sends a `GET` of an auxiliary key in the same slot: if it is answered, it is a failure of that read; if it fails or is not answered within `requestTimeout`, it is outage mode. Only a read is asked about, because only another read proves that it was refused: the cluster may serve reads and not writes, or the slot may come back before the answer. The auxiliary key starts with the key of the read, so the permissions on the prefix cover it; a key with braces that do not form a hash tag has none, and a user who cannot read the keys is refused that `GET` too: both are outage mode. Each read sends its own, without a turn of the limiter. The client is only created if a seed replies (§2). A `put`, `invalidate` or `write` whose order gets no answer is left pending: it may or may not have been applied.
 
-**Limit of requests in flight** (`RequestLimiter`, internal). Above its limit, GLIDE refuses an order without sending it, with the same `RequestException` type as a refusal by Valkey. So as not to get there, an instance has at most 500 uncompleted requests; the others wait in a queue and are handed to GLIDE in their order (which is not the order in which Valkey applies them, §5.1), and whoever completes one sends the next, without depending on the coroutine that asked for it having a thread. The turn lasts until GLIDE completes the request. A read, write or notice without an answer notifies the outage mode before releasing its turn, and what was waiting looks at it again: it is not sent and does not wait for another expiry. The probe every 5 s and the recovery take no turn and do not wait in the queue; a `DEL` of the recovery does wait for the uncompleted write of its key (below). If GLIDE still refused an order, it is recognized by the point of GLIDE that throws the exception (not by its message) and counts as not sent, not as refused: a deletion is left pending. With Valkey healthy but slow, the wait for a turn grows with the queue; neither `requestTimeout` nor `loadTimeout` counts it.
+**Limit of requests in flight** (`RequestLimiter`, internal). Above its limit, GLIDE refuses an order without sending it, with the same `RequestException` type as a refusal by Valkey. So as not to get there, an instance has at most 500 uncompleted requests; the others wait in a queue and are handed to GLIDE in their order (which is not the order in which Valkey applies them, §5.1), and whoever completes one sends the next, without depending on the coroutine that asked for it having a thread. The turn lasts until GLIDE completes the request. A read, write or notice without an answer, also one of the recovery or of a retry, notifies the outage mode before releasing its turn, and what was waiting looks at it again: it is not sent and does not wait for another expiry. The probe every 5 s, the recovery and the retries of undeleted keys take no turn and do not wait in the queue; a `DEL` of the recovery does wait for the uncompleted write of its key (below). If GLIDE still refused an order, it is recognized by the point of GLIDE that throws the exception (not by its message) and counts as not sent, not as refused: a deletion is left pending. With Valkey healthy but slow, the wait for a turn grows with the queue; neither `requestTimeout` nor `loadTimeout` counts it.
 
-**A single uncompleted write per key.** Since GLIDE does not keep order (§5.1), it is not handed a `SET` or `DEL` of a Valkey key while another one for the same key is still uncompleted, those of the recovery included. The one that waits takes no turn and does not delay other keys, does not depend on the caller's thread and counts for `close()`; on leaving the wait it looks at the outage mode again, and in it it is not sent: the key is left pending. The `SET NX` of a load does not wait (§3.3 already covers its window). The cost: writes of one same key go one at a time, each a round trip, and if they are sustained faster than one per trip the wait grows without limit; the other keys do not wait. Measured with Valkey healthy and local: 20 000 `invalidate` of one key at once take between 11.3 and 12.6 s (between 0.7 and 1.3 s without the holding).
+**A single uncompleted write per key.** Since GLIDE does not keep order (§5.1), it is not handed a `SET` or `DEL` of a Valkey key while another one for the same key is still uncompleted, those of the recovery included. The one that waits takes no turn and does not delay other keys, does not depend on the caller's thread and counts for `close()`; on leaving the wait it looks at the outage mode again, and in it it is not sent: the key is left pending. The `SET` of a load, with or without `NX`, takes the key too, so a change of this instance that arrives meanwhile is applied after it. But it does not wait for the key: if there is an uncompleted write of it, the `SET` is not sent, and neither is it if the mark changed by the time its turn comes or, over unreadable bytes (without `NX`), if a change of the key by this instance is not over yet. In all these cases the `get` returns the loaded value and stores it nowhere; it is not a failure, and it is not logged. The cost: writes of one same key go one at a time, each a round trip, and if they are sustained faster than one per trip the wait grows without limit; the other keys do not wait. Measured with Valkey healthy and local: 20 000 `invalidate` of one key at once take between 11.3 and 12.6 s (between 0.7 and 1.3 s without the holding).
 
-**An order given is not cancelled.** From the moment `put`, `invalidate` or `write` request their `DEL`, `SET` or notice, it is sent even if the caller is cancelled (`withTimeout`, `cancel` of a Java future). In the Java facade, cancelling the future of `put` or `invalidate`, also before the operation has started, does not stop it: it runs on a library thread. In `put` and `invalidate`, the caller receives its `CancellationException` at once; what follows (deleting from memory, notifying, noting the key as pending if there is no answer) happens when the order ends. An order that fails when whoever asked for it no longer waits is logged with a `WARNING` with the class names. A `put` whose `SET` gets no answer, cancelled or not, only leaves its value in L1 if nobody changed the mark of its key meanwhile; since each mark groups several keys (256 per cache), a change of another key of the same group also prevents it. A notice that does not go out because the instance enters outage mode leaves its key pending, without a log line per key.
+**An order given is not cancelled.** From the moment `put`, `invalidate` or `write` request their `DEL`, `SET` or notice, it is sent even if the caller is cancelled (`withTimeout`, `cancel` of a Java future). In the Java facade, cancelling the future of `put` or `invalidate`, also before the operation has started, does not stop it: it runs on a library thread. In `put` and `invalidate`, the caller receives its `CancellationException` at once; what follows (deleting from memory, notifying, noting the key as pending if there is no answer) happens when the order ends. An order that fails when whoever asked for it no longer waits is logged with a `WARNING` with the class names. A `put` whose `SET` gets no answer, cancelled or not, only leaves its value in L1 if nobody else changed its key meanwhile. Storing the value of a `put` in L1, in this case or during an outage, is also a change of the key: a load that started during the `put` does not store over it. A notice that does not go out because the instance enters outage mode leaves its key pending, without a log line per key.
 
 **`close()` in `tiered`.** Before closing the client it removes the subscription (`unsubscribeLazy`, without a turn in the limiter) and, if not in outage mode, waits at most 0.5 s for GLIDE to say it is no longer subscribed. Without that, GLIDE 2.6.0 tries to resubscribe with the client already destroyed and writes an `ERROR` to standard output on each close. It does not use the blocking `unsubscribe`: without the `UNSUBSCRIBE` permission it would write one line per retry. If the deadline runs out without confirmation, a `DEBUG` line is left.
 
-**`close()`.** Before closing the client it waits, at most 5 s and blocking the thread, for what was already requested to reach Valkey. It is not always enough, not even with Valkey healthy: the waiting writes of a heavily written key go one at a time and may not all go out. Those that do not go out end without error. It counts all the keys of a `write` from the moment it starts invalidating: their `DEL`s are all requested at once, without waiting for the answer of one to request the next. If it is not enough, or pending keys from an outage remain, it logs a single `WARNING` with the number of keys (without them; it counts keys and not orders, so it can be much smaller than what was not sent): Valkey may keep their old values up to `ttl`. A change that arrives afterwards (the block of a `write` that ends after `close()`) is not sent and is logged once, if `close()` had not already logged it. A notice to the other instances that cannot be published after `close()` is also logged, once, if `close()` had not already logged it. The exception is an `invalidate` or `put` of the Java facade whose future was cancelled and that had not started when `close()` was called: it sends and logs nothing. Closing does not activate outage mode.
+**`close()`.** Before closing the client it waits, at most 5 s and blocking the thread, for what was already requested to reach Valkey. It is not always enough, not even with Valkey healthy: the waiting writes of a heavily written key go one at a time and may not all go out. Those that do not go out end without error. It counts all the keys of a `write` from the moment it starts invalidating: their `DEL`s are all requested at once, without waiting for the answer of one to request the next. If it is not enough, or pending or undeleted keys remain, it logs a single `WARNING` with the number of keys (without them; it counts keys and not orders, so it can be much smaller than what was not sent): Valkey may keep their old values up to `ttl`. A change that arrives afterwards (the block of a `write` that ends after `close()`) is not sent and is logged once, if `close()` had not already logged it. A notice to the other instances that cannot be published after `close()` is also logged, once, if `close()` had not already logged it. The exception is an `invalidate` or `put` of the Java facade whose future was cancelled and that had not started when `close()` was called: it sends and logs nothing. Closing does not activate outage mode.
 
 | Operation | `tiered` | `remote` |
 |---|---|---|
@@ -229,35 +230,40 @@ The error is classified by its type in GLIDE, never by its message. `TimeoutExce
 | `put` | Stores in L1 with `outageTtl` and notes the key as pending | Notes the key as pending; stores in memory only if `outageTtl` was set |
 | `invalidate`, and `write` after writing to the source | Deletes from L1 and notes the key as pending | Deletes from memory, if there is one, and notes the key as pending |
 
-What was already in L1 keeps its `localTtl`. While the outage lasts there are no notices: another instance may serve the previous value until it expires in its memory. In `remote`, the memory only exists if `outageTtl` was set and is only read during the outage.
+What was already in L1 keeps its `localTtl`. While the outage lasts there are no notices: another instance may serve the previous value until it expires in its memory. In `remote`, the memory only exists if `outageTtl` was set and is only read during the outage, or for an undeleted key (below).
 
 **Recovery**, in this order:
 
-1. Delete the pending keys from L2 and publish their notices. They are deleted, not rewritten: another instance may have changed the datum afterwards, and the next read brings the good value from the source.
-2. Increment all the `marks`, each under the lock of its mark, and then empty the memory, so that a load started during the outage stores nothing.
-3. Return to normal mode, only if no new pending keys have come in; if there are any, repeat from 1. Checking that none remain and changing mode is a single operation under the same lock used by whoever notes them. If something fails, it stays in outage mode and the pending ones are kept.
+1. Take the pending keys, delete them from L2 and publish their notices, several keys at a time (at most 50). They are deleted, not rewritten: another instance may have changed the datum afterwards, and the next read brings the good value from the source.
+2. Change all the open marks, each under the lock of its key, and then empty the memory, so that a load started during the outage stores nothing.
+3. Return to normal mode, without repeating step 1. The keys that came in meanwhile become *leftover*: they are deleted in the background, starting at once and also several at a time (below). Taking those keys and changing mode is a single operation under the same lock used by whoever notes them, so none is lost. If something fails, it stays in outage mode and the pending ones are kept. Right after returning to normal mode, the memory is emptied again, once the stores under way are over: a load that stored between step 2 and the return left a value that L2 does not have. A `put` of a new outage that begins during that second emptying may lose its memory entry; its key stays pending. And a load of the outage stores in memory only if, in the same step as its mark check, the instance is still in outage mode or the key is undeleted.
 
-If the instance started down, in `tiered` it subscribes at recovery, after the `PING` and before step 1. If the subscription fails, it stays down. In a cluster started down, the client is created at recovery, when a seed replies. In step 1, if Valkey does not answer, it stops and the remaining keys go back to pending. If it refuses the `DEL` or the notice of a key (permissions), it is logged and that key is taken as finished: in normal mode it would fail the same way.
+If the instance started down, in `tiered` it subscribes at recovery, after the `PING` and before step 1. If the subscription fails, it stays down. In a cluster started down, the client is created at recovery, when a seed replies. In step 1, if Valkey does not answer, it stops and the remaining keys go back to pending. If it refuses the notice of a key, it is logged and nothing else: `localTtl` bounds it. If it refuses the `DEL`, the key is left undeleted and the recovery goes on.
+
+**Leftover keys.** Those that changed during the recovery itself, after its step 1 took the pending ones. A single pass and not one until none is left, because under sustained writes there is always one left and the recovery would not finish. After the return, the new changes go straight to Valkey, so the leftover keys only decrease. Until its `DEL` succeeds, a leftover key is treated as an undeleted one: a `get` of it in this instance neither reads nor writes L2, a `DEL` or `SET` of it by this instance that succeeds takes it out, and it counts for the limit and for the warning of `close()`. When its `DEL` succeeds, the key is deleted from the memory of the instance and its notice is published. If Valkey refuses its `DEL`, it becomes undeleted, with its log line and its retries. If Valkey does not answer, the instance enters outage mode again and the leftover keys are pending again. They write no log line of their own, except that a notice that Valkey refuses is logged, as in the recovery.
+
+**Undeleted keys.** A key becomes undeleted in two cases: the recovery gets its `DEL` refused, or a change of this instance in normal mode gets its `DEL` (of `invalidate` or `write`) or its `SET` (of `put`) refused. Valkey may refuse for a while (`READONLY` or `NOREPLICAS` in a failover) or always (permissions), so the instance does not stay down for it: a refused change in normal mode is not outage mode, its memory is not emptied, and the caller still gets its exception (§3.1). The instance retries those keys in the background, one at a time, in rounds that start 5 s after the previous one ends (the first, 5 s after the key is refused or the instance returns to normal mode, earlier if a round was already due, later if one is still running). In cluster, while the configured node is down a refused `DEL` or `SET` cannot be told from an outage: the instance stays in outage mode until that node is back or the change is accepted. When a retry succeeds, the key is deleted from the memory of the instance and its notice is published. Meanwhile a `get` of that key in this instance neither reads nor writes L2: it behaves as in outage mode, for that key only. A key stops being undeleted when a retry succeeds, when another `DEL` or `SET` of it by this instance succeeds, or when the `ttl` of its cache has passed since a recovery or a change last got refused for it (a refused retry does not count): the old value has expired by then. That expiry is checked at the start of each round of retries, so a key may leave up to a round later, and no retry is started after it. If the instance enters outage mode, the undeleted keys are pending again. A retry may delete a newer value stored by a `put`: only an entry is lost, and the next read asks the source. In the log: one `WARNING` when the retries start with no key undeleted before, with the number of keys and the class name, not one per key; one `INFO` when a retry, or a successful `DEL` or `SET` of this instance, takes out the last one (not when they expire, and not during an outage); one `WARNING` each time some expire, with their number.
 
 **A single primary down in cluster** (measured with GLIDE 2.6.0, three primaries without replicas):
-- Orders to the keys of that primary expire (`TimeoutException`), so the whole instance enters outage mode. After a few seconds the cluster goes to `CLUSTERDOWN` and those of all primaries expire.
+- Orders to the keys of that primary expire (`TimeoutException`), so the whole instance enters outage mode. After a few seconds the cluster goes to `CLUSTERDOWN` and those of all primaries expire. This is with the `requestTimeout` of 1 s; with a longer one they may end in `RequestException` (§5.1).
 - Reads go to memory and to the source. `put`, `invalidate` and `write` end without error and their keys are left pending.
 - The `PING` of the probe keeps answering, so the recovery tries every 5 s. While there are pending keys of that primary, their `DEL` expires and the instance stays down; without pending ones, it returns to normal mode and enters again with the next order that expires: one notice on entering and another on leaving each time.
 - When the primary comes back, the recovery deletes the pending ones. The stale data window is that of any outage (§3.3).
-- If instead of expiring an order gave `RequestException` with the seeds replying, it would be a failure of that order. The caller receives `SmartCacheException`, the key is not left pending (in `tiered` the notice is published anyway) and L2 may keep the old value up to `ttl` (and another instance serve it up to `ttl` + `localTtl`). Tests with doubles cover it; with a real Valkey it was not observed.
+- If an order ends in `RequestException` and the configured node is the one that is down, it is outage mode (above). If the configured node replies over TCP, it is a failure of that order: the caller receives `SmartCacheException`, and the key is left undeleted and its `DEL` is retried (in `tiered` the notice is published anyway). Reproduced with a real Valkey and a `requestTimeout` of 5 s.
 
-**Limits of the pending keys.** They live in memory, up to 100 000 per instance. If the instance restarts during the outage, or goes over that number (a notice in the log), L2 may keep the old value up to `ttl`.
+**Limits of the pending keys.** They live in memory, up to 100 000 per instance, counting the undeleted ones. If the instance restarts before they are deleted, or goes over that number (a notice in the log), L2 may keep the old value up to `ttl`.
 
-**The recovery may not finish under sustained writes.** The pending ones are deleted one by one (`DEL` and notice) and, while new ones come in, step 1 is repeated. Measured in `tiered`, with a target of 1 000 invalidations per second: the instance was still down 40 s after Valkey came back, with L1 emptying on each round, and it recovered within the 8 s after the writes stopped. It was not measured in `remote` or with other rates. In 0.1.0 it is left this way.
+**The recovery under sustained writes.** Its length depends on the keys that are pending when its pass starts, up to one probe interval after Valkey comes back, not on the writes that go on arriving afterwards. Up to 0.1.0 it repeated step 1 until no key was left, one key at a time: measured with 10 s of outage, `tiered` did not return in 40 s with 1 000 changes per second, nor `remote` with 3 000.
 
 ### 3.3 What is guaranteed
 
-- **Stale data can be read**, and it is always bounded: up to `localTtl` if a notice is lost, and up to `ttl` + `localTtl` if a load coincides with an `invalidate` (above all from another instance) and writes the previous value to L2 again.
+- **Stale data can be read**, and it is always bounded: up to `localTtl` if a notice is lost, and up to `ttl` + `localTtl` if a load coincides with a change made by **another instance** and writes the previous value to L2 again (with one of the same instance it cannot: §3.2).
 - With Valkey down, another instance may serve the previous value until it expires in its memory (`localTtl` or `outageTtl`).
-- After a change made with Valkey down, L2 keeps the old value until the instance that made the change recovers (about 5 s after Valkey comes back), or up to `ttl` if that instance restarted before.
+- After a change made with Valkey down, L2 keeps the old value until the instance that made the change recovers (about 5 s after Valkey comes back, and more with a long `requestTimeout`), or up to `ttl` if that instance restarted before. If the change was made during the recovery itself, L2 may keep it a little longer, until the instance deletes the leftover keys in the background (§3.2): other instances may serve the old value meanwhile, the one that made the change does not.
+- If Valkey refuses a deletion or a `put` of a change, during the recovery or in normal mode, L2 keeps the old value until it accepts a retry of that deletion, or up to `ttl` (also if the instance restarts before), and other instances may serve it meanwhile (up to `ttl` + `localTtl`). The instance that made the change does not serve it: it asks the source for that key (§3.2).
 - The loss of notices is real: on a GLIDE reconnection about 3 s without deliveries were measured.
 - A change made **without going through `write` or `invalidate`** (another application, or the external API itself) is not detected: it is seen when the TTL expires, at most `ttl` + `localTtl`. With external APIs, `ttl` is the delay the service accepts.
-- **A `put` can be lost** if there were unreadable bytes in L2: the load that found them does `SET` without `NX` and, if its `SET` arrives after that of the `put` (from another instance, or from the same one if the load had already checked its mark), L2 stores the value the load read from the source instead of that of the `put`, up to `ttl`. In `tiered`, that load does not leave it in L1 (if it belongs to the instance of the `put`, its mark changed; if it belongs to another, the notice of the `put` deletes it, unless it is lost), but any instance, also that of the load and that of the `put`, can read it afterwards from L2 and serve it from L1: in total, up to `ttl` + `localTtl`. Regression tests in `remote` and `tiered` pin it.
+- **A `put` can be lost** if there were unreadable bytes in L2: the load that found them does `SET` without `NX` and, if its `SET` arrives after that of the `put` from another instance (in `tiered`, if its notice has not arrived yet), L2 stores the value the load read from the source instead of that of the `put`, up to `ttl`. In `tiered`, that load does not leave it in L1 (the notice of the `put` deletes it, unless it is lost), but any instance, including that of the `put` and that of the load, can read it afterwards from L2 and serve it from L1: in total, up to `ttl` + `localTtl`. Regression tests in `remote` and `tiered` pin it.
 - If `invalidate` is used directly, it must be called **after** committing the change to the source.
 - If the datum does not tolerate these windows, this library is not the right one for it.
 
@@ -266,7 +272,7 @@ If the instance started down, in `tiered` it subscribes at recovery, after the `
 Besides the windows of §3.3, these come from the previous plan and are still in force:
 
 - **Valkey security:** values are stored in the clear, and whoever can write to the keys or the channel of this `prefix` can forge data or notices. It is limited with TLS and permissions (ACL) per service, at the charge of whoever operates Valkey.
-- **Primary server failover in Valkey:** the last deletion may be lost, and the old value reappears up to `ttl`.
+- **Primary server failover in Valkey:** the last deletion may be lost, and the old value reappears up to `ttl`, and in `tiered` up to `ttl` + `localTtl`.
 - **Values with lone UTF-16 characters:** protobuf stores them as `?`. It only affects values: keys with a lone *surrogate* are rejected (§2).
 - **No external review of the code:** there is a single maintainer.
 
@@ -328,10 +334,22 @@ Nominal size: S = 0.5 person-days, M = 1, L = 2.5.
 | 9.1 | GLIDE limit of requests in flight | 9 | M |
 | 9.2 | Fixes before publishing 0.1.0 | 9.1 | M |
 | 9.3 | Repository documentation in English | 9.2 | M |
+| 10.1 | Deletion refused during the recovery | 9.3 | M |
+| 10.2 | Old value after `write` in the same instance | 10.1 | M |
+| 10.3 | Marks per key | 10.2 | M |
+| 10.4 | Refusals in cluster with the configured host down | 10.3 | M |
+| 10.4.1 | Deletions lost in cluster when another node is down | 10.4 | M |
+| 10.5 | Minor fixes of the code | 10.4.1 | M |
+| 10.6 | Tests and external project | 10.5 | S |
+| 10.7 | Documentation | 10.6 | S |
+| 11 | Recovery under sustained writes | 10.7 | M |
+| 10.8 | Publication of 0.1.1 | 11 | S |
 
 They are run in order, one at a time. The detail and criteria of each are in §7.
 
 Nominal total: 16 person-days (the sum of the table, tasks 1 to 9.3). With the factor 1.7 of the previous plan, about 27; that plan calculated 72 and 122. The estimate is not checked against tasks already done.
+
+Tasks 10.1 to 10.8 and task 11 are version 0.1.1 (§7, task 10): 8.5 person-days more, not included in that total.
 
 **Short path:** after task 2 there is already a usable in-memory cache; after 6, the three complete modes.
 
@@ -348,6 +366,7 @@ GLIDE 2.6.0 against Valkey 9.2.1, measured on 2026-11-28:
 - GLIDE 2.6.0 does not keep the order of calls, not even of those made one after another from one thread (measured on 2026-12-23, Valkey 9.2.1): of 50 000 `SET` and `DEL` pairs of one key requested without waiting, 729 keys remained.
 - Loading the `BaseClient` class loads the native library: `local` mode must not touch it, and it cannot be simulated with mockk.
 - *Polling* and *callback* are not mixed: *callback* is used here, which must be brief and may run in parallel.
+- Measured on 2026-12-26, GLIDE 2.6.0, Valkey 9.2.1, cluster of three primaries without replicas, `requestTimeout` of 1 s. With the configured node stopped, or another one, `ping()` and `ping(RANDOM)` answer in 0 to 19 ms, just after stopping and also in `CLUSTERDOWN`, which appeared between 20 and 25 s later. The orders to the keys of the stopped node expire; in `CLUSTERDOWN`, all of them do. With a `requestTimeout` of 5 s they do not expire: those of the stopped node end in `ClosingException` (about 1.3 s) and later in `RequestException` (about 2.6 s), and in `CLUSTERDOWN` all of them in `RequestException` (about 3.9 s), while `ping()` still answers. A `GET` of another key of the same slot ends like the orders of that slot. With the slots moved off the configured node before stopping it, the cluster stays `ok`, its orders work, and a `WRONGTYPE` gives `RequestException`. With all the nodes stopped, both `PING`s and every order fail with `RequestException` in at most 10 ms. Docker keeps accepting TCP on the published port of a stopped node, so a test needs a configured address that really refuses.
 
 **Prototype (2026-12-21, outside the repository):** the algorithm of §3 and the types of §2.1 worked in the three modes with in-memory L2 and bus. In 3 000 rounds that forced the race between load and `invalidate`, L1 was never left with an old value that was not also in L2; L2 kept the old value in 199. It is the second window of §3.3. It does not cover outage mode, real GLIDE, expiry times or `loadTimeout`.
 
@@ -522,9 +541,9 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 - `originId` is a UUID per `SmartCaches`. A single channel for all its caches.
 - *Callback* is used, never *polling*. Check in GLIDE 2.6.0 whether one same client can subscribe and send commands; if not, two clients. Done: with RESP3 a single client does both things (`GlideInvalidationBusTest` proves it, standalone and in cluster), and `tiered` uses one per instance.
 - `tiered` does not finish starting until it has the subscription active.
-- The notice is sent after writing or deleting in L2. A failure to notify is logged and does not make the operation fail.
+- The notice is sent after writing or deleting in L2. A refused notice is logged and does not make the operation fail; one without an answer enters outage mode (§3.1).
 - L1 stores with `localTtl`.
-- With unreadable bytes in L2, a load does `SET` without `NX` and may overwrite a `put`. It happens with a `put` from another instance B (the marks are not shared and in `remote` there are no notices) and also with one from the same instance: the `put` increments the mark before its `SET`, but a load that already checked its mark and has not yet sent its `SET` (between the check and the send) overwrites it after the `put`. A regression test with a checkpoint before the `SET` of the load pins it, in `remote` and in `tiered` (in `tiered`, L1 does not store that value because the mark changed). GLIDE 2.6.0 accepts `SET … IFEQ` with its typed API (`conditionalSetOnlyIfEqualTo`), but it requires Valkey ≥ 8.1 and is not adopted. Decided by Edgar: the window is accepted and §3.3 bounds it.
+- With unreadable bytes in L2, a load does `SET` without `NX` and may overwrite a `put`. It happens with a `put` from another instance B (the marks are not shared and in `remote` there are no notices) and also with one from the same instance: the `put` increments the mark before its `SET`, but a load that already checked its mark and has not yet sent its `SET` (between the check and the send) overwrites it after the `put`. A regression test with a checkpoint before the `SET` of the load pins it, in `remote` and in `tiered` (in `tiered`, L1 does not store that value because the mark changed). GLIDE 2.6.0 accepts `SET … IFEQ` with its typed API (`conditionalSetOnlyIfEqualTo`), but it requires Valkey ≥ 8.1 and is not adopted. Decided by Edgar: the window is accepted and §3.3 bounds it. Task 10.2 closed the case of the same instance; the one between instances stays.
 - `loadTimeout` measures only the source. Before and after it, a load is bounded only by GLIDE's `requestTimeout`. The `GET` to L2 in `tiered` must keep that limit: no call to L2 without a limit, and `requestTimeout` is not replaced.
 - In `SmartCaches.remote`, if building `SmartCaches` or its *runtime* fails after `connect` succeeds, the client is not closed. Close the store on that path when touching that constructor. Done, in `remote` and in `tiered`.
 
@@ -680,10 +699,7 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 - Done: the limit is described in §3.2. Measured with Valkey hung and `requestTimeout` of 1 s, standalone and in cluster: 2 000 reads, a `write` among them or 6 000 `invalidate` end in a little more than 1 s, with a single log line on entering outage mode.
 
 - **Pending, unresolved:** in the first run of `valkeyTest` of this task, the cluster of `ReadmeAclTest` did not become healthy in 90 s (node on port 38133); the next one passed. The other ports and the node logs were not saved. Two ports 10 000 apart (one is the bus port of the other) reproduce the symptom, and the test helper no longer chooses them, but it is a demonstrated possible cause, not the proven cause of that failure. 60 startups with random ports did not repeat it. If it reappears, the test message brings the ports and the node logs.
-- **Open minor findings:**
-  - Possible improvement after 0.1.0, without API change: a `DEL` that waits shares the send of another `DEL` of the same key that is already waiting.
-  - The waiting queue has no size limit.
-  - The mark of a load is not read again after waiting for a turn, and its `SET NX` is not held per key (§3.3 covers it).
+- **Open minor findings:** they are in task 10. The mark of a load that is not read again after waiting for a turn is fixed in 10.2.
 
 **Tests**
 - `valkeyTest`, in `remote` and `tiered`, with Valkey healthy: an order cancelled while waiting for a turn reaches Valkey, and `close()` sends those in the queue; with Valkey hung, `close()` ends and warns once.
@@ -733,24 +749,9 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 
 **Last fix:** the *standalone* startup with Valkey hung and `requestTimeout` of 2 s or more threw at 2 s instead of starting in outage mode; fixed with the client's `connectionTimeout` (§2). From there on, only a Critical or a data loss stops 0.1.0.
 
-**Left for after 0.1.0** (0.1.1, not fixed):
-
-- A `SUBSCRIBE` in progress at close may leave GLIDE's `ERROR` line.
-- `release/consumer-check` runs without dependency verification.
-- The KDoc of `write` does not warn about nested `write`.
-- `TwoInstancesExample` may pass without testing the notices if the user lacks `SET`.
-- The KDoc that says that a wrong TLS starts in outage mode does not hold with long deadlines.
-- The TCP check may lengthen the *standalone* startup.
-- The KDoc of `tiered` does not mention `UNSUBSCRIBE`.
-- The two tests of `BlockingCaller` require a single failure instead of all.
-- `assertFailsTheCheck` accepts any `IllegalStateException` that is not a cancellation.
+**Left for after 0.1.0:** it is in task 10.
 
 **Done when** the commands of `CLAUDE.md` and the external project (`release/consumer-check/run.sh`) pass, and the README covers points 5 to 10.
-
-Added after the last review, also for after 0.1.0:
-
-- With `requestTimeout` below 1 s, the *standalone* connection deadline is below GLIDE's 2 s; it should not go under 2 000 ms. With long deadlines, a reconnection may take longer and lengthen outage mode (§3.3 speaks of about 5 s).
-- `CHANGELOG.md` does not list in *Known issues* the `ERROR` line of a `SUBSCRIBE` in progress at close.
 
 ### Task 9.3: Repository documentation in English
 
@@ -761,3 +762,272 @@ Added after the last review, also for after 0.1.0:
 **Files** (list obtained by automatic search; it must be reviewed): `PLAN.md`, `CLAUDE.md`, `.claude/agents/cache-consistency-reviewer.md`, `docs/publishing.md`, `docs/adr/*.md` (content and names), and the comments and messages of `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.github/CODEOWNERS`, `.gitignore`, `gradle.properties`, `gradle/libs.versions.toml`, `docs/plan/allowed-doc-hosts.txt`, `build-logic/` and `scripts/`.
 
 **Done when** the commands of `CLAUDE.md` pass, the links still resolve and the checks that read those documents still require the same.
+
+### Task 10: Version 0.1.1
+
+**Goal:** fix the cases in which 0.1.0 serves stale data or loses loads for longer than it should, and close the minor findings left from 0.1.0. It is a patch: the public API and the ABI dump do not change. It is done in tasks 10.1 to 10.7, 11 and 10.8, in that order, each with its branch and its PR. The contract of §2 and §3 is changed inside the task that changes the behavior, not before.
+
+**Origin:** the audit of the tag `v0.1.0` (2026-12-24) and the findings left open by tasks 9.1 and 9.2. The audit reproduced the failures of 10.1 to 10.4 and point 1 of 10.6; its tests are not in the repository, so `probador` writes them again. The points of 10.5 were only seen by reading the code: each is first reproduced with a failing test; if it is not reproduced, it is noted here and nothing is changed.
+
+**Stays out of 0.1.1**
+- TLS with a private CA or a client certificate (0.2.0, §8): they add public API. 10.7 documents the limit.
+- A `DEL` that shares the send of another waiting one of its key, and a size limit for the waiting queue: improvements without a decision.
+- New versions of GLIDE, Kotlin and the other dependencies: §5.1 and the classification of errors are measured with GLIDE 2.6.0.
+- *Standalone* startup that throws with a `requestTimeout` of more than about 5 s behind something that accepts and closes the connection: the type of the error does not tell it from a refusal, and the message is not read. It stays documented.
+- The TCP check that lengthens the *standalone* startup: it lasts at most `requestTimeout` per address, which whoever uses the library chooses. 10.7 documents it.
+- `BlockingCallerTest` requires at least one expired load, not all: the first one that expires frees a thread, which may serve another source in time. Requiring all would make the test unstable. It is closed without a change.
+
+### Task 10.1: Deletion refused during the recovery
+
+**The failure** (reproduced by the audit): `OutageMode.deletePending` takes any refusal as permanent. With `READONLY` or `NOREPLICAS` (a failover), the key is forgotten, the instance returns to normal mode and serves the old value of L2 up to `ttl`. §3.2 assumed that the refusal was of permissions.
+
+**Files:** in `internal/`, `OutageMode.kt`, `RemoteSmartCache.kt` and `ManagedCache.kt`.
+
+**Detail**
+- The recovery does not stop because of a refusal: staying down would leave an instance without the `DEL` permission in outage mode forever. A key whose `DEL` is refused goes to a set of *undeleted* keys, and the instance returns to normal mode.
+- The undeleted keys are retried in the background, one at a time and as traffic of the recovery (`RecoveryTraffic`). Each round starts 5 s after the previous one ends. A key leaves the set when its `DEL` succeeds, when this instance completes another `DEL` or `SET` of it, or when the `ttl` of its cache has passed since the last time a recovery got its `DEL` refused (counting from the first could end while a value stored by another instance before the last change is still in L2): by then the old value that L2 held has expired. One that a late load of another instance stores again is the window between instances of §3.3.
+- A retry may delete a newer value that a `put`, of this or another instance, stored meanwhile. It is accepted, as in step 1 of the recovery (§3.2): an entry is lost, and the next read asks the source.
+- When the `DEL` of a retry succeeds: `drop(key)` in this instance and then the notice. The notice alone is not enough, because an instance ignores its own.
+- While a key is undeleted, a `get` of it in this instance does not read or write L2: it behaves as in outage mode (§3.2) for that key only. Without this, the instance itself would go on serving the old value until the retry succeeds.
+- If the instance enters outage mode, the undeleted keys go back to pending. Pending and undeleted together do not exceed the limit of 100 000, and `close()` counts both in its warning.
+- Moving a key between sets and changing mode use the lock that already guards the pending keys. Valkey is not called with it held.
+- Log: one `WARNING` per recovery with the number of refused keys and the class name, instead of one line per key; one `INFO` when none remain; one `WARNING` each time some expire without being deleted, with their number.
+- A refused notice whose `DEL` succeeded is not retried: it is logged, as in normal mode, and `localTtl` bounds it.
+- In normal mode a refused `DEL` is still thrown to the caller (§3.1); since 10.4.1 its key is also left undeleted.
+
+**Contract** (already in §3.2, §3.3 and the README): a refused key is no longer taken as finished; the old value may stay in L2 until Valkey accepts the `DEL`, up to `ttl`; the instance that made the change does not serve it meanwhile.
+
+**Tests** (doubles and virtual time, in `remote` and `tiered`)
+- The `DEL` is refused once and then accepted: the instance returns to normal mode, `get` never returns the old value, and after the retry L2 does not hold it and the notice was published.
+- Refused always: the instance does not stay down, `get` returns the new value, the retries end at `ttl` and the log has one line, not one per key.
+- A `put`, and an `invalidate`, of an undeleted key that succeed take it out of the set.
+- A new outage with undeleted keys: they are deleted in the next recovery. `close()` with undeleted keys warns with their number.
+- With a real Valkey: `min-replicas-to-write 1` without replicas during the recovery gives `NOREPLICAS`; on removing it, the key is deleted.
+
+**Done when** the commands of `CLAUDE.md` pass. Reviewers: the task's and `cache-consistency-reviewer`.
+
+### Task 10.2: Old value after `write` in the same instance
+
+**The failure** (reproduced by the audit in `remote` and `tiered`): a load checks its mark, a `write` of the key ends, and then the `SET NX` of the load arrives with the previous value. The instance that wrote reads it up to `ttl`.
+
+**Files:** in `internal/`, `RequestLimiter.kt`, `L2Store.kt`, `GlideL2Store.kt` and `RemoteSmartCache.kt`.
+
+**Detail**
+- The `SET` of a load, with or without `NX`, takes the key in `RequestLimiter`, like any other write. A later `DEL` or `SET` of the key waits until it completes, so the `DEL` of the `write` is always applied after it.
+- Once it has taken the key, and just before being handed to GLIDE, it checks the mark again. If it changed, it is not sent.
+- Without `NX` (unreadable bytes), it is not sent either while a change of the key by this instance is under way: the `SET` of a `put` releases the key before the `put` changes the mark for the second time, and a load that read the mark after the first change would overwrite it.
+- If the key already has an uncompleted write, the `SET` of the load does not wait in its line: it is not sent, and the value is returned without storing it. Waiting would tie the reads of a heavily written key to its line of writes, which has no limit.
+- "Not sent" for these reasons is not a failure: it is not logged and does not enter outage mode. L1 does not store the value, as when `NX` finds another one.
+- Discarded alternative: checking the mark after the `SET NX` and deleting the key if it changed. Between the `SET` and that `DEL` any instance can read the old value and keep it in L1, so it would also need another `drop` and another notice, and it would delete the value of a `put` made meanwhile.
+- The window between instances stays (§3.3).
+
+**Contract:** in §3, the `SET` step of `get` changed; in §3.2, "A single uncompleted write per key", which used to except the `SET NX` of a load, changed too; in §3.3, the window of a load that coincides with an `invalidate` is now only that of another instance, and so is the lost `put` over unreadable bytes. The README changed the same way.
+
+**Tests**
+- `RequestLimiterTest`: a `DEL` requested after the `SET` of a load waits for it; the `SET` of a load with a write under way is not sent; one whose mark changed while it waited for a turn is not sent, and it passes on its turn and its key.
+- With doubles, in `remote` and `tiered`: the sequence of the failure, with `write`, `invalidate` and `put`. The next `get` returns the new value and L2 does not hold the old one. The double must reproduce the order per key of `RequestLimiter`.
+- The regression tests of the lost `put` over unreadable bytes: those of the same instance now check that it is not lost, because the contract changes. The case between instances stays as it is.
+- With a real Valkey: loads and `write` of one same key at once, in many rounds; at the end of each, L2 holds the value of the source or nothing.
+
+**Done when** the commands of `CLAUDE.md` pass. Reviewers: the task's and `cache-consistency-reviewer`.
+
+### Task 10.3: Marks per key
+
+**The failure** (reproduced by the audit): `Marks` has 256 counters per cache. A change of a key discards the load under way of any other of its group: its value is not stored and the source is queried again. There is no wrong data, but the hit rate drops with many writes.
+
+**Files:** in `internal/`, `Marks.kt`, `DefaultSmartCache.kt` and `RemoteSmartCache.kt`.
+
+**Detail**
+- Each load, and each `put` that may store in memory, opens a mark of its key when it starts and closes it when it ends, also if it fails or is cancelled. `drop(key)` changes only the open marks of that key; the recovery and `loadTimeout` do what they do today, over the open marks.
+- Only keys with an open mark take memory. A mark leaves memory as soon as it changes or is closed, so that of a load whose source is still blocked after `loadTimeout` does not stay.
+- A closed mark counts as changed: a `SET` of a load still waiting for its turn may look at it after the load was cancelled.
+- The 256 locks stay: sharing a lock only makes a thread wait an instant; it discards nothing. Checking the mark and storing are still one step under that lock.
+- In a `put` during an outage (`RemoteSmartCache.putDuringOutage`), a load that starts between its `drop` and its store may replace the value of the `put` in memory by the one it reads from the source, up to `outageTtl` (found and reproduced in the review of 10.2). The store of the `put` is a change of the key in the same step under the lock: if nobody else changed the key since the `put` started, it changes the marks of the loads under way and stores; if somebody did, it stores nothing. The same goes for a `put` whose `SET` gets no answer. A second `drop` before the store is not enough: a load can still start between both.
+- A load opens its mark before reading L2 or querying the source, as today. A mark opened during the recovery, before the return to normal mode, must not let a value of the outage be stored in normal mode (see 10.5, point 1).
+
+**Contract:** in §3, the paragraph and the pseudocode of `marks`; in §3.2, the sentence of the `put` prevented by another key of its group, which is no longer true, and step 2 of the recovery.
+
+**Tests**
+- In the three modes: with two keys that today share a group (the audit used `a` and `b42`), invalidating one during the load of the other does not prevent storing it, and the source is queried once.
+- Changing the key itself still discards its load. The existing tests of `drop`, `put`, recovery and `loadTimeout` pass without relaxing them.
+- After 10 000 loads that end well, fail, expire or are cancelled, no key stays in the memory of the marks.
+- A load that starts while a `put` is under way during an outage, or whose `SET` gets no answer, does not replace the value of the `put` in memory.
+
+**Done when** the commands of `CLAUDE.md` pass. Reviewers: the task's and `cache-consistency-reviewer`.
+
+### Task 10.4: Refusals in cluster with the configured host down
+
+**The failure** (reproduced by the audit): in cluster, a `RequestException` probes only the addresses of the configured `host`. If that node does not answer and the rest of the cluster does, any refusal (a `WRONGTYPE`) puts the instance in outage mode; it recovers and falls again on the next one, emptying the memory each time.
+
+**Files:** in `internal/`, `GlideErrors.kt` and `GlideL2Store.kt`, and `docs/cluster.md`.
+
+**Detail**
+- It was measured first (§5.1): `PING` does not tell the cases apart with a `requestTimeout` longer than about 4 s; a `GET` in the slot does, for a read.
+- Rule: if no address of `host` replies over TCP, it is outage mode, except for a read: a `GET` of an auxiliary key in its slot is sent through the client, and if it is answered it is a refusal of that read. With an address that replies, nothing changes, nor does startup.
+- The other orders are not asked about: the answer arrives later than the order, when the slot may have come back, and a cluster may serve reads and not writes (`cluster-allow-reads-when-down yes`). Both lost deletions in the review. The cost: with the configured node down, any other order that Valkey refuses still enters outage mode, as in 0.1.0.
+- Each read sends its own `GET`, without a turn of `RequestLimiter` and for at most `requestTimeout`. The TCP check is still shared.
+
+**Contract:** in §3.1, the row of the refusal, and in §3.2, the paragraph of the classification of errors.
+
+**Tests**
+- `GlideErrorsTest`: seeds down and a probe that answers is a refusal; one that fails or expires is outage mode; each read asks about its own slot; the auxiliary key is in the slot of the key.
+- `valkeyTest`, with a cluster: with the configured node stopped and the cluster healthy again, a `WRONGTYPE` does not enter outage mode. With all the nodes stopped, it does. With the configured node stopped, still owning its slots, and a `requestTimeout` of 5 s, the deletions are left pending in `CLUSTERDOWN` and none is lost. The same with `cluster-allow-reads-when-down yes`, for an `invalidate`, a `put` and the `SET` of a load.
+
+**Done when** the commands of `CLAUDE.md` pass. Reviewers: the task's and `cache-consistency-reviewer`.
+
+### Task 10.4.1: Deletions lost in cluster when another node is down
+
+**The failure** (reproduced in the review of 10.4, also in 0.1.0): with a `requestTimeout` longer than about 4 s, if a node other than the configured one stops, the orders end in `RequestException` in `CLUSTERDOWN`. The configured node replies over TCP, so they are taken for refusals: the key of an `invalidate` is not left pending and L2 may keep the old value up to `ttl`. The caller receives the error. The same happens when the configured node is the one that stopped, to the changes sent up to about 4 s before it comes back: by the time they fail, it replies. With the `requestTimeout` of 1 s it does not happen.
+
+**Files:** in `internal/`, `OutageMode.kt` and `RemoteSmartCache.kt`.
+
+**Detail**
+- Decided by the maintainer on 2026-12-26: a refused change is not outage mode, in standalone or in cluster, and the classification of errors does not change. When Valkey refuses the `DEL` of an `invalidate` or `write`, or the `SET` of a `put` (a refusal, not a lack of answer), the caller still receives its exception exactly as today and, in `tiered`, the notice is still published. In addition the key is left undeleted (10.1): the instance does not enter outage mode and its memory is not emptied; the `DEL` of that key is retried in the rounds of §3.2 until it is accepted, another `DEL` or `SET` of the key by this instance succeeds, or the `ttl` of its cache passes since a recovery or a change last got refused for it (a refused retry does not count); meanwhile a `get` of that key in this instance neither reads nor writes L2. If the instance is already in outage mode when the refusal arrives, the key is left pending. Why not outage mode: a permanent refusal (permissions, a `NOREPLICAS` that does not end) would empty the memory on every change. The cost: with another node of a cluster down and a `requestTimeout` over about 4 s, the caller sees the error although the deletion is done later.
+- The probes of 10.4 have no limit of their own: with the configured host dropping packets, many refused reads may send theirs at once and go over GLIDE's limit; those count as outage mode, and nothing is lost.
+
+**Contract:** in §3.1, §3.2 and §3.3.
+
+**Tests:** `valkeyTest`, with a cluster and a `requestTimeout` of 5 s: with another node stopped and in `CLUSTERDOWN`, the deletions are left undeleted, the caller gets the error, and none is lost once the cluster is back. The same for the changes sent just before the configured node comes back. One of those cases, with `cluster-allow-reads-when-down yes`: a `get` refused with `WRONGTYPE` leaves the instance out of outage mode, and the `invalidate` that follows ends in `CLUSTERDOWN` when the node already replies, with its key left undeleted, the caller gets the error, and none is lost once the cluster is back. A `WRONGTYPE` with the cluster healthy is still a refusal.
+
+Unit tests, with `runTest` and a `Ticker` derived from its scheduler for the 5 s and the `ttl`:
+- A refused `DEL` and a refused `SET` of a `put` leave the key undeleted, without outage mode and without emptying the memory of other keys.
+- A `get` of that key goes to the source.
+- A retry that succeeds deletes the key and publishes the notice.
+- A later successful `DEL` or `SET` of the key settles it.
+- The key expires with the `ttl` of its cache, counted from the last refusal by a recovery or a change (a refused retry does not count).
+- A refusal that arrives in outage mode leaves the key pending.
+- A new refusal after the set became empty starts the retries again.
+
+**Done when** the commands of `CLAUDE.md` pass. Reviewers: the task's and `cache-consistency-reviewer`.
+
+### Task 10.5: Minor fixes of the code
+
+Reviewers: the task's and `cache-consistency-reviewer`. Each point carries its test.
+
+1. **A value of the outage stored in normal mode** (`RemoteSmartCache.storeDuringOutage`). A load that reads its mark after step 2 of the recovery and before the return to normal mode stores afterwards with `outageTtl` a value that L2 does not have. It must store only if the instance is still in outage mode, or if the key is undeleted (10.1), checked in the same step as the mark. Found when writing the tests: the memory is also emptied again right after the return to normal mode, once the stores under way are over, because the loads that stored between step 2 and the return left a value that L2 does not have.
+2. **A notice without an answer that is not left pending** (`OutageMode.deliverNotice`). In cluster, a `PUBLISH` that ends in `RequestException` and is classified as "does not answer" is logged and lost, without entering outage mode, against §3.2. It must enter outage mode and leave its key pending. The classification is that of 10.4: with no seed replying it is always "does not answer".
+3. **Cluster client left open on closing** (`GlideConnection.ensureClient`). `close()` may run between the check of `closed` and the assignment of the client; also, if the probe is cancelled while the client is being created, `withContext` discards the client already created. In both cases it must be closed.
+4. **`WARNING` without limit for a permanent refusal** (the loads of `RemoteSmartCache`). At most one line per minute for each operation (read or store) and class name, with the number of those omitted. The time comes from the `Ticker` of the instance.
+5. **`connectionTimeout` below 2 s** with a `requestTimeout` of less than 1 s (`GlideL2Store.connectionTimeoutMillis`): never below 2 000 ms.
+6. **An expired load discards others of its same key** (`onTimeout` of `SingleFlight`, in `DefaultSmartCache` and `RemoteSmartCache`). When `loadTimeout` expires, every open mark of the key changes, not only that of the expired load. If a change of the key had already detached that load, a newer load or a `put` of the key under way does not store in memory (nor, the load, in L2), and the source is queried again; nothing stale is served. Only the mark of the expired load must change (found in the review of 10.3).
+
+**Done when** the commands of `CLAUDE.md` pass and the contract of §2 and §3.2 says the same as the code.
+
+### Task 10.6: Tests and external project
+
+Reviewers: the task's; `ecc:security-reviewer` for point 5.
+
+1. The tests do not compile with a POSIX *locale* because of the `§` in two names of `TieredLoadTest`: rename them. It is checked with `LC_ALL=C ./gradlew --no-daemon --no-build-cache :smart-cache:compileTestKotlin --rerun`.
+2. `StartupValkeyTest` waits 8 s with `Thread.sleep` for a probe to pass: wait for the condition, with a maximum deadline. The one of 1 s in `TieredCloseLogsTest` is reviewed with the same criterion.
+3. `TwoInstancesExample` passes without testing the notices if the user lacks `SET`, because no value reaches L1. It must check that the second instance serves from memory before the change. The README shows the same code. A test without the `SET` permission fails the check.
+4. `assertFailsTheCheck` accepts any `IllegalStateException`: require the message of the check that must fail.
+5. `release/consumer-check` runs without dependency verification: give it its own `verification-metadata.xml` with SHA-256 (decision D), except for the library itself, whose signature `release/verify-signatures.sh` checks. `scripts/check-gradle-verification.sh` checks that file too, with the library as its only trusted artifact.
+
+**Done when** the commands of `CLAUDE.md` and `release/consumer-check/run.sh` pass.
+
+### Task 10.7: Documentation
+
+Only text: `redactor` and the verification of the orchestrator.
+
+- **KDoc:** `write` warns about a nested `write`; `tiered` includes `UNSUBSCRIBE` among the permissions; `remote` says that with long deadlines a wrong TLS may throw instead of starting in outage mode; `withRequestTimeout` says that a long value lengthens the TCP check of the startup and the return from an outage.
+- **README:** there is no option for a private CA or a client certificate, and `withTls(false)` is not the way out because it sends the password in the clear; an example of how to configure GLIDE's logger when the output of the application is JSON.
+- **README, found when comparing it with the code (2026-12-25):**
+  - "Every Kotlin and Java block […] is compiled by the build" is not true of the install block: `ReadmeTest` only checks its versions and coordinates.
+  - In "Quick start", "Add the library (version …):" is followed by a paragraph and not by the code: change the order.
+  - In "Accepted risks", after a failover of the primary the old value can last up to `ttl` + `localTtl` in `tiered`, not `ttl`.
+  - `outageTtl` also applies to a key whose deletion Valkey refused (10.1): the options table and the comment of `RemoteExample.kt`, which `ReadmeTest` compares with the README, say that it is only while Valkey does not answer.
+  - In "A heavily written key", a change can also wait for the `SET` of a load of its same key (10.2).
+  - The options table does not say that `localTtl` and `outageTtl` cannot be greater than `ttl`: creating the cache throws `IllegalArgumentException`.
+- **§3.3:** the "about 5 s" of the recovery grow with a long `requestTimeout`. Also in the README.
+- **`CHANGELOG.md`:** in *Known issues*, the `ERROR` line of GLIDE when closing with a `SUBSCRIBE` in progress. It is not fixed: the first attempt had no effect and was withdrawn.
+- **`docs/publishing.md`:** a guide for any version, with the version and the previous tag in variables, without the state of 0.1.0. What was done once (account, keys, repository) is separated from what is repeated. `main` has the README change of PR #72 since 0.1.0, so its check `git diff --quiet v0.1.0 origin/main` stops: the guide says how to accept a difference that `develop` already has.
+- **`docs/adr/README.md`:** a note saying that the sections that the ADRs cite as "PLAN §…" are those of the previous plan (`git show 71f5797:PLAN.md`), except where they name the current one. Some numbers do not exist today (§10, §11, §14, §0.12) and others exist with another content (§3 in ADR-000). The ADRs are not rewritten.
+- **`CLAUDE.md`:** "Git" says that `develop` reaches `main` through the release branch, not through a direct PR.
+
+**Done when** `./gradlew build` and the scripts of `CLAUDE.md` pass (`ReadmeTest` compares the examples).
+
+### Task 10.8: Publication of 0.1.1
+
+**Goal:** leave the version ready. **Edgar does the publishing and creates the tag**, with `docs/publishing.md`.
+
+- `smartcache.version` = 0.1.1, the coordinates of the README and the entry of `CHANGELOG.md` with the date of publication: what changes for whoever uses the library, and the *Known issues* that remain, those of 0.1.0 included if they still apply.
+- The date of `CHANGELOG.md` is the one foreseen: if it is published another day, it is changed first.
+- All the commands of `CLAUDE.md`, and `release/consumer-check/run.sh` against the local repository. CI with JDK 11, 17 and 21.
+- The dump of the ABI is identical to that of `v0.1.0`.
+
+**Done when** everything above passes on the commit that is going to be published and Edgar has the steps. After publishing, the external project is repeated with the version from Maven Central.
+
+### Task 11: Recovery under sustained writes
+
+Part of 0.1.1: it was planned for 0.2.0, and the maintainer moved it because it does not change the public API (2026-12-28).
+
+Reviewers: the task's and `cache-consistency-reviewer`.
+
+**The failure** (reproduced): `OutageMode.recover` deletes the pending keys one by one and returns to normal mode only if none came in meanwhile. Measured with a real Valkey, 10 s of outage and writes that go on:
+
+| Changes per second | `tiered` | `remote` |
+|---|---|---|
+| 100 | 4.3 s | 2.6 s |
+| 300 | 7.6 s | 5.1 s |
+| 1 000 | not in 40 s | 36 s |
+| 3 000 | not in 40 s | not in 40 s |
+
+After the change, with the same method (12 runs; 1 000 and 3 000 twice). No change failed and no instance went back to outage mode. Most of the time is the wait for the probe; the pass took between 0.1 and 1.8 s, and the leftover keys were gone at most 0.32 s after the return:
+
+| Changes per second | `tiered` | `remote` |
+|---|---|---|
+| 100 | 8.1 s | 2.0 s |
+| 300 | 1.8 s | 2.0 s |
+| 1 000 | 2.2 and 3.1 s | 8.0 and 1.8 s |
+| 3 000 | 4.4 and 3.1 s | 2.9 and 2.5 s |
+
+The keys deleted did not exist in Valkey: the cheapest case.
+
+**Files:** in `internal/`, `OutageMode.kt`.
+
+**Detail**
+- One pass over the pending keys, and then normal mode. Those noted meanwhile become leftover (§3.2), in the same step under the lock that changes the mode.
+- The leftover keys reuse the mechanism of the undeleted keys. Their first `DEL` does not wait 5 s, and they do not write the log lines of a refusal.
+- The pass and the deletion of the leftover keys send at most 50 keys at a time. With the 500 requests of the operations they stay below the limit of GLIDE (`GLIDE_LIMIT`), also if what an earlier outage left uncompleted is still counted. The retries of refused keys stay one at a time.
+- If Valkey stops answering during the pass, every key whose `DEL` and notice are not both done is pending again.
+- No public API changes.
+
+**Tests**
+- With doubles and virtual time, in `remote` and `tiered`: the instance returns to normal mode with changes arriving faster and slower than what is deleted; every key changed is deleted after its change and announced; no `get` of the instance returns an old value.
+- A leftover key: refused, changed again, without answer, and with `close()` before its deletion.
+- With a real Valkey, 1 000 changes per second.
+
+**Done when** the commands of `CLAUDE.md` pass and the measurement is repeated and noted here and in the README.
+
+## 8. Roadmap
+
+Plans, not commitments. Anything here can change before it is released. 0.1.1 contains fixes only (§7, tasks 10 and 11). Nothing here is started without its own tasks in §5 and §7, approved by the maintainer.
+
+### 0.2.0: TLS and observability
+
+The library does not depend on any framework, and nothing here changes that. It stays a single module without new dependencies (decision C, §4).
+
+- **TLS with a private CA and with a client certificate.** Both use the same configuration and the same tests. GLIDE 2.6.0 has options for both (seen in its classes, not tried). The first task measures them against a Valkey with TLS, standalone and cluster: right CA, wrong CA, another host name, and with and without a client certificate. The public API uses JDK types only.
+- **Core events and counters.** Counters that the application reads, for the frequent: hits and misses per level. A listener for the infrequent: loads (duration, success, failure, timeout), refused changes, and entry to and exit from outage mode. Neither carries keys, values or the exception of the source.
+- **README: create and close the caches in an application.** An example without a framework.
+
+To settle before writing the tasks:
+
+- The listener and the TLS options add public API (§2.2), and what is published is hard to change. In particular: where the listener is registered, so that it sees an outage at startup and the existing functions stay binary compatible.
+- What happens if the listener throws or blocks, on which thread it is called (never with a lock held) and in which order.
+- What counts as a hit or a miss: a caller that joins a load, a `null`, unreadable bytes, a key that skips Valkey.
+- Whether invalidations are counted, and which: own, received or both.
+- The cost of the counters on a read from memory, measured.
+- Whether the private CA replaces those of the system or is added to them, and what happens when a certificate is renewed.
+
+### Under consideration
+
+Integrations with a framework or with another library are only made if users ask for them, and always as separate artifacts. With the events and counters, each application can already connect its own metrics.
+
+- OpenTelemetry (optional module): publishes the events and counters as metrics. Depends only on the OpenTelemetry API. It would change decision C (§4).
+- Micrometer (optional module): the same metrics, with the same names.
+- Spring Boot starter (optional module): configures the caches from `application.yml`. Spring Boot 3 and later require Java 17, and the library is Java 11.
+- Cache annotations for Spring (`@Cacheable` style).
+- Ktor integration.
+- Caching of absences: off by default, with its own short TTL.
+- Refresh before expiry for frequently read keys.
