@@ -132,30 +132,39 @@ class OutageTieredTest {
             users.put(3, UserDto("3", "put"))
             users.invalidate(4)
             assertEquals(2L, caches.localEntryCount("users"), "1 (loaded) and 3 (put) are in L1")
+            val announcedBeforeDeleted = mutableListOf<String>()
+            env.hub.onPublish = {
+                val key =
+                    env.hub.published
+                        .last()
+                        .second
+                        .substringAfterLast('\n')
+                if (env.l2.peek("app:users:$key") != null) announcedBeforeDeleted += key
+            }
 
             env.l2.recover()
             val from = env.l2.events.size
             step(5.seconds)
 
+            val events = env.l2.events.drop(from)
+            assertEquals(listOf("PROBE", "SUBSCRIBE app:inv", "STEP DELETE_PENDING"), events.take(3))
+            assertEquals(listOf("STEP BUMP_MARKS", "STEP CLEAR_MEMORY", "STEP SWITCH"), events.takeLast(3))
+            // Several keys at a time: between keys there is no order, but each notice follows its DEL.
+            val deletions = events.drop(3).dropLast(3)
             assertEquals(
-                listOf(
-                    "PROBE",
-                    "SUBSCRIBE app:inv",
-                    "STEP DELETE_PENDING",
-                    "DEL app:users:3",
-                    "PUBLISH app:inv",
-                    "DEL app:users:4",
-                    "PUBLISH app:inv",
-                    "STEP BUMP_MARKS",
-                    "STEP CLEAR_MEMORY",
-                    "STEP SWITCH",
-                ),
-                env.l2.events.drop(from),
+                listOf("DEL app:users:3", "DEL app:users:4", "PUBLISH app:inv", "PUBLISH app:inv"),
+                deletions.sorted(),
             )
+            assertEquals(emptyList<String>(), announcedBeforeDeleted)
             assertFalse(caches.isInOutage())
             assertNull(env.l2.peek("app:users:3"))
             assertNull(env.l2.peek("app:users:4"))
-            assertEquals(listOf("users\n3", "users\n4"), env.hub.published.map { it.second.substringAfter('\n') })
+            assertEquals(
+                listOf("users\n3", "users\n4"),
+                env.hub.published
+                    .map { it.second.substringAfter('\n') }
+                    .sorted(),
+            )
             assertEquals(0L, caches.localEntryCount("users"))
 
             users.get(1)

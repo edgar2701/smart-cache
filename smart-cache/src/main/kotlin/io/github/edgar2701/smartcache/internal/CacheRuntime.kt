@@ -74,7 +74,7 @@ internal class CacheRuntime(
 internal class Checkpoints(
     /** In `get`, when it joins a load already in flight, before waiting for it. Not called by the `get` that starts it. */
     val afterJoin: (key: String) -> Unit = {},
-    /** In the load, right after reading the mark. */
+    /** In the load, right after opening its mark. */
     val afterMark: suspend (key: String) -> Unit = {},
     /** In the load, right after the source returned a value. */
     val afterSource: suspend (key: String) -> Unit = {},
@@ -83,7 +83,7 @@ internal class Checkpoints(
      * mark check of a load and before its SET in L2.
      */
     val beforeStore: suspend (key: String) -> Unit = {},
-    /** In `tiered`, in `storeInL1`, after the first mark check and before the lock. */
+    /** In `remote` and `tiered`, in `storeInL1` (of a load or a `put`), after the first mark check and before the lock. */
     val beforeLocalStore: suspend (key: String) -> Unit = {},
     /**
      * In `local` and `tiered`, in `storeInL1`, after storing and after the lock of the mark is released. In `remote`,

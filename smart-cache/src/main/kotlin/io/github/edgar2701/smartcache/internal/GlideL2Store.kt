@@ -18,6 +18,7 @@ import glide.api.models.configuration.ServerCredentials
 import glide.api.models.configuration.StandaloneSubscriptionConfiguration
 import io.github.edgar2701.smartcache.ValkeyConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,6 +51,8 @@ internal class GlideConnection internal constructor(
     val limiter: RequestLimiter = RequestLimiter(),
     /** Where the instance logs. */
     private val logger: System.Logger = System.getLogger(CacheRuntime.LOGGER_NAME),
+    /** Runs right before the new client is kept; tests use it to close in between. */
+    private val beforeClientKept: () -> Unit = {},
     /** Creates the cluster client on recovery; tests replace it. */
     private val connector: () -> BaseClient = { GlideL2Store.connectClient(config, GlideL2Store.CONNECT_TIMEOUT, receiver) },
 ) {
@@ -58,37 +61,74 @@ internal class GlideConnection internal constructor(
     @Volatile private var closed = false
     private val creating = Mutex()
 
+    // Makes keeping a late client and close() agree on which of the two closes it. Never held while creating or closing.
+    private val clientLock = Any()
+
+    // The probe goes to the client itself: no turn of the limiter, no hold of a key and no classification of its failure.
+    private val clusterCheck =
+        ClusterCheck(
+            seedsAnswer = seeds::anyAnswers,
+            probe = ::probeSlot,
+            timeoutMillis = config.requestTimeoutMillis.toLong(),
+        )
+
     val cluster: Boolean get() = config.cluster
 
     val requestTimeoutMillis: Int get() = config.requestTimeoutMillis
 
     /**
      * Runs [request] on the client, in its turn ([RequestLimiter]), and classifies its failure; without a client, Valkey
-     * has not answered yet. Cancelling the caller ends its wait, not the request, which is sent all the same.
+     * has not answered yet. Cancelling the caller ends its wait, not the request, which is sent all the same. [reads] is
+     * the Valkey key of a `GET`, the only order that is probed when no seed answers ([ClusterCheck]); [writes], the one
+     * that the order changes, held while uncompleted. An order that writes always names [writes].
      */
     suspend fun <T> call(
+        reads: String? = null,
         writes: String? = null,
         request: (BaseClient) -> CompletableFuture<T>,
+    ): T =
+        exchange({ if (reads == null) seeds.anyAnswers() else clusterCheck.answers(reads) }) { current ->
+            limiter.send(writes) { request(current) }
+        }
+
+    /**
+     * [call] of the `SET` of a load on the key [writes]: `null` also when it was not sent ([RequestLimiter.sendLoaded]).
+     */
+    suspend fun <T : Any> callLoaded(
+        writes: String,
+        isCurrent: () -> Boolean,
+        request: (BaseClient) -> CompletableFuture<T?>,
+    ): T? = exchange { current -> limiter.sendLoaded(writes, isCurrent) { request(current) } }
+
+    private suspend fun <T> exchange(
+        clusterAnswers: suspend () -> Boolean = seeds::anyAnswers,
+        send: suspend (BaseClient) -> CompletableFuture<T>,
     ): T {
         val current = client ?: throw L2StoreException("ConnectionException", unavailable = true)
         val reply =
             try {
-                limiter.send(writes) { request(current) }
+                send(current)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (notSent: L2StoreException) {
                 throw notSent
             } catch (failure: Exception) {
                 // GLIDE can also fail before it returns a future, for example on a closed client.
-                throw classifyGlideError(failure, cluster, seeds::anyAnswers)
+                throw classifyGlideError(failure, cluster, clusterAnswers)
             }
         return try {
-            awaitGlide(reply, cluster, seeds::anyAnswers)
+            awaitGlide(reply, cluster, clusterAnswers)
         } catch (failure: L2StoreException) {
             // What GLIDE says of a request that `close()` cut short is not a refusal of Valkey.
             if (closed) throw L2StoreException(failure.reason, unavailable = true)
             throw failure
         }
+    }
+
+    /** The probe of [ClusterCheck]: a `GET` of another key in the slot of [key], whose value is ignored. */
+    private suspend fun probeSlot(key: String) {
+        val current = checkNotNull(client) { "no client" }
+        current.get(gs(checkNotNull(sameSlotKey(key)) { "no other key in the slot" })).await()
     }
 
     /** Sends `PING`. */
@@ -129,13 +169,24 @@ internal class GlideConnection internal constructor(
             if (client != null || closed) return
             if (!seeds.anyAnswers()) throw L2StoreException("ConnectException", unavailable = true)
             // A refusal stays a refusal (a wrong password or TLS setting): the probe logs it and keeps trying.
-            val created = withContext(Dispatchers.IO) { connector() }
-            if (closed) {
-                created.close()
-                return
-            }
-            client = created
+            // Kept inside the block: a caller cancelled meanwhile gets no result from it, and the client would be lost.
+            withContext(Dispatchers.IO) { keep(connector()) }
         }
+    }
+
+    /**
+     * Keeps [created] as the client, for [close] to close it, and in the same step looks at [closed]: a [close] that ran
+     * before the client was kept did not see it, so it is closed here. Only one of the two closes it: GLIDE's check of a
+     * closed client is not atomic.
+     */
+    private fun keep(created: BaseClient) {
+        beforeClientKept()
+        val late =
+            synchronized(clientLock) {
+                client = created
+                closed
+            }
+        if (late) created.close()
     }
 
     /**
@@ -182,9 +233,13 @@ internal class GlideConnection internal constructor(
         }
 
     fun close() {
-        closed = true
+        val kept =
+            synchronized(clientLock) {
+                closed = true
+                client
+            }
         limiter.close()
-        client?.close()
+        kept?.close()
     }
 
     companion object {
@@ -246,7 +301,7 @@ internal class GlideConnection internal constructor(
 internal class GlideL2Store internal constructor(
     internal val connection: GlideConnection,
 ) : L2Store {
-    override suspend fun get(key: String): ByteArray? = connection.call { it.get(gs(key)) }?.bytes
+    override suspend fun get(key: String): ByteArray? = connection.call(reads = key) { it.get(gs(key)) }?.bytes
 
     override suspend fun set(
         key: String,
@@ -254,20 +309,34 @@ internal class GlideL2Store internal constructor(
         ttl: Duration,
         onlyIfAbsent: Boolean,
     ): Boolean {
-        val options =
-            SetOptions
-                .builder()
-                .expiry(SetOptions.Expiry.Milliseconds(ttl.inWholeMilliseconds.coerceAtLeast(1)))
-                .apply { if (onlyIfAbsent) conditionalSetOnlyIfNotExist() }
-                .build()
+        val options = setOptions(ttl, onlyIfAbsent)
         // `SET ... NX PX` answers OK when it wrote and null when the key already held a value (§5.1).
-        // A SET NX writes nothing over a value: it need not wait behind the writes of its key (§3.3 covers it).
-        val writes = key.takeUnless { onlyIfAbsent }
-        return connection.call(writes) { it.set(gs(key), gs(value), options) } != null
+        return connection.call(writes = key) { it.set(gs(key), gs(value), options) } != null
     }
 
+    override suspend fun setLoaded(
+        key: String,
+        value: ByteArray,
+        ttl: Duration,
+        onlyIfAbsent: Boolean,
+        isCurrent: () -> Boolean,
+    ): Boolean {
+        val options = setOptions(ttl, onlyIfAbsent)
+        return connection.callLoaded(key, isCurrent) { it.set(gs(key), gs(value), options) } != null
+    }
+
+    private fun setOptions(
+        ttl: Duration,
+        onlyIfAbsent: Boolean,
+    ): SetOptions =
+        SetOptions
+            .builder()
+            .expiry(SetOptions.Expiry.Milliseconds(ttl.inWholeMilliseconds.coerceAtLeast(1)))
+            .apply { if (onlyIfAbsent) conditionalSetOnlyIfNotExist() }
+            .build()
+
     override suspend fun delete(key: String) {
-        connection.call(key) { it.del(arrayOf<GlideString>(gs(key))) }
+        connection.call(writes = key) { it.del(arrayOf<GlideString>(gs(key))) }
     }
 
     override fun follow(gate: OutageGate) {
@@ -338,6 +407,7 @@ internal class GlideL2Store internal constructor(
                     .lazyConnect(true)
                     // By default GLIDE gives up a connection attempt after 2 s and reports it as a refusal. Above
                     // requestTimeout, a server that accepts and does not answer ends in a TimeoutException, as it should.
+                    // Never below that default, however short requestTimeout is.
                     .advancedConfiguration(
                         AdvancedGlideClientConfiguration
                             .builder()
@@ -350,9 +420,14 @@ internal class GlideL2Store internal constructor(
         }
 
         private fun connectionTimeoutMillis(config: ValkeyConfig): Int =
-            (config.requestTimeoutMillis.toLong() + CONNECTION_MARGIN_MILLIS).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            (config.requestTimeoutMillis.toLong() + CONNECTION_MARGIN_MILLIS)
+                .coerceIn(MIN_CONNECTION_TIMEOUT_MILLIS, Int.MAX_VALUE.toLong())
+                .toInt()
 
         private const val CONNECTION_MARGIN_MILLIS = 1_000L
+
+        /** GLIDE's own default. */
+        private const val MIN_CONNECTION_TIMEOUT_MILLIS = 2_000L
 
         /**
          * A store whose Valkey answered, for the tests against a real server: unlike `remote`, it throws when Valkey

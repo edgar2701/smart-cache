@@ -15,7 +15,7 @@
 - Local commits without asking, with `git commit -s`, in the format `type(scope): summary [Task N]`. No tool attribution lines and no model names.
 - **Only with Edgar's permission, every time:** `push`, opening or merging a PR, commenting on or opening an *issue* on GitHub and deleting branches. One authorization does not cover the next one.
 - **Only Edgar:** publishing (to Maven Central or to another repository), making the repository public and creating tags. No agent does it.
-- PRs go to `develop`, with *squash*. The only exception is the final PR `develop` → `main`, with Edgar's permission (`docs/publishing.md`).
+- PRs go to `develop`, with *squash*. `develop` reaches `main` through the release branch of `docs/publishing.md`, not through a direct PR, with Edgar's permission.
 - Work in this same directory, without a *worktree*. Of `.claude/`, only `agents/cache-consistency-reviewer.md` is versioned.
 
 ## Cycle of each task

@@ -7,3 +7,8 @@ import glide.api.logging.Logger
 fun configureGlideLogging() {
     Logger.setLoggerConfig(Logger.Level.WARN)
 }
+
+/** Call it before you create the first SmartCaches: GLIDE's log goes to files, not to standard output. */
+fun configureGlideLoggingForJsonOutput() {
+    Logger.setLoggerConfig(Logger.Level.WARN, "glide.log")
+}

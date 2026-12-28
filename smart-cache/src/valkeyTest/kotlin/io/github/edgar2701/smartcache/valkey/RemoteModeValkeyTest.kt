@@ -4,10 +4,15 @@ package io.github.edgar2701.smartcache.valkey
 import io.github.edgar2701.smartcache.SmartCacheException
 import io.github.edgar2701.smartcache.SmartCaches
 import io.github.edgar2701.smartcache.ValkeyConfig
+import io.github.edgar2701.smartcache.internal.CacheRuntime
+import io.github.edgar2701.smartcache.internal.Checkpoints
 import io.github.edgar2701.smartcache.internal.GlideL2Store
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -20,9 +25,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.assertThrows
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+
+private const val ROUNDS = 10_000
+private const val ROUNDS_AT_ONCE = 50
 
 @Serializable
 data class Item(
@@ -205,6 +214,54 @@ abstract class RemoteModeContract {
 
                 assertEquals(Item("1", "fresh"), items.get("1"))
                 assertEquals(Item("1", "fresh"), items.get("1"))
+            } finally {
+                caches.close()
+                raw.close()
+            }
+        }
+
+    /**
+     * In each round a load and a `write` of one key run at once: the `write` starts when the load is about to send its
+     * `SET`, which every load reaches because each key has its own mark. GLIDE does not keep the order of its calls, so
+     * many keys go at once. Whatever the order, at the end L2 holds nothing.
+     */
+    @Test
+    fun `a load and a write of the same key at once never leave the old value in L2`() =
+        runBlocking {
+            val prefix = prefix()
+            val truth = ConcurrentHashMap<String, String>()
+            val storing = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+            val notStoring = AtomicInteger()
+            val runtime = CacheRuntime(checkpoints = Checkpoints(beforeStore = { storing[it]?.complete(true) }))
+            val caches = SmartCaches.connectRemote(fixture.config(), prefix, runtime)
+            val raw = GlideL2Store.connect(fixture.config())
+            try {
+                val texts = caches.cache<String, String>("texts", source = { truth.getValue(it) }) { ttl = 5.minutes }
+                val stale =
+                    withTimeout(60.seconds) {
+                        (0 until ROUNDS).chunked(ROUNDS_AT_ONCE).sumOf { rounds ->
+                            rounds
+                                .map { round ->
+                                    async(Dispatchers.Default) {
+                                        val key = "k$round"
+                                        truth[key] = "old"
+                                        val reached = CompletableDeferred<Boolean>().also { storing[key] = it }
+                                        val load = async { texts.get(key) }
+                                        // A load that ends before its SET completes it too, so that the round does not hang.
+                                        load.invokeOnCompletion { reached.complete(false) }
+                                        if (!reached.await()) notStoring.incrementAndGet()
+                                        texts.write(key) { truth[key] = "new" }
+                                        load.await()
+                                        val held = raw.get("$prefix:texts:$key")?.decodeToString()
+                                        held != null
+                                    }
+                                }.awaitAll()
+                                .count { it }
+                        }
+                    }
+
+                assertEquals(0, notStoring.get(), "loads, of $ROUNDS, discarded by the write of another key")
+                assertEquals(0, stale, "rounds, of $ROUNDS, that left a value in L2")
             } finally {
                 caches.close()
                 raw.close()

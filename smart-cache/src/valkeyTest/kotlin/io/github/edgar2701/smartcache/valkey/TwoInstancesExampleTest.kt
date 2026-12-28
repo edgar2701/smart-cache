@@ -5,6 +5,7 @@ import io.github.edgar2701.smartcache.ValkeyConfig
 import io.github.edgar2701.smartcache.examples.checkTwoInstances
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
@@ -48,9 +49,39 @@ class TwoInstancesExampleTest {
             )
             val config: ValkeyConfig = valkey.config().withCredentials("app", password)
 
-            assertFailsTheCheck { runBlocking { checkTwoInstances(config, "check") } }
+            assertFailsTheCheck(NOT_HEARD) { runBlocking { checkTwoInstances(config, "check") } }
             // Inside a launch too: a timeout is a cancellation, and there it would end that coroutine and nothing else.
-            assertFailsTheCheck { runBlocking { launch { checkTwoInstances(config, "check") } } }
+            assertFailsTheCheck(NOT_HEARD) { runBlocking { launch { checkTwoInstances(config, "check") } } }
+        }
+    }
+
+    /** Without `SET` no value reaches Valkey, nor the memory: every `get` asks the source, and no notice is tested. */
+    @Test
+    fun `it fails when the second instance does not serve from memory`() {
+        StandaloneValkey.start().use { valkey ->
+            val password = UUID.randomUUID().toString()
+            // Everything but SET.
+            valkey.cli(
+                "ACL",
+                "SETUSER",
+                "app",
+                "on",
+                ">$password",
+                "~check:*",
+                "resetchannels",
+                "&check:inv",
+                "-@all",
+                "+ping",
+                "+info",
+                "+get",
+                "+del",
+                "+publish",
+                "+subscribe",
+                "+unsubscribe",
+            )
+            val config: ValkeyConfig = valkey.config().withCredentials("app", password)
+
+            assertFailsTheCheck(NOT_FROM_MEMORY) { runBlocking { checkTwoInstances(config, "check") } }
         }
     }
 
@@ -61,13 +92,22 @@ class TwoInstancesExampleTest {
             val config = valkey.config(requestTimeout = Duration.ofSeconds(1))
             valkey.stop()
 
-            assertFailsTheCheck { runBlocking { checkTwoInstances(config, "check") } }
+            assertFailsTheCheck(NOT_HEARD) { runBlocking { checkTwoInstances(config, "check") } }
         }
     }
 
     /** `CancellationException` is an `IllegalStateException` too, and it is what the check must not end with. */
-    private fun assertFailsTheCheck(run: () -> Unit) {
+    private fun assertFailsTheCheck(
+        message: String,
+        run: () -> Unit,
+    ) {
         val failure = assertThrows(IllegalStateException::class.java) { run() }
         assertFalse(failure is CancellationException, "a cancellation: ${failure.javaClass.name}")
+        assertEquals(message, failure.message)
+    }
+
+    private companion object {
+        const val NOT_HEARD = "the second instance did not hear of the change"
+        const val NOT_FROM_MEMORY = "the second instance does not serve from memory"
     }
 }

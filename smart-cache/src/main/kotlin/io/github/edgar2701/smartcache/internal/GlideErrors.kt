@@ -17,6 +17,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -35,7 +36,8 @@ import kotlin.coroutines.cancellation.CancellationException
  *   `SUBSCRIBE` also use the TCP check ([GlideConnection.noAnswerWithoutSeed]);
  * - a refused password, NOAUTH, a missing ACL permission, WRONGTYPE: RequestException;
  * - cluster, every node down (and right after one stops): RequestException ("connection in recovery"), the same type as
- *   a refused order. Only a TCP check of the seeds ([SeedCheck]) tells them apart; the message is never read.
+ *   a refused order. A TCP check of the seeds ([SeedCheck]) tells them apart; when none answers, a read is also probed
+ *   through the client ([ClusterCheck]), and any other order counts as no answer. The message is never read.
  * Only GlideL2Store, GlideInvalidationBus and this file name GLIDE classes: `local` mode never loads them (PLAN §5.1).
  */
 
@@ -43,12 +45,12 @@ import kotlin.coroutines.cancellation.CancellationException
  * Translates a GLIDE failure into an [L2StoreException] by the type of the error, never by its message. Connection
  * errors and timeouts are [L2StoreException.unavailable]. A `RequestException` is a refused order (data or
  * permissions), except in two cases: GLIDE threw it without sending the order ([rejectedBeforeSending]), or, in
- * [cluster], no seed answers ([seedsAnswer]) and the cluster is down. Both are unavailable.
+ * [cluster], the cluster does not answer ([clusterAnswers]). Both are unavailable.
  */
 internal suspend fun classifyGlideError(
     error: Throwable,
     cluster: Boolean,
-    seedsAnswer: suspend () -> Boolean,
+    clusterAnswers: suspend () -> Boolean,
 ): L2StoreException {
     val cause = unwrap(error)
     // Already classified: a request that was never sent ([RequestLimiter]).
@@ -57,7 +59,7 @@ internal suspend fun classifyGlideError(
     val unavailable =
         when {
             saysNoAnswer(cause) -> true
-            cause is RequestException -> rejectedBeforeSending(cause) || (cluster && !seedsAnswer())
+            cause is RequestException -> rejectedBeforeSending(cause) || (cluster && !clusterAnswers())
             else -> false
         }
     return L2StoreException(reason, unavailable)
@@ -92,7 +94,7 @@ internal fun unwrap(error: Throwable): Throwable {
 internal suspend fun <T> awaitGlide(
     future: CompletableFuture<T>,
     cluster: Boolean,
-    seedsAnswer: suspend () -> Boolean,
+    clusterAnswers: suspend () -> Boolean,
 ): T =
     try {
         future.await()
@@ -100,8 +102,48 @@ internal suspend fun <T> awaitGlide(
         currentCoroutineContext().ensureActive()
         throw L2StoreException(cancelled.javaClass.simpleName, unavailable = true)
     } catch (failure: Exception) {
-        throw classifyGlideError(failure, cluster, seedsAnswer)
+        throw classifyGlideError(failure, cluster, clusterAnswers)
     }
+
+/**
+ * A key of the slot of [key] that is not [key], or null when none can be built. Without braces, [key] becomes the hash
+ * tag of the new one; with a valid hash tag (first `{`, first `}` after it, something between), a suffix keeps the tag.
+ */
+internal fun sameSlotKey(key: String): String? {
+    if ('{' !in key && '}' !in key) return "$key{$key}"
+    val open = key.indexOf('{')
+    val tagged = open >= 0 && key.indexOf('}', open + 1) > open + 1
+    return if (tagged) "$key:probe" else null
+}
+
+/**
+ * Whether a cluster answers the read that failed: a seed by TCP or, when none does, a [probe] through the client, which
+ * knows the discovered nodes, so that a stopped configured node does not look like a stopped cluster. The [probe] is a
+ * `GET` of another key of the same slot ([sameSlotKey]); one that throws, or does not end within [timeoutMillis], is no
+ * answer.
+ *
+ * Only for reads: only another read proves that a read was refused. For any other order, a probe answered later, or by a
+ * cluster that serves reads and refuses writes (`cluster-allow-reads-when-down`), would hide an outage and lose
+ * deletions. Each read makes its own probe, in its caller's coroutine: an answer to another slot, or to an earlier read,
+ * says nothing about this one. Only the check of the seeds is shared ([SeedCheck]).
+ */
+internal class ClusterCheck(
+    private val seedsAnswer: suspend () -> Boolean,
+    private val probe: suspend (key: String) -> Unit,
+    private val timeoutMillis: Long,
+) {
+    /** Whether the cluster answers, asked for the read of [key] that failed. */
+    suspend fun answers(key: String): Boolean = seedsAnswer() || probeAnswers(key)
+
+    private suspend fun probeAnswers(key: String): Boolean =
+        try {
+            withTimeoutOrNull(timeoutMillis) { probe(key) } != null
+        } catch (_: Exception) {
+            // A CancellationException is the caller's own only if its coroutine is cancelled; else it is of GLIDE's future.
+            currentCoroutineContext().ensureActive()
+            false
+        }
+}
 
 /**
  * The TCP check of the seeds (of a cluster, or the one server of standalone): whether any address of the configured host answers on its port. Callers

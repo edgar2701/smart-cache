@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Checks the Gradle dependency verification (AT-OS13, ADR-027): SHA-256 checksums only, no signatures,
-# no keys and no keyring. Exits 0 when all checks pass, and exits 1 after printing each failed item.
+# no keys and no keyring. Only release/consumer-check may trust one artifact, the library under test.
+# Exits 0 when all checks pass, and exits 1 after printing each failed item.
 #
 # Usage: scripts/check-gradle-verification.sh [repository-root]
 
@@ -17,10 +18,23 @@ fail() {
   failures=$((failures + 1))
 }
 
+# The only <trust> element that <file> may hold: it must be there once, whole on one line, with no
+# other attribute than the optional reason.
+check_only_library_trusted() { # file label
+  local whole='<trust group="io\.github\.edgar2701" name="smart-cache"( reason="[^"]*")?[[:space:]]*/>'
+  # Occurrences, not lines. <trusted-artifacts> does not match.
+  local all good
+  all=$(grep -oE '<trust([[:space:]/>]|$)' "$1" | wc -l)
+  good=$(grep -oE "$whole" "$1" | wc -l)
+  [ "$all" -eq 1 ] && [ "$good" -eq 1 ] \
+    || fail "AT-OS13: $2: only io.github.edgar2701:smart-cache may be trusted"
+}
+
 # Applies the AT-OS13 metadata rules to <dir>/gradle/verification-metadata.xml.
-# <label> names the directory in messages.
+# <label> names the directory in messages. A third argument "trusts-library" allows the one trusted
+# artifact of check_only_library_trusted.
 check_metadata() {
-  local dir="$1" label="$2"
+  local dir="$1" label="$2" trust="${3:-}"
   local file="$dir/gradle/verification-metadata.xml"
 
   if [ ! -f "$file" ]; then
@@ -34,8 +48,13 @@ check_metadata() {
     || fail "AT-OS13: $label: verify-signatures is not false"
 
   # No keys, no trust shortcuts: every artifact is covered by its own SHA-256 entry.
-  local element
-  for element in ignored-keys trusted-keys trusted-key trusting trusted-artifacts pgp; do
+  local element forbidden="ignored-keys trusted-keys trusted-key trusting pgp"
+  if [ "$trust" = "trusts-library" ]; then
+    check_only_library_trusted "$file" "$label"
+  else
+    forbidden="$forbidden trusted-artifacts"
+  fi
+  for element in $forbidden; do
     if grep -qE "<$element([ />]|$)" "$file"; then
       fail "AT-OS13: $label: <$element> is not allowed"
     fi
@@ -82,6 +101,9 @@ EOF2
 # AT-OS13: the root build and build-logic (a build of its own) carry their metadata.
 check_metadata "$ROOT" "root build"
 check_metadata "$ROOT/build-logic" "build-logic/"
+# release/consumer-check resolves the library under test, which may not be published yet, so it cannot
+# pin its checksum: release/verify-signatures.sh checks the library's signature instead.
+check_metadata "$ROOT/release/consumer-check" "release/consumer-check/" trusts-library
 
 # AT-OS13: the wrapper pins the distribution SHA-256.
 if [ ! -f "$WRAPPER_PROPERTIES" ]; then

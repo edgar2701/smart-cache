@@ -176,16 +176,20 @@ class FacadeCancelBeforeStartTest {
         facade(remoteCaches(store, logger = logger)).use { caches ->
             val cache = caches.stringCache()
 
-            // While the caller waits, the failure is its own and is not logged.
+            // While the caller waits, the failure is its own and is not logged: the only line is the one of the key left
+            // undeleted, whose deletion is retried (task 10.4.1).
             val awaited = order(cache)
             runCurrent()
             assertTrue(awaited.isCompletedExceptionally)
-            assertEquals(emptyList<String>(), logger.messages)
+            val retried = logger.messages.single()
+            assertTrue(retried.startsWith("WARNING ") && "RequestException" in retried, retried)
 
             order(cache).cancelAtOnce()
             runCurrent()
 
-            val warning = logger.messages.single()
+            assertEquals(2, logger.messages.size, logger.text())
+            val warning = logger.messages.last()
+            assertTrue("had stopped waiting" in warning, warning)
             assertTrue(warning.startsWith("WARNING "), warning)
             assertTrue("RequestException" in warning, warning)
             assertFalse(SECRET_KEY in logger.text() || SECRET_VALUE in logger.text(), warning)

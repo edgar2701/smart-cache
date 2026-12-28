@@ -40,8 +40,17 @@ class AbandonedWriteRefusedTest {
         }
     }
 
-    private fun assertWarnings(count: Int) {
-        assertEquals(count, logger.messages.size, logger.text())
+    /**
+     * [count] lines of abandoned orders and, once a `DEL` was refused ([refused]), the one line that says the keys left
+     * undeleted are retried.
+     */
+    private fun assertWarnings(
+        count: Int,
+        refused: Boolean = count > 0,
+    ) {
+        val (abandoned, others) = logger.messages.partition { "had stopped waiting" in it }
+        assertEquals(count, abandoned.size, logger.text())
+        assertEquals(if (refused) 1 else 0, others.size, logger.text())
         logger.messages.forEach {
             assertTrue(it.startsWith("WARNING ") && "RequestException" in it, it)
         }
@@ -82,7 +91,7 @@ class AbandonedWriteRefusedTest {
                 runCurrent()
 
                 assertTrue(one.isCompletedExceptionally && two.isCompletedExceptionally)
-                assertWarnings(0)
+                assertWarnings(0, refused = true)
             }
         }
 
@@ -191,7 +200,7 @@ class AbandonedWriteRefusedTest {
 
                 assertTrue(refused is SmartCacheException, "$refused")
                 assertEquals(1, failed?.suppressed?.size)
-                assertWarnings(0)
+                assertWarnings(0, refused = true)
             }
         }
 

@@ -67,6 +67,7 @@ public class SmartCaches internal constructor(
                 caches = { synchronized(lock) { caches.values.toList() } },
                 checkpoints = runtime.checkpoints,
                 logger = runtime.logger,
+                ticker = runtime.ticker,
             ).also(store::follow)
         }
 
@@ -185,6 +186,9 @@ public class SmartCaches internal constructor(
     /** Test probe: loads in flight in the cache [name]. */
     internal fun loadsInFlight(name: String): Int = synchronized(lock) { caches[name] }?.loadsInFlight() ?: 0
 
+    /** Test probe: keys with an open mark held in memory now in the cache [name]. */
+    internal fun openMarks(name: String): Int = synchronized(lock) { caches[name] }?.openMarks() ?: 0
+
     /** Test probe: whether a thread waits for the lock of the mark of [encodedKey] in the cache [name]. */
     internal fun hasThreadWaitingForMark(
         name: String,
@@ -239,13 +243,16 @@ public class SmartCaches internal constructor(
          * enters outage mode and logs one warning: no operation waits for Valkey, which is probed every 5 s. Meanwhile
          * `get` goes to the source of truth (one load per key) and keeps nothing, unless the cache sets `outageTtl`: then
          * what it loads or `put`s stays in memory for `outageTtl`. `put`, `invalidate` and `write` end without error, and
-         * the keys they changed are deleted from Valkey when it answers again. A wrong host, port or TLS setting looks the
-         * same and starts the instance in outage mode; on a cluster, a wrong TLS setting throws instead, because a node
-         * answers.
+         * the keys they changed are deleted from Valkey when it answers again. A deletion that Valkey refuses then is tried
+         * again every 5 s until `ttl` passes, and meanwhile this instance asks the source for that key. A wrong host, port
+         * or TLS setting looks the same and starts the instance in outage mode; on a cluster, a wrong TLS setting throws
+         * instead, because a node answers. With a `requestTimeout` of more than about 5 s, a wrong TLS setting may
+         * throw instead.
          *
          * **When Valkey refuses an order** (permissions or data), only that operation fails: a load uses the source, and
          * `put`, `invalidate` and `write` throw [SmartCacheException] after trying ([InvalidationFailedException] from a
-         * `write` whose block completed). The user needs `PING`, `INFO` (the
+         * `write` whose block completed). The library tries to delete that key every 5 s until Valkey accepts it or
+         * `ttl` passes, and meanwhile this instance asks the source for it. The user needs `PING`, `INFO` (the
          * client uses it to connect) and `GET`, `SET` and `DEL` on the keys `prefix:*`; on a cluster also
          * `CLUSTER SLOTS`, granted on every node.
          *
@@ -296,13 +303,15 @@ public class SmartCaches internal constructor(
          * and what was already in memory keeps its `localTtl`. No notices are sent meanwhile, so another instance can serve
          * an old value until it expires in its memory. When Valkey answers again the instance subscribes if it was not yet
          * subscribed, deletes from Valkey the keys changed meanwhile, publishes their notices, empties its memory and goes
-         * back to normal. A user without `SUBSCRIBE` or without access to the channel keeps the instance in outage mode,
-         * with the warning in the log.
+         * back to normal. A deletion that Valkey refuses then is tried again every 5 s until `ttl` passes, and meanwhile this
+         * instance asks the source for that key. A user without `SUBSCRIBE` or without access to the channel keeps the
+         * instance in outage mode, with the warning in the log.
          *
          * **When Valkey refuses an order**, as in [remote]; the notice of a failed `put` or `invalidate` is published all
          * the same. A notice that Valkey refuses is logged and the operation succeeds; one that gets no
          * answer starts the outage mode, and its key is deleted and published again on recovery. The user needs, besides what
-         * [remote] needs, `PUBLISH` and `SUBSCRIBE` on the channel `prefix:inv`.
+         * [remote] needs, `PUBLISH`, `SUBSCRIBE` and `UNSUBSCRIBE` on the channel `prefix:inv`. `UNSUBSCRIBE` is used
+         * only on close: without it all works, but GLIDE writes one `ERROR` line per close.
          *
          * Each instance owns one Valkey client, which also receives the notices, and one daemon thread,
          * `smart-cache-timer`; [close] releases both. Neither the messages nor the logs hold keys, values or passwords.

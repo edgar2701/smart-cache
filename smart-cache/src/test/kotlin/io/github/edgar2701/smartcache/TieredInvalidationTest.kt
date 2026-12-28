@@ -322,25 +322,28 @@ class TieredInvalidationTest {
     fun `a publish that fails is logged without secrets and the operations succeed`() =
         runTest {
             val env = Pair2()
-            env.hub.publishFailure = L2StoreException("ClosingException", unavailable = true)
+            // Refused: a notice without an answer is outage mode (§3.2, UnansweredNoticeTest).
+            env.hub.publishFailure = L2StoreException("ClosingException", unavailable = false)
             val logger = CapturingLogger()
             val a = tieredCaches(env.l2, env.hub.bus(), logger = logger)
-            val users = a.cache<Long, UserDto>("users", source = CountingSource()::invoke) { ttl = 10.minutes }
-            users.get(1)
+            a.use {
+                val users = a.cache<Long, UserDto>("users", source = CountingSource()::invoke) { ttl = 10.minutes }
+                users.get(1)
 
-            users.invalidate(1)
-            users.put(2, UserDto("2", "VALUE-SECRET"))
-            assertEquals("saved", users.write(3) { "saved" })
+                users.invalidate(1)
+                users.put(2, UserDto("2", "VALUE-SECRET"))
+                assertEquals("saved", users.write(3) { "saved" })
 
-            assertNull(env.l2.peek("app:users:1"))
-            assertEquals(3, env.hub.published.size, "every publish was tried")
-            val warnings = logger.messages.filter { it.startsWith("WARNING") }
-            assertEquals(3, warnings.size, logger.text())
-            assertTrue(warnings.all { it.contains("ClosingException") }, logger.text())
-            for (secret in listOf("app:users", "VALUE-SECRET", "name-1", "\nusers\n")) {
-                assertFalse(logger.text().contains(secret), "'$secret' in the log: ${logger.text()}")
+                assertFalse(a.isInOutage(), "a refused notice is not outage mode")
+                assertNull(env.l2.peek("app:users:1"))
+                assertEquals(3, env.hub.published.size, "every publish was tried")
+                val warnings = logger.messages.filter { it.startsWith("WARNING") }
+                assertEquals(3, warnings.size, logger.text())
+                assertTrue(warnings.all { it.contains("ClosingException") }, logger.text())
+                for (secret in listOf("app:users", "VALUE-SECRET", "name-1", "\nusers\n")) {
+                    assertFalse(logger.text().contains(secret), "'$secret' in the log: ${logger.text()}")
+                }
             }
-            a.close()
         }
 
     @Test

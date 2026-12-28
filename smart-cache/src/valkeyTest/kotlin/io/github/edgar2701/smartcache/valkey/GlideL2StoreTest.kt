@@ -92,6 +92,19 @@ abstract class GlideL2StoreContract {
     }
 
     @Test
+    fun `the SET of a load is written while its value is current, and not sent once it is not`() =
+        runBlocking {
+            val current = key()
+            val changed = key()
+
+            assertTrue(store.setLoaded(current, "v".toByteArray(), 1.minutes, onlyIfAbsent = true) { true })
+            assertFalse(store.setLoaded(changed, "v".toByteArray(), 1.minutes, onlyIfAbsent = true) { false })
+
+            assertEquals("v", store.get(current)!!.decodeToString())
+            assertNull(store.get(changed), "a value that is no longer current is not handed to Valkey")
+        }
+
+    @Test
     fun `delete removes the value and deleting a missing key is not an error`() =
         runBlocking {
             val key = key()
