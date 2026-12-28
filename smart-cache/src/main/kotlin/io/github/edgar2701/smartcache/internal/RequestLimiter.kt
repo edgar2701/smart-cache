@@ -45,9 +45,10 @@ internal object RecoveryTraffic : CoroutineContext.Element, CoroutineContext.Key
  * **A hung Valkey.** A request with no answer tells the [gate] before it gives its turn back, so those in line find the
  * instance in outage mode and fail at once, without being sent, instead of each waiting for its own timeout.
  *
- * **Recovery** ([RecoveryTraffic]) is one coroutine per instance, with one request at a time: it takes no turn and does
- * not wait in line, but its writes do wait behind the uncompleted write of their key. The retries of the undeleted keys
- * are of the same kind, though they run in normal mode. [GLIDE_LIMIT] leaves room for it.
+ * **Recovery** ([RecoveryTraffic]) takes no turn and does not wait in line, but its writes do wait behind the
+ * uncompleted write of their key. It has at most [OutageLimits.KEYS_IN_FLIGHT] keys in flight, and so does the deletion
+ * of the leftover keys, which runs in normal mode, as the retries of the undeleted keys, one at a time, do. What a new
+ * outage leaves uncompleted of them stays counted by GLIDE until it completes. [GLIDE_LIMIT] leaves room for all of it.
  *
  * **One uncompleted write per key.** GLIDE does not keep the order of its calls (measured with 2.6.0): a `DEL` handed
  * to it while a `SET` of the key is uncompleted may be applied first, and the value stays. So a write waits until the
