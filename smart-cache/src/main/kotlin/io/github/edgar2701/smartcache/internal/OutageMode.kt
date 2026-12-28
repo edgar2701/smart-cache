@@ -742,7 +742,9 @@ internal class OutageMode(
     /**
      * One retry: once the `DEL` is accepted, the key leaves the set, is dropped here and then its notice goes out. A key
      * refused again after this `DEL` was given stays in the set, but is dropped and announced too: the `DEL` was applied.
-     * No `DEL` is sent once the ttl of the key has passed; [expireLocked] removes it in the next round.
+     * No retry is started once the ttl of the key has passed; [expireLocked] removes it in the next round. A `DEL`
+     * started before, and queued behind an uncompleted write of its key, may still be sent after the ttl: at most, it
+     * deletes a newer value, and the next read asks the source.
      */
     private suspend fun retryDelete(
         key: Pending,

@@ -46,7 +46,8 @@ public interface SmartCache<K : Any, V : Any> {
      * suppressed.
      *
      * A `write` made inside [block], on another cache, throws [InvalidationFailedException] too, and that cuts [block]
-     * short. So catching it means that your source is written only if [block] got to its end.
+     * short. So catching it does not prove that [block] got to its end, and what [block] committed before that `write`
+     * stays committed.
      *
      * Cancelling the caller does not stop the invalidation: it happens, and `write` returns after it.
      */

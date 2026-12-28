@@ -337,7 +337,7 @@ A change made **without** `write` or `invalidate` (another application, the exte
 
 In `remote` and `tiered`, if your block completed and Valkey then **refuses** to delete a key (permissions or data), `write` throws `InvalidationFailedException`. **Your source is already written**: do not run the write again as if it had failed. The exception does not carry the result of the block, so keep it inside the block. Valkey can keep the old value until `ttl`; the library tries to delete the key again every 5 s until Valkey accepts it or `ttl` passes, and meanwhile this instance asks the source for it.
 
-A `write` made **inside** your block, on another cache, throws the same exception and cuts your block short. So treat it as "my source is written" only if your block got to its end, as the examples check.
+A `write` made **inside** your block, on another cache, throws the same exception and cuts your block short. So treat it as "my source is written" only if your block got to its end, as the examples check. If it did not, what it committed before that `write` stays committed.
 
 If the block itself fails or is cancelled, you get its own error, with the refusal as a suppressed exception. A Valkey that does not answer is not a refusal: `write` returns normally and the key is deleted later (see [When Valkey fails](#when-valkey-fails)). `local` never throws this.
 
