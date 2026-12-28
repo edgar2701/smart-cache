@@ -957,18 +957,23 @@ Only text: `redactor` and the verification of the orchestrator.
 
 Plans, not commitments. Anything here can change before it is released. 0.1.1 contains fixes only (§7, task 10). Nothing here is started without its own tasks in §5 and §7, approved by the maintainer.
 
-### 0.2.0: observability and frameworks
+### 0.2.0: observability and TLS
 
-- **Core events.** The core exposes a small listener for cache events, with no new dependencies: hits and misses per level, loads (duration, success, failure, timeout), invalidations, and time spent in outage mode. Events never carry keys or values.
-- **OpenTelemetry (optional module).** Publishes the events as metrics. Depends only on the OpenTelemetry API. Delivered first.
-- **Micrometer (optional module).** The same metrics, with the same names, for applications that already use Micrometer.
-- **Spring Boot starter (optional module).** Configures caches and metrics from `application.yml`.
+The library does not depend on any framework, and nothing here changes that.
+
+- **Core events.** The core exposes a small listener for cache events, with no new dependencies: hits and misses per level, loads (duration, success, failure, timeout), invalidations, and time spent in outage mode. Events never carry keys or values. Delivered first.
 - **TLS with a private CA.** Connect to a Valkey server whose certificate is signed by a private authority.
+- **OpenTelemetry (optional module).** Publishes the events as metrics. Depends only on the OpenTelemetry API.
+- **README: use from Spring.** An example of the configuration class that creates and closes the caches, without a module or a dependency of the library.
 
-To settle when 0.2.0 is planned: the optional modules change decision C (§4), and the listener and the private CA add public API (§2.2).
+To settle when 0.2.0 is planned: the optional module changes decision C (§4), and the listener and the private CA add public API (§2.2).
 
 ### Under consideration
 
+Integrations with a framework or with another library are only made if users ask for them, and always as separate artifacts.
+
+- Micrometer (optional module): the same metrics, with the same names. With the core events, each application can already connect it.
+- Spring Boot starter (optional module): configures caches and metrics from `application.yml`. Spring Boot 3 and later require Java 17, and the library is Java 11.
 - Cache annotations for Spring (`@Cacheable` style).
 - Ktor integration.
 - Caching of absences: off by default, with its own short TTL.
