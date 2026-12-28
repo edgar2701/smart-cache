@@ -1003,22 +1003,152 @@ The keys deleted did not exist in Valkey: the cheapest case.
 
 Plans, not commitments. Anything here can change before it is released. 0.1.1 contains fixes only (§7, tasks 10 and 11). Nothing here is started without its own tasks in §5 and §7, approved by the maintainer.
 
-### 0.2.0: TLS and observability
+### 0.2.0: simpler to use, and proven
 
-The library does not depend on any framework, and nothing here changes that. It stays a single module without new dependencies (decision C, §4).
+**Design, pending the approval of the maintainer.** The tasks go to §5 and §7 after it. §2 and §3 describe 0.1.1 until the task that changes each point.
 
-- **TLS with a private CA and with a client certificate.** Both use the same configuration and the same tests. GLIDE 2.6.0 has options for both (seen in its classes, not tried). The first task measures them against a Valkey with TLS, standalone and cluster: right CA, wrong CA, another host name, and with and without a client certificate. The public API uses JDK types only.
-- **Core events and counters.** Counters that the application reads, for the frequent: hits and misses per level. A listener for the infrequent: loads (duration, success, failure, timeout), refused changes, and entry to and exit from outage mode. Neither carries keys, values or the exception of the source.
-- **README: create and close the caches in an application.** An example without a framework.
+**Why.** The first real integration (Kotlin, a blocking service, `tiered`) showed what an application still has to write by hand, and two promises have no proof: how the library compares with using Valkey directly, and a real failover. The order of priorities is the maintainer's: prove, pay the debts, simplify.
 
-To settle before writing the tasks:
+**Goals**
+1. `write` is correct without a `try/catch`, and the application learns of a refused change through an event, not through a log line.
+2. An application configures Valkey from a URL, and the log of GLIDE without declaring GLIDE.
+3. A published comparison with Valkey used directly, also where the library loses.
+4. A server whose certificate is signed by a private CA, or that asks for a client certificate, can be used.
+5. A new project gets from the README to a working `tiered` cache without reading the whole page.
 
-- The listener and the TLS options add public API (§2.2), and what is published is hard to change. In particular: where the listener is registered, so that it sees an outage at startup and the existing functions stay binary compatible.
-- What happens if the listener throws or blocks, on which thread it is called (never with a lock held) and in which order.
-- What counts as a hit or a miss: a caller that joins a load, a `null`, unreadable bytes, a key that skips Valkey.
-- Whether invalidations are counted, and which: own, received or both.
-- The cost of the counters on a read from memory, measured.
-- Whether the private CA replaces those of the system or is added to them, and what happens when a certificate is renewed.
+**It would be a failure if** `write` hid a refusal from an application that registered a listener; if a listener that fails or blocks affected the cache; if the comparison were chosen to favor the library; or if updating from 0.1.1 did not compile (except with warnings treated as errors, because of the deprecation).
+
+**Constraints.** A single module, no new dependency, no framework, Java 11, JDK and Kotlin types only in the public API. Kotlin and Java get the same. Events, like logs and exceptions, carry no keys, values, passwords or exception of the source.
+
+#### A refused change: `write` and the events
+
+Today `write` throws `InvalidationFailedException` when its block completed and Valkey refused the deletion. The change is committed, but the caller sees an error, and a `write` inside the block of another cuts it short. It was never a complete signal either: with a Valkey that does not answer, the old value can stay just the same and `write` returns normally.
+
+*Approaches considered:* (1) the exception carries the result: it still needs a `catch`, and with a nested `write` the result may be the inner one; (2) a function that returns result and status: two ways to write, and the easy one stays wrong; (3) `write` returns the result and an event reports the refusal; (4) a setting that chooses: the same call would do different things. **Decided by the maintainer (2026-12-28): (3), with an optional and very visible listener.** An independent review reached the same one. The price: the caller of `write` does not learn that the deletion of its own key was refused, as already happens in an outage.
+
+- `write` and `writeAll` return the result of the block if it completed, whether Valkey accepts the deletion, refuses it or does not answer. Their signatures do not change.
+- If the block fails or is cancelled, nothing changes: its error, with that of the deletion as suppressed.
+- `invalidate` and `put` still throw `SmartCacheException`: the change of the cache is all they do. They also report the event.
+- `InvalidationFailedException` is deprecated and no longer thrown. It is removed in 1.0.
+- A deletion or a store that fails with something that is not an `L2StoreException` throws today without leaving the key undeleted. Before `write` stops throwing, any `Exception` of the order, a `CancellationException` that is not the caller's included, is treated as a refusal, with its class name. An `Error` also leaves the key undeleted, and is still thrown, also by `write`.
+
+```kotlin
+public class SmartCaches {
+    public companion object {                                    // with @JvmStatic; the two without listener stay
+        public fun remote(config: ValkeyConfig, prefix: String, listener: SmartCacheListener): SmartCaches
+        public fun tiered(config: ValkeyConfig, prefix: String, listener: SmartCacheListener): SmartCaches
+    }
+}
+
+public interface SmartCacheListener {                            // every function does nothing by default
+    public fun onRefusedChanges(event: RefusedChangesEvent) {}
+    public fun onOutageStarted(event: OutageStartedEvent) {}
+    public fun onOutageEnded(event: OutageEndedEvent) {}
+}
+
+public class RefusedChangesEvent {                               // internal constructor
+    public val cacheName: String
+    public val refused: Long     // keys whose change Valkey refused
+    public val deleted: Long     // refused keys that Valkey later accepted to delete or replace
+    public val expired: Long     // refused keys whose ttl passed first: the old value is gone from Valkey
+    public val untracked: Long   // changes that nobody will send to Valkey any more: limit full, or close()
+    public val waiting: Int      // refused keys of this cache not deleted yet
+}
+
+public class OutageStartedEvent {                                // internal constructor
+    public val atStartup: Boolean
+    public val reason: String    // the class name of the failure, as in the log
+}
+
+public class OutageEndedEvent                                    // internal constructor; no data yet
+```
+
+The constructors are internal so that data can be added. The KDoc shows a listener that passes the numbers to a function of the application, which is what an application can test.
+
+**What is counted.** The four `Long` count since the previous event of that cache; `waiting` is the state at that moment. The instance keeps the set of keys reported as refused and not closed yet:
+
+- A key enters on its first refusal (`refused` +1), also if the refusal arrives with the instance already in outage mode. It stays while it is undeleted, pending, being recovered or leftover, so an outage, a recovery that fails halfway or another refusal of the same key count nothing.
+- It leaves once: `deleted`, when a `DEL` or `SET` of it succeeds, also that of a recovery; `expired`; or `untracked`.
+- `untracked` counts changes, not keys: one that does not fit counts each time, also in an outage. One that was refused and does not fit adds to `refused` and to `untracked`. It also counts what a failed recovery cannot put back. A key whose notice alone failed is not counted. At `close()` it is an upper bound.
+- A value that cannot be encoded reports nothing: Valkey refused nothing.
+
+**How it is reported.**
+
+- **Registered at creation,** because an outage can start inside `remote` or `tiered`. So the first event can arrive before they return.
+- **Aggregated per cache:** the first event goes out at once, and then at most one per second and cache; what waits for that limit goes out when it passes, without needing another change. Never one per key.
+- **On a daemon thread of its own,** `smart-cache-events`, that only exists with a listener: never on a thread of GLIDE or of the caller, and never with a lock held. One event at a time. It belongs to `CacheRuntime`, as `smart-cache-timer`: tests replace its clock and its dispatcher, and it stops if the creation fails.
+- **Order:** the start and the end of an outage alternate. There is no order between them and the refused changes.
+- **If the listener throws** any `Throwable`, the class name is logged once per class and the next events go on. **If it blocks,** only the events wait: the counts add up, and of the outage it only receives the current state, if it differs from the last one it received. So the memory is bounded. It can call the cache.
+- **`close()`** leaves one last event per cache, with what is left as `untracked`, and waits at most 1 s more for the listener. If the listener is still busy, or is the one that called `close()`, the last events are discarded and only the `WARNING` of `close()` tells. No call starts after the first `close()` returns; one already running is not interrupted. Closing during an outage does not report its end. A change that ends after `close()` is only logged, as today.
+- **Log:** today it says that the refusals began, not each one, because the exception told the rest. A line is added, at most one per minute and cache: how many changes were refused, and how many are not tracked, since the last one.
+- **Without a listener** everything works and only the log tells. To make it visible: every `remote` and `tiered` example registers one, "Before production" asks for it, and it is the first entry of the changelog.
+
+#### Less code to configure
+
+**`ValkeyConfig.fromUrl(url: String)`,** with `@JvmStatic`. The rest is set with the existing `with...`, the cluster included.
+
+- `redis` and `valkey` mean without TLS; `rediss` and `valkeys`, with TLS. Port 6379 if missing. IPv6 in brackets, and host names with `_`, which `java.net.URI` does not read as a host.
+- `:password@` or `user:password@`, percent-decoded as UTF-8; a `+` is a `+`. `:@` means no password. A user without a password, or with an empty one, is rejected, and so is a malformed `%`.
+- The scheme ignores case, and the brackets of an IPv6 address do not stay in the host.
+- The path can be empty, `/` or `/0`. Another database, a query or a fragment is rejected, not ignored.
+- Every error is an `IllegalArgumentException` that says which part is wrong, never its content, and without a cause: that of `URISyntaxException` holds the whole URL.
+
+**`SmartCaches.setValkeyClientLog(level: System.Logger.Level)`** and an overload with `fileName: String`, both with `@JvmStatic`. They configure the native log of GLIDE, so that an application does not have to declare `valkey-glide` with the version of this library. Only `OFF`, `ERROR`, `WARNING` and `INFO`: with more detail, that the password does not appear is not verified. It affects the whole JVM, so the library never calls it by itself. The SLF4J bridge still belongs to the application.
+
+**No blocking variant of the API:** it is well explained, and an application with coroutines does not need it.
+
+#### TLS with a private CA and with a client certificate
+
+`ValkeyConfig.withTrustedCertificates(pem: ByteArray)` and `withClientCertificate(certificatePem: ByteArray, privateKeyPem: ByteArray)`. The arrays are copied; `toString` only says whether they are set; with TLS off, the call that completes the combination throws `IllegalArgumentException`. The private key is treated as the password. GLIDE 2.6.0 has the options (`TlsAdvancedConfiguration`), not tried yet. So the task starts by measuring, standalone and cluster: right CA, wrong CA, another host name, with and without a client certificate, whether the CA replaces those of the system or is added to them, and whether a wrong CA starts a single server in outage mode, as a wrong TLS setting does today, with a log line that says to check it. If what is measured does not allow these signatures, it stops and asks. Turning off the verification of the certificate is not offered. Renewing a certificate means creating the instance again.
+
+#### Proof: comparison with Valkey used directly
+
+A program of its own, outside `build` and CI, that anyone can repeat with one command. No new dependency. It compares `remote`, `tiered` and the code that is usually written by hand with GLIDE: `GET`, decode, or read the source and `SET` with TTL; on a change, write the source and `DEL`. The same client, codec, values, TTL and request timeout in the three.
+
+| Scenario | What is measured |
+|---|---|
+| Repeated reads, 1 and 64 callers | Reads per second, p50 and p99 |
+| Changes, 1 and 64 callers, on different keys and on a single one | Changes per second, p50 and p99 |
+| 1 000 simultaneous reads of a missing key, source of 50 ms | Calls to the source, and time until all have the value |
+| Two instances that read and change the same keys | Old values read, and for how long |
+| Valkey down 10 s, with reads and changes: once paused, once stopped and started with its data | Errors, slowest operation, calls to the source, and old values after it is back |
+
+- **The code by hand,** fixed so that two people write the same: a read that fails is caught and uses the source; a `DEL` that fails is logged and not retried; the same limit of requests in flight as the library.
+- **An old value:** each value carries a version that grows. A read is old if it started after a change returned and gives a lower version. The two instances run in one JVM, with one clock.
+- The size of the values, the number of keys, the hit rate, the TTL and the calls that the source admits at once are fixed and published.
+- At least three runs per scenario, alternating the order; the median and the range are published, with the machine, the versions and the command.
+- The result goes to `docs/performance.md` whatever it is, with what the library costs in a plain read and in a change (in `tiered`, a `DEL` and a `PUBLISH`; and the changes of one key go one at a time, §3.2). It says that the server is local, without a real network, and that the code by hand could be improved: the comparison is with the usual one, not with the best possible.
+- No threshold in CI: the numbers depend on the machine.
+- It runs first, on 0.1.1, and again before publishing, to see whether the events cost anything.
+
+#### Debts
+
+- **Real failover,** with a real Valkey: a cluster with replicas whose primary stops, and a single server that becomes a replica (`READONLY`) and then a primary again. It checks what §3.3 and §3.4 say. If it shows a failure, it is reported before fixing it; what loses data beyond §3.3 and §3.4 stops the publication until the maintainer decides.
+- **`check-gradle-verification.sh`** also rejects the verification turned off outside its XML: `--dependency-verification` or `-F` with `off` or `lenient` in workflows and scripts, `org.gradle.dependency.verification` with those values in the `gradle.properties` of the repository, and `disableDependencyVerification` in the build scripts. It does not look at the home directory.
+- **README:** the first page keeps what is needed to choose a mode, start, and go to production; the detail moves to pages under `docs/`, which the build already compiles. Nothing is deleted without saying where it went.
+
+#### Order
+
+| | Task | Why there |
+|---|---|---|
+| 1 | Comparison with Valkey used directly | It measures 0.1.1 before touching it |
+| 2 | Listener and events | `write` cannot stop throwing before they exist |
+| 3 | `write` returns the result | Depends on 2 |
+| 4 | URL and log of GLIDE | Independent |
+| 5 | Real failover | It uses the events to check what is reported |
+| 6 | TLS | Independent; it starts by measuring |
+| 7 | README, and the verification script | It describes what is already done |
+| 8 | Publication of 0.2.0 | Repeats the comparison |
+
+#### Out of 0.2.0
+
+- **Counters of hits and misses, and events of loads: to 0.3.0.** None of the goals needs them, and what counts as a hit has to be settled first: a caller that joins a load, a `null`, unreadable bytes, a key that skips Valkey.
+- An event for a notice that Valkey refuses (`PUBLISH`): the old value lasts at most `localTtl`.
+- Several listeners, removing one, or choosing its thread. A `write` that returns the status. Accepting in one mode the options of another.
+
+### 0.3.0: counters
+
+Counters that the application reads: hits and misses per level, and events of loads (duration, success, failure, timeout). To settle: the definitions above, whether invalidations are counted (own, received or both), and the measured cost on a read from memory.
 
 ### Under consideration
 
