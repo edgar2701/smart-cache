@@ -767,8 +767,9 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 **Origin:** the audit of the tag `v0.1.0` (2026-12-24) and the findings left open by tasks 9.1 and 9.2. The audit reproduced the failures of 10.1 to 10.4 and point 1 of 10.6; its tests are not in the repository, so `probador` writes them again. The points of 10.5 were only seen by reading the code: each is first reproduced with a failing test; if it is not reproduced, it is noted here and nothing is changed.
 
 **Stays out of 0.1.1**
-- TLS with a private CA (0.2.0, §8) or a client certificate: they add public API. 10.7 documents the limit.
-- The recovery that may not finish under sustained writes (§3.2), a `DEL` that shares the send of another waiting one of its key, and a size limit for the waiting queue: improvements without a decision.
+- TLS with a private CA or a client certificate (0.2.0, §8): they add public API. 10.7 documents the limit.
+- The recovery that may not finish under sustained writes (§3.2): 0.2.0, §8.
+- A `DEL` that shares the send of another waiting one of its key, and a size limit for the waiting queue: improvements without a decision.
 - New versions of GLIDE, Kotlin and the other dependencies: §5.1 and the classification of errors are measured with GLIDE 2.6.0.
 - *Standalone* startup that throws with a `requestTimeout` of more than about 5 s behind something that accepts and closes the connection: the type of the error does not tell it from a refusal, and the message is not read. It stays documented.
 - The TCP check that lengthens the *standalone* startup: it lasts at most `requestTimeout` per address, which whoever uses the library chooses. 10.7 documents it.
@@ -947,7 +948,7 @@ Only text: `redactor` and the verification of the orchestrator.
 
 **Goal:** leave the version ready. **Edgar does the publishing and creates the tag**, with `docs/publishing.md`.
 
-- `smartcache.version` = 0.1.1, the coordinates of the README and the entry of `CHANGELOG.md` with the date of publication: what changes for whoever uses the library, and the *Known issues* that remain.
+- `smartcache.version` = 0.1.1, the coordinates of the README and the entry of `CHANGELOG.md` with the date of publication: what changes for whoever uses the library, and the *Known issues* that remain, those of 0.1.0 included if they still apply.
 - All the commands of `CLAUDE.md`, and `release/consumer-check/run.sh` against the local repository. CI with JDK 11, 17 and 21.
 - The dump of the ABI is identical to that of `v0.1.0`.
 
@@ -957,23 +958,31 @@ Only text: `redactor` and the verification of the orchestrator.
 
 Plans, not commitments. Anything here can change before it is released. 0.1.1 contains fixes only (§7, task 10). Nothing here is started without its own tasks in §5 and §7, approved by the maintainer.
 
-### 0.2.0: observability and TLS
+### 0.2.0: recovery, TLS and observability
 
-The library does not depend on any framework, and nothing here changes that.
+The library does not depend on any framework, and nothing here changes that. It stays a single module without new dependencies (decision C, §4).
 
-- **Core events.** The core exposes a small listener for cache events, with no new dependencies: hits and misses per level, loads (duration, success, failure, timeout), invalidations, and time spent in outage mode. Events never carry keys or values. Delivered first.
-- **TLS with a private CA.** Connect to a Valkey server whose certificate is signed by a private authority.
-- **OpenTelemetry (optional module).** Publishes the events as metrics. Depends only on the OpenTelemetry API.
-- **README: use from Spring.** An example of the configuration class that creates and closes the caches, without a module or a dependency of the library.
+- **Recovery under sustained writes.** Today the recovery may not finish until the writes slow down (§3.2). It must finish while they go on. First it is reproduced with a test, and the rate to withstand is set.
+- **TLS with a private CA and with a client certificate.** Both use the same configuration and the same tests. GLIDE 2.6.0 has options for both (seen in its classes, not tried). The first task measures them against a Valkey with TLS, standalone and cluster: right CA, wrong CA, another host name, and with and without a client certificate. The public API uses JDK types only.
+- **Core events and counters.** Counters that the application reads, for the frequent: hits and misses per level. A listener for the infrequent: loads (duration, success, failure, timeout), refused changes, and entry to and exit from outage mode. Neither carries keys, values or the exception of the source.
+- **README: create and close the caches in an application.** An example without a framework.
 
-To settle when 0.2.0 is planned: the optional module changes decision C (§4), and the listener and the private CA add public API (§2.2).
+To settle before writing the tasks:
+
+- The listener and the TLS options add public API (§2.2), and what is published is hard to change. In particular: where the listener is registered, so that it sees an outage at startup and the existing functions stay binary compatible.
+- What happens if the listener throws or blocks, on which thread it is called (never with a lock held) and in which order.
+- What counts as a hit or a miss: a caller that joins a load, a `null`, unreadable bytes, a key that skips Valkey.
+- Whether invalidations are counted, and which: own, received or both.
+- The cost of the counters on a read from memory, measured.
+- Whether the private CA replaces those of the system or is added to them, and what happens when a certificate is renewed.
 
 ### Under consideration
 
-Integrations with a framework or with another library are only made if users ask for them, and always as separate artifacts.
+Integrations with a framework or with another library are only made if users ask for them, and always as separate artifacts. With the events and counters, each application can already connect its own metrics.
 
-- Micrometer (optional module): the same metrics, with the same names. With the core events, each application can already connect it.
-- Spring Boot starter (optional module): configures caches and metrics from `application.yml`. Spring Boot 3 and later require Java 17, and the library is Java 11.
+- OpenTelemetry (optional module): publishes the events and counters as metrics. Depends only on the OpenTelemetry API. It would change decision C (§4).
+- Micrometer (optional module): the same metrics, with the same names.
+- Spring Boot starter (optional module): configures the caches from `application.yml`. Spring Boot 3 and later require Java 17, and the library is Java 11.
 - Cache annotations for Spring (`@Cacheable` style).
 - Ktor integration.
 - Caching of absences: off by default, with its own short TTL.
