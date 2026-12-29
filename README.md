@@ -34,6 +34,8 @@ Which mode to choose, the examples and when Valkey directly is enough are recomm
 | Changes per second, 1,000 keys | 65,000 | 29,566 | 70,691 |
 | Changes per second, a single key | 1,679 | 1,844 | 73,773 |
 
+The row of old reads covers only the time while Valkey is paused. After an outage, `remote` and `tiered` can also return old values, and so did the code by hand once Valkey was back after being stopped: see [what to look at](docs/performance.md#what-to-look-at).
+
 Medians of 3 runs on an Apple M1 (8 cores, 16 GiB), with Valkey in Docker on the same machine and no real network. They are not a promise: on another machine they change. `local` was not measured. The ranges, the conditions and the code by hand are in [Performance](docs/performance.md).
 
 ## Quick start
