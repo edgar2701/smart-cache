@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- An optional listener, `SmartCacheListener`, that you pass to `SmartCaches.remote` or `SmartCaches.tiered`: it tells your application when an outage of Valkey starts and ends. It runs on a daemon thread of its own, `smart-cache-events`, so a listener that is slow or fails does not affect the cache. With a listener, `close()` can take up to 1 s more.
 - A comparison of `remote` and `tiered` with Valkey used directly, that anyone can repeat, in `docs/performance.md`.
 
 ## [0.1.1] - 2026-12-28

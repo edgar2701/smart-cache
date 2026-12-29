@@ -2,12 +2,16 @@
 package io.github.edgar2701.smartcache.internal
 
 import com.github.benmanes.caffeine.cache.Ticker
+import io.github.edgar2701.smartcache.SmartCacheListener
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import java.util.concurrent.Executor
 import java.util.concurrent.ForkJoinPool
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -22,7 +26,10 @@ import kotlin.time.Duration.Companion.seconds
  * [timerDispatcher] runs the `loadTimeout` deadlines. It must not be the [dispatcher] of the loads: a source that blocks
  * its thread can occupy every thread of that one, and the deadline that releases its waiters would never run. When
  * it is not given, the runtime creates one daemon thread, shared by all the caches of the `SmartCaches`, and owns it
- * until [shutdownTimer].
+ * until [stopThreads].
+ *
+ * [eventDispatcher] runs the calls to [listener]. When it is not given and there is a listener, the runtime owns one more
+ * daemon thread, `smart-cache-events`, created on the first event and stopped by [stopThreads].
  */
 internal class CacheRuntime(
     val ticker: Ticker = Ticker.systemTicker(),
@@ -33,6 +40,10 @@ internal class CacheRuntime(
     val logger: System.Logger = System.getLogger(LOGGER_NAME),
     /** The most that `close()` waits, in real time, to send what is under way to Valkey. */
     val closeWait: Duration = 5.seconds,
+    listener: SmartCacheListener? = null,
+    eventDispatcher: CoroutineDispatcher? = null,
+    /** The most that `close()` waits, in real time, for the listener. */
+    val listenerWait: Duration = 1.seconds,
 ) {
     private val timerThreadRef = AtomicReference<Thread?>()
     private val ownedTimer: ScheduledThreadPoolExecutor? = if (timerDispatcher == null) newTimerThread(timerThreadRef) else null
@@ -40,19 +51,50 @@ internal class CacheRuntime(
     val timerDispatcher: CoroutineDispatcher =
         timerDispatcher ?: ownedTimer!!.asCoroutineDispatcher()
 
+    private val eventsThreadRef = AtomicReference<Thread?>()
+    private val ownedEvents: ThreadPoolExecutor? =
+        if (listener != null && eventDispatcher == null) newEventsThread(eventsThreadRef) else null
+
+    /** `null` without a listener. */
+    val events: EventDelivery? =
+        listener?.let { EventDelivery(it, eventDispatcher ?: ownedEvents!!.asCoroutineDispatcher(), logger) }
+
     /** Tasks waiting in the owned timer's queue, cancelled ones included. Used by tests; 0 for an injected timer. */
     fun timerQueueSize(): Int = ownedTimer?.queue?.size ?: 0
 
     /** Test probe: the `smart-cache-timer` thread of this runtime, once it exists. */
     fun timerThread(): Thread? = timerThreadRef.get()
 
-    /** Stops the timer thread if this runtime created it. Call it after the caches are closed. */
-    fun shutdownTimer() {
+    /** Test probe: the `smart-cache-events` thread of this runtime, once it exists. */
+    fun eventsThread(): Thread? = eventsThreadRef.get()
+
+    /**
+     * Stops the threads that this runtime created. Call it after the caches are closed, or when their creation failed.
+     * Events not delivered yet are discarded without waiting; a call to the listener under way is not interrupted.
+     */
+    fun stopThreads() {
+        events?.close(Duration.ZERO)
         ownedTimer?.shutdownNow()
+        // Not shutdownNow(): it would interrupt the listener.
+        ownedEvents?.shutdown()
     }
 
     internal companion object {
         const val LOGGER_NAME = "io.github.edgar2701.smartcache"
+
+        /** One thread, not started until the first task. */
+        fun newEventsThread(created: AtomicReference<Thread?>): ThreadPoolExecutor {
+            // This thread runs application code: it takes the class loader of who creates the runtime, not the one of
+            // whichever thread happens to detect the first outage.
+            val loader = Thread.currentThread().contextClassLoader
+            return ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue()) { task ->
+                Thread(task, "smart-cache-events").apply {
+                    isDaemon = true
+                    contextClassLoader = loader
+                    created.set(this)
+                }
+            }
+        }
 
         fun newTimerThread(created: AtomicReference<Thread?>): ScheduledThreadPoolExecutor =
             ScheduledThreadPoolExecutor(1) { task ->

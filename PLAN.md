@@ -60,7 +60,7 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 - **`put`:** optional, for whoever already has the complete new value. It writes only to the cache, never to the source, and also notifies.
 - **`null` from the source:** it is returned and not stored; the next `get` queries it again.
 - **Keys:** `String`, `Int`, `Long` and `UUID` are written with `toString()`. Any other type requires a `key` function when creating the cache; without it, it is rejected (decision H). An empty key, or one with a lone UTF-16 *surrogate* (half a pair; in UTF-8 it would be `?` and two keys would share an entry), throws `IllegalArgumentException` in all modes and operations, before touching the source, memory, Valkey or the channel; `write` does not run the block. A valid pair (an emoji) is accepted. The message does not carry the key.
-- **Closing:** `close()` waits at most 5 s for the changes already requested to reach Valkey (§3.2), in `tiered` also at most 0.5 s to remove its subscription, and can be repeated. Afterwards, any operation throws `IllegalStateException`, and `write` does not run the write.
+- **Closing:** `close()` waits at most 5 s for the changes already requested to reach Valkey (§3.2), in `tiered` also at most 0.5 s to remove its subscription, and can be repeated. With a listener, it waits at most 1 s more for it (§3.2). Afterwards, any operation throws `IllegalStateException`, and `write` does not run the write.
 - **Own errors:** `SmartCacheException` and its subclasses `LoadTimeoutException` and `InvalidationFailedException` (§3.1). Those of the source and those of `write` arrive unwrapped, except a `CancellationException` from the source that does not come from `close()` or from `loadTimeout` (a `withTimeout` inside it or a source that cancels its own load): it arrives as `SmartCacheException` with the original as cause (§3.1). That of `write` is not wrapped, because the block runs in the caller's coroutine. The caller's cancellation is not wrapped either.
 - **Cache names and `prefix`:** `[A-Za-z0-9_.-]{1,64}`, ASCII only (they form the Valkey keys, the channel and the notices; a *surrogate* does not pass). A repeated name is rejected. The message does not carry the value.
 - **`ValkeyConfig`:** it is created with `ValkeyConfig.host(host)` and is immutable: each `with...` returns another instance. Default values: `port` = 6379, no user or password, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. The user is only set together with the password (`withCredentials`), so there is no "user without password"; `withPassword` afterwards changes only the password and keeps the user. `withPassword(null)` is "no password" (an undefined environment variable can be passed as is); with a user set it throws `IllegalArgumentException`. An invalid value throws `IllegalArgumentException` in the call that sets it. `toString()` does not show the password. `requestTimeout` must be > 0; above `Integer.MAX_VALUE` ms (about 24.8 days, the most GLIDE accepts) it is trimmed to that value, so that no order waits for Valkey without limit.
@@ -100,10 +100,12 @@ public class SmartCaches : AutoCloseable {                       // internal con
     public fun asAsync(): SmartCachesAsync                       // task 7
     override fun close()
 
-    public companion object {                                    // all three with @JvmStatic
+    public companion object {                                    // all with @JvmStatic
         public fun local(): SmartCaches
         public fun remote(config: ValkeyConfig, prefix: String): SmartCaches   // task 4
         public fun tiered(config: ValkeyConfig, prefix: String): SmartCaches   // task 5
+        public fun remote(config: ValkeyConfig, prefix: String, listener: SmartCacheListener): SmartCaches   // task 12.2
+        public fun tiered(config: ValkeyConfig, prefix: String, listener: SmartCacheListener): SmartCaches   // task 12.2
     }
 }
 
@@ -135,6 +137,18 @@ public class ValkeyConfig {                                      // private cons
         public fun host(host: String): ValkeyConfig
     }
 }
+
+public interface SmartCacheListener {                            // every function does nothing by default; task 12.2
+    public fun onOutageStarted(event: OutageStartedEvent) {}
+    public fun onOutageEnded(event: OutageEndedEvent) {}
+}
+
+public class OutageStartedEvent {                                // internal constructor
+    public val atStartup: Boolean
+    public val reason: String                                    // the class name of the failure, as in the log
+}
+
+public class OutageEndedEvent                                    // internal constructor; no data yet
 ```
 
 For Java (task 7), with `CompletableFuture`:
@@ -254,6 +268,8 @@ If the instance started down, in `tiered` it subscribes at recovery, after the `
 **Limits of the pending keys.** They live in memory, up to 100 000 per instance, counting the undeleted ones. If the instance restarts before they are deleted, or goes over that number (a notice in the log), L2 may keep the old value up to `ttl`.
 
 **The recovery under sustained writes.** Its length depends on the keys that are pending when its pass starts, up to one probe interval after Valkey comes back, not on the writes that go on arriving afterwards. Up to 0.1.0 it repeated step 1 until no key was left, one key at a time: measured with 10 s of outage, `tiered` did not return in 40 s with 1 000 changes per second, nor `remote` with 3 000.
+
+**Events.** Only with a listener, given to `remote` or `tiered` at creation. The start of an outage and its end (once the instance is back in normal mode) are noted in the same step that changes the mode, and are reported on a daemon thread of the instance, `smart-cache-events`, one call at a time, never on a thread of GLIDE or of a caller and never with a lock held. The first can arrive before `remote` or `tiered` return. Only the state is kept, not a queue: after each call, the listener receives the current state if it differs from the last one it received. So start and end alternate, and a listener that blocks can miss whole outages but delays nothing except the events. If it throws, the class name is logged, once per class, and the next events go on. It can call the cache. `close()` waits at most 1 s, in real time, for a call under way and for what is left to deliver, and then discards the rest: no call starts after the first `close()` returns, and one already running is not interrupted. If the listener is the one that calls `close()`, there is no such wait. Closing during an outage does not report its end. Events carry no keys, values or passwords.
 
 ### 3.3 What is guaranteed
 

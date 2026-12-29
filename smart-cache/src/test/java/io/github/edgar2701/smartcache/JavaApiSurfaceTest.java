@@ -63,4 +63,23 @@ final class JavaApiSurfaceTest {
             }
         }
     }
+
+    @Test
+    void theFactoriesAreStaticWithAndWithoutAListener() throws Exception {
+        for (String name : List.of("remote", "tiered")) {
+            for (Class<?>[] parameters : List.of(
+                    new Class<?>[] {ValkeyConfig.class, String.class},
+                    new Class<?>[] {ValkeyConfig.class, String.class, SmartCacheListener.class})) {
+                Method factory = SmartCaches.class.getMethod(name, parameters);
+                assertTrue(Modifier.isStatic(factory.getModifiers()), factory.toString());
+                assertEquals(SmartCaches.class, factory.getReturnType());
+            }
+        }
+    }
+
+    @Test
+    void everyFunctionOfTheListenerHasADefaultInJava() throws Exception {
+        assertTrue(SmartCacheListener.class.getMethod("onOutageStarted", OutageStartedEvent.class).isDefault());
+        assertTrue(SmartCacheListener.class.getMethod("onOutageEnded", OutageEndedEvent.class).isDefault());
+    }
 }
