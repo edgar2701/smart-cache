@@ -81,9 +81,10 @@ internal object Parameters {
             DOWN,
         )} "down", after that command returns; "returning", while the command that brings it back runs (`docker unpause`, or a start with its data); and ${text(
             BACK,
-        )} "back". The reads of "going down" and "returning" are in no column, because Valkey may still, or already, answer during them. The errors of "going down" are added to "down: errors", and its operations count in "going down and down: slowest operation"; the errors of "returning" are added to "back: errors". Calls to the source are counted when they are made, the rest by the phase in which the operation started. The errors of operations that started healthy are added to "down: errors". "back: slowest operation" covers "returning" and "back". No column counts the changes of the outage; their errors and times do count in the error and slowest-operation columns.
+        )} "back". The results have two cases, "down" and "back", with the same columns, each for the phase of its name. The reads of "going down" and "returning" are in neither case, because Valkey may still, or already, answer during them. In the case "down", "errors" also counts those of "going down" and of operations that started healthy, and "slowest operation" covers "going down" and "down". In the case "back", "errors" and "slowest operation" cover "returning" and "back". Calls to the source are counted when they are made, the rest by the phase in which the operation started. "last old read started after" counts from the start of the phase of the case; "still at the end" means that it started in the last second of that phase. No column counts the changes of the outage; their errors and times do count in the "errors" and "slowest operation" columns.
         - A reader or a writer waits for its answer, and then its pause, before its next operation, so a slow subject does fewer reads: compare the calls to the source per read, not only the calls.
         - An old read: it started after a change of its key had returned and gave an earlier version.
+        - "oldest age": how long the value of an old read had been old when the read started, counted from the first newer change that returned (in `paused` and `stopped`, that change may have been made before the phase). The column gives the oldest one.
         """.trimIndent()
 }
 

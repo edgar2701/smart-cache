@@ -41,10 +41,11 @@ internal suspend fun stopped(
 
 /**
  * One load that nothing interrupts, over five phases: healthy; going down, while the command that takes Valkey down
- * runs; down; returning, while the command that brings it back runs; and back. Going down and returning have no columns
- * of their own, because Valkey may still, or already, answer during them. The errors of healthy (of operations the outage cut off) and of the first are added to those of
- * down and its slowest operation counts for the outage, as the operations it cuts off start there; the errors of the
- * second are added to those of back.
+ * runs; down; returning, while the command that brings it back runs; and back. The result has two cases with the same
+ * figures, "down" and "back", for the phases of those names. Going down and returning have no case of their own, because
+ * Valkey may still, or already, answer during them. The errors of healthy (of operations the outage cut off) and of
+ * going down are added to those of down, and the slowest operation of going down counts for down, as the operations the
+ * outage cuts off start there; the errors and the slowest operation of returning count for back.
  */
 private suspend fun outage(
     server: StandaloneValkey,
@@ -56,9 +57,12 @@ private suspend fun outage(
     val source = VersionedSource(Parameters.SOURCE_DELAY, Parameters.SOURCE_ADMITS, Parameters.PAYLOAD_BYTES)
     return withInstances(server, kind, source, Parameters.INSTANCES) { instances ->
         withContext(Dispatchers.Default) {
+            var downAt = 0L
             var callsAtDown = 0L
             var callsAtReturning = 0L
             var backAt = 0L
+            var callsAtBack = 0L
+            var callsAtEnd = 0L
             val (healthy, goingDown, during, returning, after) =
                 readAndChangeInPhases(
                     instances,
@@ -74,6 +78,7 @@ private suspend fun outage(
                             withContext(Dispatchers.IO) { down() }
                         },
                         {
+                            downAt = System.nanoTime()
                             callsAtDown = source.calls
                             delay(Parameters.DOWN)
                         },
@@ -83,38 +88,70 @@ private suspend fun outage(
                         },
                         {
                             backAt = System.nanoTime()
+                            callsAtBack = source.calls
                             delay(Parameters.BACK)
+                            callsAtEnd = source.calls
                         },
                     ),
                 )
-            val callsDuring = callsAtReturning - callsAtDown
             listOf(
-                Measured(
-                    "",
-                    listOf(
-                        count("down: reads", during.reads),
-                        time("down: reads, p50", during.medianRead),
-                        count("down: errors", healthy.errors + goingDown.errors + during.errors),
-                        time("going down and down: slowest operation", maxOf(goingDown.slowest, during.slowest)),
-                        count("down: calls to the source", callsDuring),
-                        Figure("down: calls to the source per read", callsDuring.toDouble() / during.reads, Format.RATIO),
-                        count("down: old reads", during.oldReads),
-                        count("back: errors", returning.errors + after.errors),
-                        time("back: slowest operation", maxOf(returning.slowest, after.slowest)),
-                        count("back: old reads", after.oldReads),
-                        Figure("back: last old read started after", lastOldRead(after, backAt), Format.SINCE),
-                    ),
+                measured(
+                    case = "down",
+                    phase = during,
+                    errors = healthy.errors + goingDown.errors + during.errors,
+                    slowest = maxOf(goingDown.slowest, during.slowest),
+                    calls = callsAtReturning - callsAtDown,
+                    startedAt = downAt,
+                    lasts = Parameters.DOWN,
+                ),
+                measured(
+                    case = "back",
+                    phase = after,
+                    errors = returning.errors + after.errors,
+                    slowest = maxOf(returning.slowest, after.slowest),
+                    calls = callsAtEnd - callsAtBack,
+                    startedAt = backAt,
+                    lasts = Parameters.BACK,
                 ),
             )
         }
     }
 }
 
+/**
+ * The figures of one case: those of [phase], with the [errors] and the [slowest] operation that count for it, the
+ * [calls] to the source made during it, and when it [startedAt] and how long it [lasts].
+ */
+private fun measured(
+    case: String,
+    phase: Observed,
+    errors: Long,
+    slowest: Long,
+    calls: Long,
+    startedAt: Long,
+    lasts: Duration,
+) = Measured(
+    case,
+    listOf(
+        count("reads", phase.reads),
+        time("reads, p50", phase.medianRead),
+        count("errors", errors),
+        time("slowest operation", slowest),
+        count("calls to the source", calls),
+        Figure("calls to the source per read", calls.toDouble() / phase.reads, Format.RATIO),
+        count("old reads", phase.oldReads),
+        Figure("old reads, % of reads", 100.0 * phase.oldReads / phase.reads, Format.PERCENT),
+        time("oldest age", phase.oldestAge),
+        Figure("last old read started after", lastOldRead(phase, startedAt, lasts), Format.SINCE),
+    ),
+)
+
 private fun lastOldRead(
-    after: Observed,
-    backAt: Long,
+    phase: Observed,
+    startedAt: Long,
+    lasts: Duration,
 ): Double {
     // A read may start between the border and the taking of its time.
-    val since = ((after.lastOldReadAt ?: return NEVER) - backAt).coerceAtLeast(0)
-    return if (since >= (Parameters.BACK - 1.seconds).inWholeNanoseconds) ONGOING else since.toDouble()
+    val since = ((phase.lastOldReadAt ?: return NEVER) - startedAt).coerceAtLeast(0)
+    return if (since >= (lasts - 1.seconds).inWholeNanoseconds) ONGOING else since.toDouble()
 }
