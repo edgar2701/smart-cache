@@ -1021,14 +1021,15 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 
 **Goal:** published numbers, that anyone can repeat, of `remote` and `tiered` against the code usually written by hand with GLIDE. It measures 0.1.1: the code of the library does not change.
 
-**Files:** a source set `smart-cache/src/comparison`, declared in `smart-cache/build.gradle.kts` as `functionalTest` is, with a task `compareWithValkey`; `docs/performance.md`; a line in "More pages" of the README.
+**Files:** a source set `smart-cache/src/comparison`, declared in `smart-cache/build.gradle.kts` as `functionalTest` is, with a task `compareWithValkey` and another one, `comparisonTest`, for its tests; `docs/performance.md`; a line in "More pages" of the README.
 
 **Detail**
-- `build` compiles the source set, so that it does not rot, but does not run it. Neither does CI. The task fails without Docker and is never `UP-TO-DATE`.
+- `build` compiles the source set and runs its tests, without Docker, so that it does not rot, but does not run the comparison. Neither does CI. The task fails without Docker and is never `UP-TO-DATE`.
 - It uses the public API of the library, and the Docker helper of `valkeyTest`.
 - The code by hand is one class of its own, readable, and `docs/performance.md` shows it. It follows §8: a failed read uses the source, a failed `DEL` is logged and not retried, and the same limit of requests in flight, request timeout, codec and TTL as the library.
 - The six scenarios of §8 (the one of Valkey down counts as two), with `remote`, `tiered` and the code by hand. The order alternates in each run, with a warm-up that is not counted, and at least three runs.
 - Fixed and published: size of the values, number of keys, hit rate, TTL, simultaneous calls that the source admits, machine, versions and command.
+- In the outage the load is not interrupted, and what happens while Docker stops Valkey or brings it back is not counted as down: Valkey still, or already, answers.
 - The table is written by the program, not by hand. The whole comparison takes at most about 15 minutes, and one scenario can be run alone.
 - If a number contradicts the README or §3, the maintainer is told before publishing it.
 

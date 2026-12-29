@@ -669,6 +669,7 @@ fun configureGlideLoggingForJsonOutput() {
 - [ACL permissions, and connecting with an ACL user](docs/permissions.md)
 - [Valkey Cluster](docs/cluster.md)
 - [Compared with JetCache, Redisson and GLIDE client-side caching](docs/comparison.md)
+- [Performance, compared with Valkey used directly](docs/performance.md)
 
 ## Contributing and license
 
