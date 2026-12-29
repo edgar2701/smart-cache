@@ -1177,7 +1177,7 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 **Goal:** from the README to a working `tiered` cache without reading the whole page.
 
 **Detail**
-- The README keeps: what it is and the diagram, the installation, one example per mode in Kotlin and in Java with the listener, the options, `write` and `invalidate`, the guarantees, "Before production", and links. At most about 350 lines.
+- The README keeps: what it is and the diagram, "When to use it, and when not", the installation, one example per mode in Kotlin and in Java with the listener, the options, `write` and `invalidate`, the guarantees, "Before production", and links. At most about 350 lines.
 - To pages under `docs/`: values and how to change a stored class; blocking code; Valkey down and refused changes in detail; logs; testing a `tiered` cache.
 - An example without a framework that creates the caches at startup, from a URL and with a listener, and closes them at shutdown.
 - The summary has a table with each section of today and where it went. No guarantee or accepted risk is lost, and the links from other pages and from the KDoc still work.
@@ -1199,7 +1199,7 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 
 **Goal:** leave the version ready. **The maintainer publishes and creates the tag,** with `docs/publishing.md`.
 
-- The comparison of 12.1 is repeated, and `docs/performance.md` says what changed since 0.1.1.
+- The comparison of 12.1 is repeated, and `docs/performance.md` says what changed since 0.1.1. The figures of "When to use it, and when not" in the README are updated with it.
 - Version, README and changelog with its date: first, the change of `write`.
 - The ABI dump against that of `v0.1.1`: it only adds, plus the deprecation. The external project compiles without changes, and also uses the listener and `fromUrl`.
 - All the commands of `CLAUDE.md`, and `release/consumer-check/run.sh` against the local repository.
