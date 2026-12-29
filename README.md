@@ -2,15 +2,39 @@
 
 Cache library for Kotlin and Java with one API and three modes. It calls your **source of truth** (a database, an HTTP API) when a value is not cached, and runs one load per key and instance however many callers ask for it.
 
-| Mode | Where values live | Use it when |
-|---|---|---|
-| `local` | Memory of the process (Caffeine) | There is one instance, or instances may differ |
-| `remote` | Valkey (GLIDE client) | Instances must share the data |
-| `tiered` | Memory and Valkey, with invalidation notices over pub/sub | Shared data that is read very often |
-
 In Valkey, values are stored as protobuf; you write no codec.
 
 ![The three modes of smart-cache. In tiered, a read looks in memory, then in Valkey, then in the source of truth. A write changes the source, deletes the key in Valkey and notifies the other instances, which drop their copy. If Valkey stops answering, reads use memory or the source, and the changed keys are deleted when it is back.](docs/images/smart-cache.png)
+
+## When to use it, and when not
+
+Which mode to choose, the examples and when Valkey directly is enough are recommendations. Only the figures of the last table are measured.
+
+| Mode | Where values live | Use it when | For example |
+|---|---|---|---|
+| `local` | Memory of the process (Caffeine) | There is one instance, or instances may differ | Countries, currencies, texts that rarely change |
+| `remote` | Valkey (GLIDE client) | Instances must share the data | User profiles, orders already closed |
+| `tiered` | Memory and Valkey, with invalidation notices over pub/sub | Shared data that is read very often and changes little | A product catalog, shared settings |
+
+**Do not use it for:**
+
+- **Data that cannot be old**, such as a balance or the stock you are about to sell. The cache [can return an old value](#guarantees-you-can-read-old-data): read the source instead.
+- **Many changes to the same key**, such as a counter. In `remote` and `tiered` they are sent [one at a time](#when-valkey-fails), and the library has no increment operation.
+
+**Valkey directly is enough** when you need its own operations (counters, sets, queues), or when you can accept what a usual cache written by hand does: simultaneous reads of a missing key all reach the source, reads wait for the request timeout while Valkey does not answer, and a deletion that failed is not retried. With Valkey healthy and the key already there, `remote` was not faster than that code.
+
+**What you gain and lose** against a cache written by hand, with 64 callers except where it says otherwise:
+
+| | `remote` | `tiered` | By hand |
+|---|---|---|---|
+| Reads per second, keys already loaded | 60,789 | 7,030,081 | 59,892 |
+| Calls to the source, 1,000 simultaneous reads of a missing key | 1 | 1 | 1,000 |
+| Median read with Valkey paused, 32 readers | 5.9 ms | 1.50 µs | 1.01 s |
+| Old reads with Valkey paused, 32 readers | 0 % | 16.17 % | 0 % |
+| Changes per second, 1,000 keys | 65,000 | 29,566 | 70,691 |
+| Changes per second, a single key | 1,679 | 1,844 | 73,773 |
+
+Medians of 3 runs on an Apple M1 (8 cores, 16 GiB), with Valkey in Docker on the same machine and no real network. They are not a promise: on another machine they change. `local` was not measured. The ranges, the conditions and the code by hand are in [Performance](docs/performance.md).
 
 ## Quick start
 
