@@ -63,6 +63,24 @@ class VersionedSourceTest {
         }
 
     @Test
+    fun `a load with an odd delay takes exactly the delay and reads the version part way through`() =
+        runTest {
+            val source = source(delay = 5.milliseconds)
+            val changedBeforeTheRead = async { source.load(1) }
+            val changedAfterTheRead = async { source.load(2) }
+            advanceTimeBy(1)
+            runCurrent()
+            source.change(1)
+            advanceTimeBy(2)
+            runCurrent()
+            source.change(2)
+
+            assertEquals(1L, changedBeforeTheRead.await().version)
+            assertEquals(0L, changedAfterTheRead.await().version)
+            assertEquals(5L, testScheduler.currentTime)
+        }
+
+    @Test
     fun `a change in the first half of a load is seen`() =
         runTest {
             val source = source()

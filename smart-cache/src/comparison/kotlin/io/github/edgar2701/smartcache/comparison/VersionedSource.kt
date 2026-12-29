@@ -8,6 +8,7 @@ import kotlinx.serialization.Serializable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /** The value that is cached: the [version] of its key in the source and a payload that only takes room. */
 @Serializable
@@ -17,8 +18,8 @@ internal data class Item(
 )
 
 /**
- * The source of truth, in memory. A load takes [delay], reads the version half way through and has one of [admitted]
- * places while it lasts. A change takes no time.
+ * The source of truth, in memory. A load takes [delay], reads the version about half way through and has one of
+ * [admitted] places while it lasts. A change takes no time.
  */
 internal class VersionedSource(
     private val delay: Duration,
@@ -36,9 +37,11 @@ internal class VersionedSource(
     suspend fun load(key: Long): Item {
         begun.incrementAndGet()
         return places.withPermit {
-            delay(delay / 2)
+            // Whole milliseconds: `delay` rounds each wait up to one, so two halves of 2.5 ms would take 6 ms.
+            val firstHalf = (delay.inWholeMilliseconds / 2).milliseconds
+            delay(firstHalf)
             val version = versions[key] ?: 0L
-            delay(delay - delay / 2)
+            delay(delay - firstHalf)
             Item(version, payload)
         }
     }
