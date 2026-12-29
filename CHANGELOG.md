@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- A comparison of `remote` and `tiered` with Valkey used directly, that anyone can repeat, in `docs/performance.md`.
+
 ## [0.1.1] - 2026-12-28
 
 Fixes only: the public API does not change. If you use `remote` or `tiered`, update: 0.1.0 can serve an old value for longer than it should after a failover, a refused change or a load that coincides with a change.

@@ -125,3 +125,76 @@ val functionalTest by tasks.registering(Test::class) {
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
 }
+
+// comparison: the program that compares the library with Valkey used directly (docs/performance.md). Its own source
+// set (src/comparison), declared as functionalTest is. `check` runs only the tests of what decides the result, without
+// Docker, so that the source set does not rot.
+val comparisonCompilation =
+    kotlin.target.compilations.create("comparison") {
+        associateWith(valkeyTestCompilation)
+    }
+
+configurations.named("comparisonImplementation") { extendsFrom(configurations.testImplementation.get()) }
+configurations.named("comparisonRuntimeOnly") { extendsFrom(configurations.testRuntimeOnly.get()) }
+
+val comparisonTest by tasks.registering(Test::class) {
+    description = "Runs the tests of what decides the result of the comparison. Without Docker."
+    group = "verification"
+    testClassesDirs = comparisonCompilation.output.classesDirs
+    classpath =
+        files(
+            comparisonCompilation.output.allOutputs,
+            valkeyTestCompilation.output.allOutputs,
+            sourceSets.main.get().output,
+            comparisonCompilation.runtimeDependencyFiles,
+        )
+    // DocumentedCodeTest reads these as text: a change to them must run it again. `files`, not `file`: the document
+    // may not exist.
+    inputs
+        .files(rootProject.file("README.md"), rootProject.file("docs/performance.md"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .files(fileTree("src/comparison/kotlin") { include("**/HandWrittenCache.kt") })
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+tasks.named("check") { dependsOn(comparisonTest) }
+
+// The comparison itself, on demand only: it takes about 15 minutes and needs Docker. Neither `check` nor `build` runs it.
+// -Pcomparison.scenario=<name> runs one scenario; -Pcomparison.publish writes a complete run to docs/performance.md.
+val compareWithValkey by tasks.registering(JavaExec::class) {
+    description = "Compares the library with Valkey used directly. Fails without Docker."
+    group = "verification"
+    classpath =
+        files(
+            comparisonCompilation.output.allOutputs,
+            valkeyTestCompilation.output.allOutputs,
+            sourceSets.main.get().output,
+            comparisonCompilation.runtimeDependencyFiles,
+        )
+    mainClass.set("io.github.edgar2701.smartcache.comparison.MainKt")
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    maxHeapSize = "2g"
+    providers.gradleProperty("comparison.scenario").orNull?.let { systemProperty("comparison.scenario", it) }
+    // Given without a value or with "true"; "false" does not publish.
+    systemProperty(
+        "comparison.publish",
+        providers.gradleProperty("comparison.publish").orNull?.let { it.isEmpty() || it.toBoolean() } ?: false,
+    )
+    systemProperty(
+        "comparison.output",
+        layout.buildDirectory
+            .dir("comparison")
+            .get()
+            .asFile.path,
+    )
+    systemProperty("comparison.document", rootProject.file("docs/performance.md").path)
+    systemProperty(
+        "comparison.glide",
+        libs.versions.valkey.glide
+            .get(),
+    )
+    systemProperty("comparison.version", project.version.toString())
+    // The result depends on the machine and on Docker: never "UP-TO-DATE".
+    outputs.upToDateWhen { false }
+}

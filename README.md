@@ -626,7 +626,7 @@ It is always bounded, but the windows are real:
 - A lost notice: up to `localTtl`. Notices are really lost: about 3 s without delivery were measured during a GLIDE reconnection.
 - A load that coincides with a change made by another instance can write the previous value back to Valkey: up to `ttl` + `localTtl`.
 - While Valkey is down, another instance can serve the previous value until it expires in its memory (`localTtl` or `outageTtl`).
-- After a change made while Valkey was down, Valkey keeps the old value until the instance that made the change recovers (about 5 s after Valkey is back, and more with a long `requestTimeout`), or until `ttl` if that instance restarted first. If the change was made during the recovery itself, it can take a little longer, until the instance deletes the key in the background.
+- After a change made while Valkey was down, Valkey keeps the old value until the instance that made the change recovers (normally less than 8 s after Valkey is back, and more with a long `requestTimeout`), or until `ttl` if that instance restarted first. If the change was made during the recovery itself, it can take a little longer, until the instance deletes the key in the background.
 - After a change that Valkey refuses (a deletion, or the store of a `put`; for example during a failover), Valkey keeps the old value until it accepts the retry, or until `ttl`. Other instances can serve it meanwhile: up to `ttl` + `localTtl`. The instance that made the change does not read that key from Valkey meanwhile, and tries the deletion again in the background, unless 100 000 keys were already waiting.
 - A change made without `write` or `invalidate`: visible when the TTL expires, at most `ttl` + `localTtl`. With external APIs, `ttl` is the delay your service accepts.
 - **A `put` of another instance can be lost** if Valkey held unreadable bytes: the load that found them overwrites without condition, and if that arrives after the `put`, Valkey keeps the value the load read from the source instead, until `ttl`. Instances can then serve it from memory: up to `ttl` + `localTtl` in total.
@@ -669,6 +669,7 @@ fun configureGlideLoggingForJsonOutput() {
 - [ACL permissions, and connecting with an ACL user](docs/permissions.md)
 - [Valkey Cluster](docs/cluster.md)
 - [Compared with JetCache, Redisson and GLIDE client-side caching](docs/comparison.md)
+- [Performance, compared with Valkey used directly](docs/performance.md)
 
 ## Contributing and license
 

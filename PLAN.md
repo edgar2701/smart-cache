@@ -259,7 +259,7 @@ If the instance started down, in `tiered` it subscribes at recovery, after the `
 
 - **Stale data can be read**, and it is always bounded: up to `localTtl` if a notice is lost, and up to `ttl` + `localTtl` if a load coincides with a change made by **another instance** and writes the previous value to L2 again (with one of the same instance it cannot: §3.2).
 - With Valkey down, another instance may serve the previous value until it expires in its memory (`localTtl` or `outageTtl`).
-- After a change made with Valkey down, L2 keeps the old value until the instance that made the change recovers (about 5 s after Valkey comes back, and more with a long `requestTimeout`), or up to `ttl` if that instance restarted before. If the change was made during the recovery itself, L2 may keep it a little longer, until the instance deletes the leftover keys in the background (§3.2): other instances may serve the old value meanwhile, the one that made the change does not.
+- After a change made with Valkey down, L2 keeps the old value until the instance that made the change recovers (normally less than 8 s after Valkey comes back, and more with a long `requestTimeout`), or up to `ttl` if that instance restarted before. If the change was made during the recovery itself, L2 may keep it a little longer, until the instance deletes the leftover keys in the background (§3.2): other instances may serve the old value meanwhile, the one that made the change does not.
 - If Valkey refuses a deletion or a `put` of a change, during the recovery or in normal mode, L2 keeps the old value until it accepts a retry of that deletion, or up to `ttl` (also if the instance restarts before), and other instances may serve it meanwhile (up to `ttl` + `localTtl`). The instance that made the change does not serve it: it asks the source for that key (§3.2).
 - The loss of notices is real: on a GLIDE reconnection about 3 s without deliveries were measured.
 - A change made **without going through `write` or `invalidate`** (another application, or the external API itself) is not detected: it is seen when the TTL expires, at most `ttl` + `localTtl`. With external APIs, `ttl` is the delay the service accepts.
@@ -1021,14 +1021,15 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 
 **Goal:** published numbers, that anyone can repeat, of `remote` and `tiered` against the code usually written by hand with GLIDE. It measures 0.1.1: the code of the library does not change.
 
-**Files:** a source set `smart-cache/src/comparison`, declared in `smart-cache/build.gradle.kts` as `functionalTest` is, with a task `compareWithValkey`; `docs/performance.md`; a line in "More pages" of the README.
+**Files:** a source set `smart-cache/src/comparison`, declared in `smart-cache/build.gradle.kts` as `functionalTest` is, with a task `compareWithValkey` and another one, `comparisonTest`, for its tests; `docs/performance.md`; a line in "More pages" of the README.
 
 **Detail**
-- `build` compiles the source set, so that it does not rot, but does not run it. Neither does CI. The task fails without Docker and is never `UP-TO-DATE`.
+- `build` compiles the source set and runs its tests, without Docker, so that it does not rot, but does not run the comparison. Neither does CI. The task fails without Docker and is never `UP-TO-DATE`.
 - It uses the public API of the library, and the Docker helper of `valkeyTest`.
 - The code by hand is one class of its own, readable, and `docs/performance.md` shows it. It follows §8: a failed read uses the source, a failed `DEL` is logged and not retried, and the same limit of requests in flight, request timeout, codec and TTL as the library.
 - The six scenarios of §8 (the one of Valkey down counts as two), with `remote`, `tiered` and the code by hand. The order alternates in each run, with a warm-up that is not counted, and at least three runs.
 - Fixed and published: size of the values, number of keys, hit rate, TTL, simultaneous calls that the source admits, machine, versions and command.
+- In the outage the load is not interrupted, and what happens while Docker stops Valkey or brings it back is not counted as down: Valkey still, or already, answers.
 - The table is written by the program, not by hand. The whole comparison takes at most about 15 minutes, and one scenario can be run alone.
 - If a number contradicts the README or §3, the maintainer is told before publishing it.
 
