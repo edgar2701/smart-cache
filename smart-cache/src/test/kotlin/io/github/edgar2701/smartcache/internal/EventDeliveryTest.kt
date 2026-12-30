@@ -76,6 +76,37 @@ class EventDeliveryTest {
             assertTrue(took < 20.seconds, "$took")
         }
 
+    private object First {
+        class Boom : RuntimeException("SECRET-FIRST")
+    }
+
+    private object Second {
+        class Boom : RuntimeException("SECRET-SECOND")
+    }
+
+    @Test
+    fun `two classes with one simple name have each their line, with the full class name`() =
+        runTest {
+            val logger = CapturingLogger()
+            val throwing = RecordingListener(started = { throw First.Boom() }, ended = { throw Second.Boom() })
+            val delivery = EventDelivery(throwing, StandardTestDispatcher(testScheduler), logger)
+
+            repeat(2) {
+                delivery.outageStarted(false, "TimeoutException")
+                runCurrent()
+                delivery.outageEnded()
+                runCurrent()
+            }
+
+            assertEquals(4, throwing.calls.size)
+            for (name in listOf(First.Boom::class.java.name, Second.Boom::class.java.name)) {
+                assertEquals(1, logger.messages.count { name in it }, "one line for $name: ${logger.text()}")
+            }
+            assertEquals(2, logger.messages.size, logger.text())
+            assertFalse("SECRET" in logger.text(), logger.text())
+            delivery.close(1.seconds)
+        }
+
     /** A dispatcher of one's own: [run] takes each delivery. */
     private fun dispatcher(run: (Runnable) -> Unit) =
         object : CoroutineDispatcher() {

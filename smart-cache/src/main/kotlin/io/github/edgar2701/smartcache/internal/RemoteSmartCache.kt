@@ -194,11 +194,10 @@ internal class RemoteSmartCache<K : Any, V : Any>(
         try {
             // Without an answer the SET may have been applied or not: the recovery deletes the key.
             pended = !outage.deliver(name, encoded) { l2.set(l2KeyPrefix + encoded, bytes, options.ttl, onlyIfAbsent = false) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
         } catch (error: L2StoreException) {
             failure = SmartCacheException("Storing the value in Valkey failed: ${error.reason}")
         } catch (error: Exception) {
+            // A CancellationException too: in `apart` it is never the caller's.
             failure = SmartCacheException("Storing the value in Valkey failed: ${error.javaClass.simpleName}")
         } finally {
             // Always, as §3 says: a load that opened its mark between the first drop and the SET must not store. The
@@ -337,11 +336,10 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                 var pended = false
                 try {
                     pended = !outage.deliver(name, encoded) { l2.delete(l2KeyPrefix + encoded) }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
                 } catch (error: L2StoreException) {
                     failure = SmartCacheException("Deleting the value from Valkey failed: ${error.reason}")
                 } catch (error: Exception) {
+                    // A CancellationException too: in `apart` it is never the caller's.
                     failure = SmartCacheException("Deleting the value from Valkey failed: ${error.javaClass.simpleName}")
                 } finally {
                     drop(encoded)

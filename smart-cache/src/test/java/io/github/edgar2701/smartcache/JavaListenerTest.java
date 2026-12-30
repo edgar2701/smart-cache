@@ -2,6 +2,7 @@
 package io.github.edgar2701.smartcache;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
@@ -38,6 +40,43 @@ final class JavaListenerTest {
         @Override
         public void onOutageEnded(OutageEndedEvent event) {
             ended.countDown();
+        }
+    }
+
+    private static final class RefusedOnly implements SmartCacheListener {
+        final List<RefusedChangesEvent> events = new CopyOnWriteArrayList<>();
+        final CountDownLatch refused = new CountDownLatch(1);
+
+        @Override
+        public void onRefusedChanges(RefusedChangesEvent event) {
+            events.add(event);
+            refused.countDown();
+        }
+    }
+
+    @Test
+    void aListenerWithOnlyTheRefusedChangesReceivesThem() throws Exception {
+        RefusedOnly listener = new RefusedOnly();
+        try (SmartCachesAsync caches = JavaFixtures.remoteWith(JavaFixtures.newStoreRefusingDeletes(), listener)) {
+            SmartCacheAsync<String, String> texts = caches.cache(
+                    "texts",
+                    String.class,
+                    String.class,
+                    key -> CompletableFuture.completedFuture("loaded"),
+                    CacheOptions.ttl(Duration.ofMinutes(1)));
+            ExecutionException thrown =
+                    assertThrows(ExecutionException.class, () -> texts.invalidate("k").get(30, TimeUnit.SECONDS));
+            assertEquals(SmartCacheException.class, thrown.getCause().getClass());
+
+            assertTrue(listener.refused.await(30, TimeUnit.SECONDS));
+            RefusedChangesEvent event = listener.events.get(0);
+            assertEquals("texts", event.getCacheName());
+            assertEquals(1L, event.getRefused());
+            assertEquals(0L, event.getDeleted());
+            assertEquals(0L, event.getExpired());
+            assertEquals(0L, event.getUntracked());
+            assertEquals(1, event.getWaiting());
+            assertEquals("RequestException", event.getReason());
         }
     }
 

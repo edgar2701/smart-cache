@@ -2,8 +2,12 @@
 package io.github.edgar2701.smartcache.valkey
 
 import io.github.edgar2701.smartcache.ValkeyConfig
+import java.io.IOException
+import java.net.ConnectException
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -271,6 +275,39 @@ internal fun awaitCondition(
     )
 }
 
+/**
+ * Waits until each of [ports] on the loopback refuses connections, [REFUSALS_IN_A_ROW] times in a row across polls.
+ *
+ * `docker stop` returns before the published ports are closed: Docker Desktop can go on accepting TCP on them for a few
+ * seconds, and then cuts the connection, which a client takes for a server that answers.
+ */
+internal fun awaitPortsRefused(
+    ports: List<Int>,
+    timeout: Duration = 30.seconds,
+    refused: (Int) -> Boolean = ::refusesConnection,
+) {
+    for (port in ports) {
+        var inARow = 0
+        awaitCondition("port $port on 127.0.0.1 refuses connections", timeout) {
+            inARow = if (refused(port)) inARow + 1 else 0
+            inARow >= REFUSALS_IN_A_ROW
+        }
+    }
+}
+
+private const val REFUSALS_IN_A_ROW = 5
+
+/** Only a refusal counts: an accepted connection, a timeout or any other failure does not. */
+private fun refusesConnection(port: Int): Boolean =
+    try {
+        Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 1_000) }
+        false
+    } catch (refusal: ConnectException) {
+        true
+    } catch (other: IOException) {
+        false
+    }
+
 /** A Valkey that tests can reach on `127.0.0.1`. */
 internal interface ValkeyFixture : AutoCloseable {
     /** A configuration for a client of this server (TLS off: the server speaks plain text, published on loopback only). */
@@ -378,9 +415,10 @@ internal class StandaloneValkey private constructor(
         return (password ?: this.password)?.let { config.withPassword(it) } ?: config
     }
 
-    /** Stops the server (a clean shutdown that keeps the data). */
+    /** Stops the server (a clean shutdown that keeps the data) and returns once its port refuses connections. */
     fun stop() {
         Docker.stopContainer(container)
+        awaitPortsRefused(listOf(port))
     }
 
     /** Freezes the server: its connections stay open and nothing is answered, until [unpause]. */
@@ -544,9 +582,13 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
         awaitHealthy()
     }
 
-    /** Stops the three nodes (the container) and keeps their data and their cluster configuration on the volume. */
+    /**
+     * Stops the three nodes (the container), keeps their data and their cluster configuration on the volume, and returns
+     * once their ports refuse connections.
+     */
     fun stop() {
         Docker.stopContainer(container)
+        awaitPortsRefused(ports)
     }
 
     /** Starts the same container again, on the same ports, and waits until the cluster is ok with every slot assigned. */
