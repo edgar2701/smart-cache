@@ -740,7 +740,7 @@ The headings use the word "Task" because the orchestrator needs it to extract ea
 - The KDoc of `write`, `invalidate` and `put` says that they throw `SmartCacheException` when Valkey refuses the order and, in `write`, that the block has already run.
 - Done: the limit is described in §3.2. Measured with Valkey hung and `requestTimeout` of 1 s, standalone and in cluster: 2 000 reads, a `write` among them or 6 000 `invalidate` end in a little more than 1 s, with a single log line on entering outage mode.
 
-- **Pending, unresolved:** in the first run of `valkeyTest` of this task, the cluster of `ReadmeAclTest` did not become healthy in 90 s (node on port 38133); the next one passed. The other ports and the node logs were not saved. Two ports 10 000 apart (one is the bus port of the other) reproduce the symptom, and the test helper no longer chooses them, but it is a demonstrated possible cause, not the proven cause of that failure. 60 startups with random ports did not repeat it. If it reappears, the test message brings the ports and the node logs.
+- **Pending, unresolved:** in the first run of `valkeyTest` of this task, the cluster of `ReadmeAclTest` (today `PermissionsAclTest`) did not become healthy in 90 s (node on port 38133); the next one passed. The other ports and the node logs were not saved. Two ports 10 000 apart (one is the bus port of the other) reproduce the symptom, and the test helper no longer chooses them, but it is a demonstrated possible cause, not the proven cause of that failure. 60 startups with random ports did not repeat it. If it reappears, the test message brings the ports and the node logs.
 - **Open minor findings:** they are in task 10. The mark of a load that is not read again after waiting for a turn is fixed in 10.2.
 
 **Tests**
@@ -1148,7 +1148,7 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 - **ACL test.** It takes the permissions from the `ACL SETUSER` line of `docs/permissions.md`, and the one that a cluster adds from the sentence below it, instead of a copy. It is called `PermissionsAclTest`.
 - **Tests of `check-oss-docs.sh`.** Each negative case checks the message of its failure, as those of `check-gradle-verification.sh` can.
 - **`LinesLogger`.** It also keeps the class and the message of a logged `Throwable` and of its causes, so that a secret inside one is seen.
-- **`untracked`.** A key of which only the notice is left counts nothing if it does not fit when a failed recovery puts it back, also when a later recovery sent its `DEL` again. It is no longer such a key once it gets a new change that is kept, or a refusal. Found by CodeRabbit in the review of 12.3.
+- **`untracked`.** A key of which only the notice is left counts nothing if it does not fit when a failed recovery puts it back, also when a later recovery sent its `DEL` again. It is no longer such a key once it gets a new change that is kept, or a refusal. Found by CodeRabbit in the review of 12.3. Known limit, as before: if the notice of an earlier change fails while the recovery is deleting the same key for a later one, the key is not marked, and can still count one `untracked` too many. It never counts one too few, and telling both notices apart would need more state.
 - No detector of duplicates is added: it would be one more dependency, and it does not see the same rule written in two ways.
 
 **Contract:** none new. 12.3 already says what `untracked` counts.

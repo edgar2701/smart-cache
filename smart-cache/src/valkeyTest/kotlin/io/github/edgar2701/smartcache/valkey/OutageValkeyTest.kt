@@ -33,7 +33,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** A `System.Logger` that keeps its lines, to check the warnings of the outage mode. */
+/**
+ * A `System.Logger` that keeps its lines, to check the warnings of the outage mode. A line of a logged `Throwable` also
+ * has its class and message, and those of its causes.
+ */
 internal class LinesLogger : System.Logger {
     val lines = CopyOnWriteArrayList<String>()
 
@@ -47,7 +50,7 @@ internal class LinesLogger : System.Logger {
         msg: String?,
         thrown: Throwable?,
     ) {
-        lines += "$level $msg"
+        lines += "$level $msg" + generateSequence(thrown) { it.cause }.joinToString("") { " | ${it.javaClass.name}: ${it.message}" }
     }
 
     override fun log(

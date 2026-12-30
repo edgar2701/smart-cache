@@ -2,7 +2,6 @@
 package io.github.edgar2701.smartcache.internal
 
 import io.github.edgar2701.smartcache.InvalidationFailedException
-import io.github.edgar2701.smartcache.LoadTimeoutException
 import io.github.edgar2701.smartcache.SmartCache
 import io.github.edgar2701.smartcache.SmartCacheException
 import kotlinx.coroutines.CoroutineScope
@@ -50,8 +49,8 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     scope: CoroutineScope,
     private val closed: AtomicBoolean,
     private val l2: L2Store,
-    /** `prefix:cache:`; the key in Valkey is this plus the text of the key (no braces: no cluster hash tags). */
-    private val l2KeyPrefix: String,
+    /** `prefix:`, the start of every key in Valkey ([l2Key]). */
+    private val keyPrefix: String,
     /** Built once, when the cache is created. */
     private val codec: ValueCodec<V>,
     /** The name of the cache, for the pending keys of [outage]. */
@@ -78,18 +77,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
      */
     private val local: LocalCache? =
         if (tiered || options.outageTtl != null) LocalCache(options.maxEntries, runtime.ticker, runtime.executor) else null
-    private val flights =
-        SingleFlight(
-            scope,
-            loadTimeout = options.loadTimeout,
-            timerDispatcher = runtime.timerDispatcher,
-            timeoutError = { LoadTimeoutException("The load did not finish within loadTimeout") },
-            closedError = ::closedException,
-            sourceCancelledError = { cancellation ->
-                SmartCacheException("The source of truth threw a CancellationException while the load was active", cancellation)
-            },
-            afterJoin = runtime.checkpoints.afterJoin,
-        )
+    private val flights = singleFlight(scope, options, runtime)
     private val checkpoints = runtime.checkpoints
     private val refusals = RefusalWarnings(runtime.ticker, runtime.logger)
 
@@ -107,21 +95,10 @@ internal class RemoteSmartCache<K : Any, V : Any>(
         key: K,
         vararg otherKeys: K,
         block: suspend () -> R,
-    ): R {
-        val encoded = ArrayList<String>(1 + otherKeys.size)
-        encoded += encode(key)
-        otherKeys.mapTo(encoded) { encode(it) }
-        val result =
-            try {
-                block()
-            } catch (failure: Throwable) {
-                // The write may have been applied even if it failed or was cancelled: invalidate anyway.
-                invalidateAll(encoded)?.let { if (it !== failure) failure.addSuppressed(it) }
-                throw failure
-            }
-        invalidateAll(encoded)?.let { throw afterCompletedBlock(it) }
-        return result
-    }
+    ): R =
+        writeThenInvalidate(key, otherKeys, ::encode, block, ::invalidateAll) { failure ->
+            throw afterCompletedBlock(failure)
+        }
 
     /**
      * The failure of the invalidation once the block of `write` completed: a refusal of Valkey becomes an
@@ -193,7 +170,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
         var pended = false
         try {
             // Without an answer the SET may have been applied or not: the recovery deletes the key.
-            pended = !outage.deliver(name, encoded) { l2.set(l2KeyPrefix + encoded, bytes, options.ttl, onlyIfAbsent = false) }
+            pended = !outage.deliver(name, encoded) { l2.set(l2Key(keyPrefix, name, encoded), bytes, options.ttl, onlyIfAbsent = false) }
         } catch (error: L2StoreException) {
             failure = SmartCacheException("Storing the value in Valkey failed: ${error.reason}")
         } catch (error: Exception) {
@@ -335,7 +312,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                 var failure: SmartCacheException? = null
                 var pended = false
                 try {
-                    pended = !outage.deliver(name, encoded) { l2.delete(l2KeyPrefix + encoded) }
+                    pended = !outage.deliver(name, encoded) { l2.delete(l2Key(keyPrefix, name, encoded)) }
                 } catch (error: L2StoreException) {
                     failure = SmartCacheException("Deleting the value from Valkey failed: ${error.reason}")
                 } catch (error: Exception) {
@@ -372,7 +349,6 @@ internal class RemoteSmartCache<K : Any, V : Any>(
                             }
                         }.awaitAll()
                 }
-            var failure: Throwable? = null
             val errors = failures.filterNotNull()
 
             fun report() {
@@ -387,14 +363,8 @@ internal class RemoteSmartCache<K : Any, V : Any>(
             } else if (caller?.isActive == false) {
                 report()
             }
-            for (error in errors) {
-                val first = failure
-                if (first == null) {
-                    failure = error
-                } else if (first !== error) {
-                    first.addSuppressed(error)
-                }
-            }
+            var failure: Throwable? = null
+            for (error in errors) failure = firstWithSuppressed(failure, error)
             checkpoints.afterInvalidation()
             failure
         }
@@ -421,12 +391,12 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     ): V? {
         checkpoints.afterMark(encoded)
         if (outage.skipsL2(name, encoded)) return loadDuringOutage(encoded, key, deadline, mark)
-        val l2Key = l2KeyPrefix + encoded
+        val valkeyKey = l2Key(keyPrefix, name, encoded)
         var overwrite = false
         val cached =
             try {
                 // GLIDE's requestTimeout bounds this read: loadTimeout covers only the source.
-                l2.get(l2Key)
+                l2.get(valkeyKey)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: L2StoreException) {
@@ -480,7 +450,7 @@ internal class RemoteSmartCache<K : Any, V : Any>(
             try {
                 // `false`: NX found another value, which stays, or the SET was not sent because of a change of the key (§3.2).
                 // Either way the loaded value is returned without a re-read (§3).
-                l2.setLoaded(l2Key, bytes, options.ttl, onlyIfAbsent = !overwrite, isCurrent = isCurrent)
+                l2.setLoaded(valkeyKey, bytes, options.ttl, onlyIfAbsent = !overwrite, isCurrent = isCurrent)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: L2StoreException) {
@@ -568,14 +538,5 @@ internal class RemoteSmartCache<K : Any, V : Any>(
         checkpoints.afterStore(encoded)
     }
 
-    private fun encode(key: K): String {
-        if (closed.get()) throw closedException()
-        val encoded = keyFunction(key)
-        requireValidKeyText(encoded)
-        return encoded
-    }
-
-    private companion object {
-        fun closedException() = IllegalStateException("SmartCaches is closed")
-    }
+    private fun encode(key: K): String = encodeKey(key, keyFunction, closed)
 }
