@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache
 
-import com.github.benmanes.caffeine.cache.Ticker
 import io.github.edgar2701.smartcache.internal.CacheRuntime
 import io.github.edgar2701.smartcache.internal.Checkpoints
 import io.github.edgar2701.smartcache.internal.InvalidationBus
 import io.github.edgar2701.smartcache.internal.L2Store
 import io.github.edgar2701.smartcache.internal.ValueCodec
 import io.github.edgar2701.smartcache.internal.valueCodecFor
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.reflect.KType
 
@@ -133,7 +130,7 @@ internal class InMemoryBus(
     }
 }
 
-/** A `tiered` [SmartCaches] over [l2] and [bus]: virtual time, the load dispatcher and the timer from `runTest`. */
+/** A `tiered` [SmartCaches] over [l2] and [bus], with a [testRuntime] unless [runtime] is given. */
 internal fun TestScope.tieredCaches(
     l2: L2Store,
     bus: InvalidationBus,
@@ -143,22 +140,14 @@ internal fun TestScope.tieredCaches(
     originId: String = UUID.randomUUID().toString(),
     codecFactory: (KType) -> ValueCodec<*> = { valueCodecFor<Any>(it) },
     startDown: String? = null,
+    runtime: CacheRuntime = testRuntime(checkpoints, logger),
 ): SmartCaches =
-    StandardTestDispatcher(testScheduler).let { testDispatcher ->
-        SmartCaches(
-            CacheRuntime(
-                ticker = Ticker { testScheduler.currentTime * 1_000_000L },
-                dispatcher = testDispatcher,
-                executor = Executor { it.run() },
-                checkpoints = checkpoints,
-                timerDispatcher = testDispatcher,
-                logger = logger,
-            ),
-            l2,
-            prefix,
-            codecFactory,
-            bus,
-            originId,
-            startDown,
-        )
-    }
+    SmartCaches(
+        runtime,
+        l2,
+        prefix,
+        codecFactory,
+        bus,
+        originId,
+        startDown,
+    )

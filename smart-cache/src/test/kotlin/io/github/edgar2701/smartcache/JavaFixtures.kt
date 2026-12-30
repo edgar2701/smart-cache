@@ -36,6 +36,16 @@ internal object JavaFixtures {
         hub: InMemoryBusHub,
     ): SmartCachesAsync = SmartCaches(CacheRuntime(logger = CapturingLogger()), store, "app", bus = hub.bus("app:inv")).asAsync()
 
+    /** A `remote` [SmartCachesAsync] over [store] that starts in outage mode, with [listener] on its real thread. */
+    @JvmStatic
+    fun remoteDown(
+        store: InMemoryL2Store,
+        listener: SmartCacheListener,
+    ): SmartCachesAsync {
+        val runtime = CacheRuntime(logger = CapturingLogger(), listener = listener)
+        return SmartCaches(runtime, store, "app", startDown = "TimeoutException").asAsync()
+    }
+
     /** Counts [latch] down after each `DEL` that [store] applies. */
     @JvmStatic
     fun countDownOnDelete(

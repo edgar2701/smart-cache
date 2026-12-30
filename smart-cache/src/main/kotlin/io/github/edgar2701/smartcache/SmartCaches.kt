@@ -30,8 +30,9 @@ import kotlin.reflect.typeOf
  * Factory and owner of the caches of one application. Create it with [local], [remote] or [tiered] and close it with
  * [close].
  *
- * Each instance owns one daemon thread, `smart-cache-timer`, that enforces `loadTimeout`. Only [close] stops it: an
- * instance that is never closed keeps that thread alive until the JVM exits.
+ * Each instance owns one daemon thread, `smart-cache-timer`, that enforces `loadTimeout`, and, with a
+ * [SmartCacheListener], another one, `smart-cache-events`, that calls it. Only [close] stops them: an instance that is
+ * never closed keeps them alive until the JVM exits.
  *
  * Log lines go to the [System.Logger] named `io.github.edgar2701.smartcache`. In `remote` and `tiered` some are written
  * on threads of GLIDE: its handler must not block, or it delays the requests to Valkey.
@@ -68,6 +69,7 @@ public class SmartCaches internal constructor(
                 checkpoints = runtime.checkpoints,
                 logger = runtime.logger,
                 ticker = runtime.ticker,
+                events = runtime.events,
             ).also(store::follow)
         }
 
@@ -199,7 +201,7 @@ public class SmartCaches internal constructor(
     public fun asAsync(): SmartCachesAsync = DefaultSmartCachesAsync(this)
 
     /**
-     * Releases everything, cancels the loads in flight and stops the `smart-cache-timer` thread of this instance.
+     * Releases everything, cancels the loads in flight and stops the threads of this instance.
      * In `remote` and `tiered` it first waits, at most 5 s, for the changes under way (`put`, `invalidate`, the end of
      * `write`, and their notices) to reach Valkey; if Valkey may not have received them all, it logs a warning with the
      * number of keys. Writes of one key are sent one at a time, so for a heavily written key that wait may not be enough
@@ -207,7 +209,10 @@ public class SmartCaches internal constructor(
      * A change made after that, such as the end of a `write` whose block was still running, is not sent; it is logged once,
      * and only if this method did not already warn. A notice to the other instances that cannot be published after that
      * is logged once too, unless this method already warned.
-     * Without it that daemon thread stays alive until the JVM exits. Calling it again has no effect.
+     * With a [SmartCacheListener] it then waits, at most 1 s more, for the listener to take what is left, and discards
+     * the rest: no call starts after the first `close()` returns, and one under way is not interrupted. It does not wait
+     * when the listener is the one that calls it.
+     * Without `close()` those daemon threads stay alive until the JVM exits. Calling it again has no effect.
      */
     override fun close() {
         val toClear =
@@ -218,8 +223,9 @@ public class SmartCaches internal constructor(
         scope.cancel()
         // What is being sent to Valkey goes first: deletes, puts and their notices.
         outage?.close(runtime.closeWait)
+        runtime.events?.close(runtime.listenerWait)
         toClear.forEach { it.clear() }
-        runtime.shutdownTimer()
+        runtime.stopThreads()
         closeConnections(l2, bus, runtime.logger)
     }
 
@@ -258,8 +264,8 @@ public class SmartCaches internal constructor(
          * until `ttl`. The user needs `PING`, `INFO` (the client uses it to connect) and `GET`, `SET` and `DEL` on the
          * keys `prefix:*`; on a cluster also `CLUSTER SLOTS`, granted on every node.
          *
-         * Each instance owns a Valkey client and one daemon thread, `smart-cache-timer`; [close] releases both. Neither the
-         * messages nor the logs hold keys, values or passwords.
+         * Each instance owns a Valkey client and one daemon thread, `smart-cache-timer` (and `smart-cache-events` with a
+         * listener); [close] releases them. Neither the messages nor the logs hold keys, values or passwords.
          *
          * @param config how to reach Valkey. Its password never leaves it.
          * @param prefix `[A-Za-z0-9_.-]{1,64}` (ASCII only): the namespace of the keys of this application.
@@ -272,6 +278,17 @@ public class SmartCaches internal constructor(
             config: ValkeyConfig,
             prefix: String,
         ): SmartCaches = connectRemote(config, prefix, CacheRuntime())
+
+        /**
+         * As the [remote] of two arguments, and [listener] learns of what happens to the instance, on its thread
+         * `smart-cache-events`. See [SmartCacheListener].
+         */
+        @JvmStatic
+        public fun remote(
+            config: ValkeyConfig,
+            prefix: String,
+            listener: SmartCacheListener,
+        ): SmartCaches = connectRemote(config, prefix, CacheRuntime(listener = listener))
 
         /** [remote] with its [runtime]: tests pass one with their own logger. */
         internal fun connectRemote(
@@ -317,7 +334,8 @@ public class SmartCaches internal constructor(
          * only on close: without it all works, but GLIDE writes one `ERROR` line per close.
          *
          * Each instance owns one Valkey client, which also receives the notices, and one daemon thread,
-         * `smart-cache-timer`; [close] releases both. Neither the messages nor the logs hold keys, values or passwords.
+         * `smart-cache-timer` (and `smart-cache-events` with a listener); [close] releases them. Neither the messages nor
+         * the logs hold keys, values or passwords.
          *
          * @param config how to reach Valkey. Its password never leaves it.
          * @param prefix `[A-Za-z0-9_.-]{1,64}` (ASCII only): the namespace of the keys and of the channel of this
@@ -330,6 +348,17 @@ public class SmartCaches internal constructor(
             config: ValkeyConfig,
             prefix: String,
         ): SmartCaches = connectTiered(config, prefix, CacheRuntime())
+
+        /**
+         * As the [tiered] of two arguments, and [listener] learns of what happens to the instance, on its thread
+         * `smart-cache-events`. See [SmartCacheListener].
+         */
+        @JvmStatic
+        public fun tiered(
+            config: ValkeyConfig,
+            prefix: String,
+            listener: SmartCacheListener,
+        ): SmartCaches = connectTiered(config, prefix, CacheRuntime(listener = listener))
 
         /** [tiered] with its [runtime]: tests pass one with their own logger. */
         internal fun connectTiered(
@@ -353,7 +382,7 @@ public class SmartCaches internal constructor(
             try {
                 GlideConnection.open(config, channel, runtime.logger)
             } catch (failure: L2StoreException) {
-                runtime.shutdownTimer()
+                runtime.stopThreads()
                 // Only the class name of GLIDE's error: its message could hold the password.
                 throw SmartCacheException("Could not connect to Valkey: ${failure.reason}")
             }
@@ -372,7 +401,7 @@ public class SmartCaches internal constructor(
                 build()
             } catch (failure: Throwable) {
                 closeConnections(store, bus, runtime?.logger ?: System.getLogger(CacheRuntime.LOGGER_NAME))
-                runtime?.shutdownTimer()
+                runtime?.stopThreads()
                 throw failure
             }
 

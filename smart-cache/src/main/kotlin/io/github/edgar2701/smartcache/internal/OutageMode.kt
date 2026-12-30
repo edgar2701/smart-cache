@@ -106,6 +106,9 @@ private const val CLOSE_POLL_MILLIS = 5L
  * retry or another order takes out the last undeleted one (not when they expire, and not during an outage), one WARNING
  * each time some undeleted ones expire, and one WARNING per class name of a retry that fails for another cause. None
  * holds a key, a value or a password.
+ *
+ * **Events.** The start and the end of an outage are noted in [events] in the same step as they are logged, under the
+ * lock, so that they cannot swap; the listener is called later, on the thread of the events.
  */
 internal class OutageMode(
     private val scope: CoroutineScope,
@@ -121,6 +124,8 @@ internal class OutageMode(
     private val logger: System.Logger,
     /** The clock of the deadlines of the leftover and undeleted keys. */
     private val ticker: Ticker = Ticker.systemTicker(),
+    /** `null` when no listener is registered. */
+    private val events: EventDelivery? = null,
 ) : OutageGate {
     private data class Pending(
         val cache: String,
@@ -468,6 +473,8 @@ internal class OutageMode(
         logger.log(System.Logger.Level.WARNING, message)
         // Launching only schedules the probe: it runs later, on the dispatcher of the instance, without this lock.
         scope.launch(RecoveryTraffic) { probeUntilRecovered() }
+        // After the probe: nothing about the events may prevent the recovery.
+        events?.outageStarted(atStartup, reason)
     }
 
     private fun addLocked(
@@ -659,6 +666,7 @@ internal class OutageMode(
             down = false
             overflowLogged = false
             logger.log(System.Logger.Level.INFO, "Valkey answers again: the outage mode ended")
+            if (!closing) events?.outageEnded()
             anyApart = anyKeyApartLocked()
             if (undeleted.isNotEmpty()) warnUndeletedLocked(refusal)
             if (anyApart) startRetryingLocked()
