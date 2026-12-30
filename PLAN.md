@@ -1159,12 +1159,16 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 
 ### Task 12.4: `write` returns the result
 
-**Files:** `SmartCache.kt`, `SmartCacheAsync.kt`, `Exceptions.kt`, `internal/RemoteSmartCache.kt`; the examples `WriteKeepingResult`; README.
+**Files:** `SmartCache.kt`, `SmartCacheAsync.kt`, `Exceptions.kt`, `internal/RemoteSmartCache.kt`; the examples `WriteKeepingResult`; README, `docs/cluster.md` and `CLAUDE.md`.
 
 **Detail**
 - `write` and `writeAll` return the result if the block completed, except with an `Error` (§8). If it did not, everything stays as it is.
 - `InvalidationFailedException` is deprecated, with a message that names `SmartCacheListener`. It stays in the ABI.
-- The examples `WriteKeepingResult`, in Kotlin and in Java, are replaced by one of a listener. The README section "When `write` throws after your block" becomes one about the refused changes, and "Before production" asks for the listener. The other README changes are of 12.8.
+- The examples `WriteKeepingResult`, in Kotlin and in Java, are replaced by one of a listener. The README section "When `write` throws after your block" becomes one about the refused changes, and "Before production" asks for the listener. The other README changes are of 12.8, except these, which describe what 12.2 and 12.3 already do:
+  - "Closing" says that with a listener `close()` can take up to 1 s more.
+  - "When Valkey fails" explains the `WARNING` of the refused changes, at most one per minute and cache, also without a listener: whoever has alerts on the log will see it after updating.
+  - `docs/cluster.md` says that, with one primary down, each turn between normal and outage mode also sends its events to the listener, so an alert must not go off for each one.
+- `CLAUDE.md` asks for `./gradlew build --rerun-tasks`: without it, or with `--rerun`, the tests can be `UP-TO-DATE` and not run.
 - The README says that after an `invalidate` that throws, the change of the source is not to be repeated either.
 - First entry of the changelog, with what someone who catches the exception has to do.
 - In a `write` of several keys, an `Error` of the deletion of one is thrown even if the deletion of another was refused before. Today the first failure is thrown, with the rest as suppressed, so that `Error` would be lost once a refusal is not thrown.
