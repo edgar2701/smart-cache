@@ -85,7 +85,7 @@ class ClientLogValkeyTest {
 
     /** Runs [HealthyClientLogProbe] and checks that the password is in nothing that it wrote. */
     private fun probe(mode: String): Output {
-        val password = "right-" + UUID.randomUUID()
+        val password = UUID.randomUUID().let { "right-$it" }
         StandaloneValkey.start(password = password).use { valkey ->
             val work = Files.createTempDirectory("smartcache-client-log").toFile()
             val stdout = File.createTempFile("smartcache-client-log", ".out")
