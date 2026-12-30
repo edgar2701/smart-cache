@@ -23,8 +23,9 @@ import kotlin.time.Duration.Companion.seconds
  *
  * [logger] receives the warnings of the library; it never gets keys, values or passwords.
  *
- * [timerDispatcher] runs the `loadTimeout` deadlines. It must not be the [dispatcher] of the loads: a source that blocks
- * its thread can occupy every thread of that one, and the deadline that releases its waiters would never run. When
+ * [timerDispatcher] runs the `loadTimeout` deadlines and the second between the events of a cache. It must not be the
+ * [dispatcher] of the loads: a source that blocks its thread can occupy every thread of that one, and the deadline that
+ * releases its waiters would never run. When
  * it is not given, the runtime creates one daemon thread, shared by all the caches of the `SmartCaches`, and owns it
  * until [stopThreads].
  *
@@ -57,7 +58,9 @@ internal class CacheRuntime(
 
     /** `null` without a listener. */
     val events: EventDelivery? =
-        listener?.let { EventDelivery(it, eventDispatcher ?: ownedEvents!!.asCoroutineDispatcher(), logger) }
+        listener?.let {
+            EventDelivery(it, eventDispatcher ?: ownedEvents!!.asCoroutineDispatcher(), logger, timerDispatcher = this.timerDispatcher)
+        }
 
     /** Tasks waiting in the owned timer's queue, cancelled ones included. Used by tests; 0 for an injected timer. */
     fun timerQueueSize(): Int = ownedTimer?.queue?.size ?: 0

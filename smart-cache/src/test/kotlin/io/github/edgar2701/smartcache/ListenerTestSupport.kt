@@ -18,15 +18,36 @@ internal fun startedCall(
 ): String = "started atStartup=$atStartup reason=$reason"
 
 /**
- * A listener that keeps its calls in order; [started] and [ended] run inside the call, after it was noted. [await]
- * counts a call once they have returned or thrown, so what they wrote can be read after it.
+ * A listener that keeps its calls in order; [started], [ended] and [refusedChanges] run inside the call, after it was
+ * noted. [await] counts a call once they have returned or thrown, so what they wrote can be read after it.
+ *
+ * The events of the refused changes are apart: they are in [changes], not in [calls], and [awaitChanges] counts them.
  */
 internal class RecordingListener(
     private val started: (OutageStartedEvent) -> Unit = {},
     private val ended: () -> Unit = {},
+    private val refusedChanges: (RefusedChangesEvent) -> Unit = {},
 ) : SmartCacheListener {
     val calls = CopyOnWriteArrayList<String>()
     private val arrived = Semaphore(0)
+
+    /** The events of the refused changes, in order. */
+    val changes = CopyOnWriteArrayList<Changes>()
+    private val changesArrived = Semaphore(0)
+
+    override fun onRefusedChanges(event: RefusedChangesEvent) {
+        changes += Changes(event)
+        try {
+            refusedChanges(event)
+        } finally {
+            changesArrived.release()
+        }
+    }
+
+    /** As [await], for [changes]. */
+    fun awaitChanges(count: Int = 1) {
+        assertTrue(changesArrived.tryAcquire(count, 30, SECONDS), "the listener did not finish the call; it got $changes")
+    }
 
     override fun onOutageStarted(event: OutageStartedEvent) {
         calls += startedCall(event.reason, event.atStartup)

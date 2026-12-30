@@ -8,8 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- An optional listener, `SmartCacheListener`, that you pass to `SmartCaches.remote` or `SmartCaches.tiered`: it tells your application when an outage of Valkey starts and ends. It runs on a daemon thread of its own, `smart-cache-events`, so a listener that is slow or fails does not affect the cache. With a listener, `close()` can take up to 1 s more.
+- An optional listener, `SmartCacheListener`, that you pass to `SmartCaches.remote` or `SmartCaches.tiered`: it tells your application when an outage of Valkey starts and ends, and when Valkey refuses to delete or replace changed keys (`onRefusedChanges`): how many, how many were deleted later, and how many nobody will send any more. The refused changes are at most one event per second and cache. It runs on a daemon thread of its own, `smart-cache-events`, so a listener that is slow or fails does not affect the cache. With a listener, `close()` can take up to 1 s more.
 - A comparison of `remote` and `tiered` with Valkey used directly, that anyone can repeat, in `docs/performance.md`.
+
+### Changed
+
+- New log line, also without a listener: at most once per minute and cache, a `WARNING` with how many changed keys Valkey refused and how many changes are not tracked. It contains the name of the cache and no keys.
+
+### Fixed
+
+- A `write`, `invalidate` or `put` whose order to Valkey failed in an unexpected way (not a refusal nor a lack of answer) left the old value in Valkey, and the same instance went on reading it until `ttl`. Its key is now treated as a refused one: it is not read from Valkey, and its deletion is tried again.
+- If such an order was cancelled by something other than the caller, `invalidate` and `put` threw a bare `CancellationException`. They now throw `SmartCacheException`.
 
 ## [0.1.1] - 2026-12-28
 

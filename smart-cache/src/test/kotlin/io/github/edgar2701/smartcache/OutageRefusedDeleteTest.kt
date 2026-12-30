@@ -194,9 +194,15 @@ class OutageRefusedDeleteTest {
 
                 repeat(20) { step(5.seconds) }
 
-                val expired = env.warnings(from)
-                assertEquals(1, expired.size, env.logger.messages.toString())
-                assertTrue(THREE.containsMatchIn(expired.single()), expired.single())
+                // Besides the line of the expiry, the one of the refused changes a minute after them (task 12.3).
+                val minute =
+                    "WARNING In the last minute Valkey refused 3 changed keys of the cache users, and 0 changes are not " +
+                        "tracked: it may keep their old values until ttl"
+                val lines = env.warnings(from)
+                assertEquals(2, lines.size, env.logger.messages.toString())
+                assertEquals(1, lines.count { it == minute }, env.logger.messages.toString())
+                val expired = lines.single { it != minute }
+                assertTrue("The ttl of 3 keys passed" in expired, expired)
                 assertNoKeys(env)
             }
         }

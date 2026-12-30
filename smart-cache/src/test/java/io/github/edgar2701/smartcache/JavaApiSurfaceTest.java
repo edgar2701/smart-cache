@@ -78,7 +78,29 @@ final class JavaApiSurfaceTest {
     }
 
     @Test
+    void refusedChangesEventShowsJavaItsGetters() {
+        List<String> visible = new ArrayList<>();
+        for (Method method : RefusedChangesEvent.class.getDeclaredMethods()) {
+            if (Modifier.isPublic(method.getModifiers()) && !method.isSynthetic()) {
+                visible.add(method.getName());
+            }
+        }
+        visible.sort(null);
+        assertEquals(
+                List.of(
+                        "getCacheName",
+                        "getDeleted",
+                        "getExpired",
+                        "getReason",
+                        "getRefused",
+                        "getUntracked",
+                        "getWaiting"),
+                visible);
+    }
+
+    @Test
     void everyFunctionOfTheListenerHasADefaultInJava() throws Exception {
+        assertTrue(SmartCacheListener.class.getMethod("onRefusedChanges", RefusedChangesEvent.class).isDefault());
         assertTrue(SmartCacheListener.class.getMethod("onOutageStarted", OutageStartedEvent.class).isDefault());
         assertTrue(SmartCacheListener.class.getMethod("onOutageEnded", OutageEndedEvent.class).isDefault());
     }

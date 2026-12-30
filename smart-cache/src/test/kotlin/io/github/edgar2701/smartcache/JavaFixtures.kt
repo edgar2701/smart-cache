@@ -46,6 +46,13 @@ internal object JavaFixtures {
         return SmartCaches(runtime, store, "app", startDown = "TimeoutException").asAsync()
     }
 
+    /** A `remote` [SmartCachesAsync] over [store] with [listener] on its real thread. */
+    @JvmStatic
+    fun remoteWith(
+        store: InMemoryL2Store,
+        listener: SmartCacheListener,
+    ): SmartCachesAsync = SmartCaches(CacheRuntime(logger = CapturingLogger(), listener = listener), store, "app").asAsync()
+
     /** Counts [latch] down after each `DEL` that [store] applies. */
     @JvmStatic
     fun countDownOnDelete(

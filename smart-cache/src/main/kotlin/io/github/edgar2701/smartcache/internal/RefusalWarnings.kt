@@ -2,6 +2,9 @@
 package io.github.edgar2701.smartcache.internal
 
 import com.github.benmanes.caffeine.cache.Ticker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.minutes
 
 /** The orders of a load that Valkey can refuse, with the text of their line. */
@@ -54,5 +57,59 @@ internal class RefusalWarnings(
 
     private companion object {
         val INTERVAL_NANOS = 1.minutes.inWholeNanoseconds
+    }
+}
+
+/**
+ * The line of the refused changes of one instance, with or without a listener: one WARNING per cache, a minute after the
+ * first change that no line has told, with what was counted until then. The minute runs in [scope], so `close()` writes
+ * none. Thread-safe; [add] neither blocks nor throws.
+ */
+internal class RefusedChangeLines(
+    private val scope: CoroutineScope,
+    private val logger: System.Logger,
+) {
+    private class Untold {
+        var refused = 0L
+        var untracked = 0L
+
+        /** Whether its minute is running. */
+        var timed = false
+    }
+
+    private val caches = HashMap<String, Untold>()
+
+    fun add(
+        cache: String,
+        refused: Long,
+        untracked: Long,
+    ) {
+        val untold =
+            synchronized(caches) {
+                val untold = caches.getOrPut(cache, ::Untold)
+                untold.refused += refused
+                untold.untracked += untracked
+                if (untold.timed) return
+                untold.timed = true
+                untold
+            }
+        try {
+            scope.launch {
+                delay(1.minutes)
+                write(cache)
+            }
+        } catch (_: Throwable) {
+            // For example, no thread can be created: the next change tries again, with these counts.
+            synchronized(caches) { untold.timed = false }
+        }
+    }
+
+    private fun write(cache: String) {
+        val untold = synchronized(caches) { caches.remove(cache) } ?: return
+        logger.log(
+            System.Logger.Level.WARNING,
+            "In the last minute Valkey refused ${untold.refused} changed keys of the cache $cache, and " +
+                "${untold.untracked} changes are not tracked: it may keep their old values until ttl",
+        )
     }
 }

@@ -2,6 +2,7 @@
 package io.github.edgar2701.smartcache
 
 import io.github.edgar2701.smartcache.internal.CacheRuntime
+import io.github.edgar2701.smartcache.internal.EventDelivery
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
@@ -21,10 +22,10 @@ import org.junit.jupiter.params.provider.EnumSource
 import java.net.URLClassLoader
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -295,26 +296,43 @@ internal class ListenerThreadTest {
     @Test
     fun `close delivers a pending event that the listener takes within the wait`() =
         scenario {
-            // A slow listener: its first call lasts 500 ms unless released, which nothing does.
-            val never = CountDownLatch(1)
-            val entered = CountDownLatch(1)
-            val listener =
-                RecordingListener(
-                    started = {
-                        entered.countDown()
-                        never.await(500, MILLISECONDS)
-                    },
-                )
-            val scene = scene(listener, listenerWait = 30.seconds)
+            val block = Block()
+            val listener = RecordingListener(started = { block.hold() })
+            val scene = scene(listener, listenerWait = 60.seconds)
             scene.goDown(1)
-            assertTrue(entered.await(30, SECONDS))
+            block.awaitEntered()
             comeBack(scene)
+            val atReturn = AtomicReference<List<String>>()
+            val closer =
+                thread(start = false, isDaemon = true) {
+                    scene.caches.close()
+                    atReturn.set(listener.calls.toList())
+                }
+            closer.start()
 
-            val took = measureTime { scene.caches.close() }
+            // The listener is released only once close() is seen waiting for it, so no fixed time decides the result.
+            awaitWaitingForListener(closer)
+            block.release()
+            closer.join(30_000)
 
-            assertEquals(listOf(start, ENDED), listener.calls, "delivered before close() returned")
-            assertTrue(took < 20.seconds, "close() waited more than the listener needed: $took")
+            assertFalse(closer.isAlive, "close() did not return once the listener took the event")
+            assertEquals(listOf(start, ENDED), atReturn.get(), "delivered before close() returned")
         }
+
+    /** Returns once [closer] waits inside [EventDelivery.close]; fails if it ends without having done so. */
+    private fun awaitWaitingForListener(closer: Thread) {
+        val from = System.nanoTime()
+        while (!waitsForListener(closer)) {
+            check(closer.state != Thread.State.TERMINATED) { "close() returned without waiting for the busy listener" }
+            check(System.nanoTime() - from < 30.seconds.inWholeNanoseconds) { "close() neither waits nor returns" }
+            Thread.onSpinWait()
+        }
+    }
+
+    /** The name of `close` in the stack is mangled: it takes a `Duration`. */
+    private fun waitsForListener(closer: Thread): Boolean =
+        closer.state == Thread.State.TIMED_WAITING &&
+            closer.stackTrace.any { it.className == EventDelivery::class.java.name && it.methodName.startsWith("close") }
 
     @Test
     fun `close with an idle listener and nothing to deliver does not wait, and reports no end`() =

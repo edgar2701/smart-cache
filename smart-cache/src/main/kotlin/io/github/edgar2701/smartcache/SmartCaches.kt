@@ -30,8 +30,8 @@ import kotlin.reflect.typeOf
  * Factory and owner of the caches of one application. Create it with [local], [remote] or [tiered] and close it with
  * [close].
  *
- * Each instance owns one daemon thread, `smart-cache-timer`, that enforces `loadTimeout`, and, with a
- * [SmartCacheListener], another one, `smart-cache-events`, that calls it. Only [close] stops them: an instance that is
+ * Each instance owns one daemon thread, `smart-cache-timer`, that enforces `loadTimeout` and times the events of a
+ * listener, and, with a [SmartCacheListener], another one, `smart-cache-events`, that calls it. Only [close] stops them: an instance that is
  * never closed keeps them alive until the JVM exits.
  *
  * Log lines go to the [System.Logger] named `io.github.edgar2701.smartcache`. In `remote` and `tiered` some are written

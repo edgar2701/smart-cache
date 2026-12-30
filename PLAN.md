@@ -139,6 +139,7 @@ public class ValkeyConfig {                                      // private cons
 }
 
 public interface SmartCacheListener {                            // every function does nothing by default; task 12.2
+    public fun onRefusedChanges(event: RefusedChangesEvent) {}   // task 12.3
     public fun onOutageStarted(event: OutageStartedEvent) {}
     public fun onOutageEnded(event: OutageEndedEvent) {}
 }
@@ -149,6 +150,16 @@ public class OutageStartedEvent {                                // internal con
 }
 
 public class OutageEndedEvent                                    // internal constructor; no data yet
+
+public class RefusedChangesEvent {                               // internal constructor
+    public val cacheName: String
+    public val refused: Long     // keys whose change Valkey refused
+    public val deleted: Long     // refused keys that Valkey later accepted to delete or replace
+    public val expired: Long     // refused keys whose ttl passed first: the old value is gone from Valkey
+    public val untracked: Long   // changes that nobody will send to Valkey any more: limit full, or close()
+    public val waiting: Int      // refused keys of this cache not deleted yet
+    public val reason: String?   // class name of the last refusal since the previous event; null if there was none
+}
 ```
 
 For Java (task 7), with `CompletableFuture`:
@@ -211,7 +222,7 @@ notice received:    if originId is one's own, ignore; if not, drop(key)
 | Failure | Result |
 |---|---|
 | Valkey does not answer in any operation | Outage mode (§3.2). The operation ends without error |
-| Valkey refuses the order (permissions or data: GLIDE's `RequestException` in *standalone*, or in cluster if a seed replies or, for a read, its slot answers, §3.2) | It is not outage mode; the line of the refused reads and stores of the loads is written at most once per minute for each cache, operation and class name, with the number omitted since the last one. In a load, the source is used and L1 does not store the value if L2 does not have it; in `put`, `invalidate` and `write`, `SmartCacheException` after trying, and in `tiered` the notice is published anyway, and the key is left undeleted and its deletion is retried (§3.2); except GLIDE's refusal because of its request limit, which was never sent and is treated as a lack of answer (§3.2). In `write` and `writeAll`, if the block ended well, it is `InvalidationFailedException`: the source is already written; if the block failed or was cancelled, its error arrives, with the `SmartCacheException` as *suppressed*. `local` does not throw it |
+| Valkey refuses the order (permissions or data: GLIDE's `RequestException` in *standalone*, or in cluster if a seed replies or, for a read, its slot answers, §3.2) | It is not outage mode; the line of the refused reads and stores of the loads is written at most once per minute for each cache, operation and class name, with the number omitted since the last one. In a load, the source is used and L1 does not store the value if L2 does not have it; in `put`, `invalidate` and `write`, `SmartCacheException` after trying, and in `tiered` the notice is published anyway, and the key is left undeleted and its deletion is retried (§3.2); except GLIDE's refusal because of its request limit, which was never sent and is treated as a lack of answer (§3.2). Any other failure of that order is treated the same, with its class name, also a `CancellationException` that is not the caller's; an `Error` too, but it is thrown as it is. A refused change is also reported to the listener (§3.2, Events). In `write` and `writeAll`, if the block ended well, it is `InvalidationFailedException`: the source is already written; if the block failed or was cancelled, its error arrives, with the `SmartCacheException` as *suppressed*. `local` does not throw it |
 | The notice cannot be published | Valkey refuses it: notice in the log, the operation ends well. No answer: outage mode, the operation ends well and its key is left pending (§3.2) |
 | The value cannot be encoded | After a load: it is returned without storing it, with a notice in the log. In `put`: `SmartCacheException` |
 | Unreadable bytes in L2 | Treated as absent and overwritten |
@@ -256,7 +267,7 @@ If the instance started down, in `tiered` it subscribes at recovery, after the `
 
 **Leftover keys.** Those that changed during the recovery itself, after its step 1 took the pending ones. A single pass and not one until none is left, because under sustained writes there is always one left and the recovery would not finish. After the return, the new changes go straight to Valkey, so the leftover keys only decrease. Until its `DEL` succeeds, a leftover key is treated as an undeleted one: a `get` of it in this instance neither reads nor writes L2, a `DEL` or `SET` of it by this instance that succeeds takes it out, and it counts for the limit and for the warning of `close()`. When its `DEL` succeeds, the key is deleted from the memory of the instance and its notice is published. If Valkey refuses its `DEL`, it becomes undeleted, with its log line and its retries. If Valkey does not answer, the instance enters outage mode again and the leftover keys are pending again. They write no log line of their own, except that a notice that Valkey refuses is logged, as in the recovery.
 
-**Undeleted keys.** A key becomes undeleted in two cases: the recovery gets its `DEL` refused, or a change of this instance in normal mode gets its `DEL` (of `invalidate` or `write`) or its `SET` (of `put`) refused. Valkey may refuse for a while (`READONLY` or `NOREPLICAS` in a failover) or always (permissions), so the instance does not stay down for it: a refused change in normal mode is not outage mode, its memory is not emptied, and the caller still gets its exception (§3.1). The instance retries those keys in the background, one at a time, in rounds that start 5 s after the previous one ends (the first, 5 s after the key is refused or the instance returns to normal mode, earlier if a round was already due, later if one is still running). In cluster, while the configured node is down a refused `DEL` or `SET` cannot be told from an outage: the instance stays in outage mode until that node is back or the change is accepted. When a retry succeeds, the key is deleted from the memory of the instance and its notice is published. Meanwhile a `get` of that key in this instance neither reads nor writes L2: it behaves as in outage mode, for that key only. A key stops being undeleted when a retry succeeds, when another `DEL` or `SET` of it by this instance succeeds, or when the `ttl` of its cache has passed since a recovery or a change last got refused for it (a refused retry does not count): the old value has expired by then. That expiry is checked at the start of each round of retries, so a key may leave up to a round later, and no retry is started after it. If the instance enters outage mode, the undeleted keys are pending again. A retry may delete a newer value stored by a `put`: only an entry is lost, and the next read asks the source. In the log: one `WARNING` when the retries start with no key undeleted before, with the number of keys and the class name, not one per key; one `INFO` when a retry, or a successful `DEL` or `SET` of this instance, takes out the last one (not when they expire, and not during an outage); one `WARNING` each time some expire, with their number.
+**Undeleted keys.** A key becomes undeleted in two cases: the recovery gets its `DEL` refused, or a change of this instance in normal mode gets its `DEL` (of `invalidate` or `write`) or its `SET` (of `put`) refused. Valkey may refuse for a while (`READONLY` or `NOREPLICAS` in a failover) or always (permissions), so the instance does not stay down for it: a refused change in normal mode is not outage mode, its memory is not emptied, and the caller still gets its exception (§3.1). The instance retries those keys in the background, one at a time, in rounds that start 5 s after the previous one ends (the first, 5 s after the key is refused or the instance returns to normal mode, earlier if a round was already due, later if one is still running). In cluster, while the configured node is down a refused `DEL` or `SET` cannot be told from an outage: the instance stays in outage mode until that node is back or the change is accepted. When a retry succeeds, the key is deleted from the memory of the instance and its notice is published. Meanwhile a `get` of that key in this instance neither reads nor writes L2: it behaves as in outage mode, for that key only. A key stops being undeleted when a retry succeeds, when another `DEL` or `SET` of it by this instance succeeds, or when the `ttl` of its cache has passed since a recovery or a change last got refused for it (a refused retry does not count): the old value has expired by then. That expiry is checked at the start of each round of retries, so a key may leave up to a round later, and no retry is started after it. If the instance enters outage mode, the undeleted keys are pending again. A retry may delete a newer value stored by a `put`: only an entry is lost, and the next read asks the source. In the log: one `WARNING` when the retries start with no key undeleted before, with the number of keys and the class name, not one per key; one `INFO` when a retry, or a successful `DEL` or `SET` of this instance, takes out the last one (not when they expire, and not during an outage); one `WARNING` each time some expire, with their number. And, for each cache, one `WARNING` a minute after the first refused or untracked change that no line has told, with how many keys were refused and how many changes are not tracked since then; `close()` does not write it, because its own warning tells.
 
 **A single primary down in cluster** (measured with GLIDE 2.6.0, three primaries without replicas):
 - Orders to the keys of that primary expire (`TimeoutException`), so the whole instance enters outage mode. After a few seconds the cluster goes to `CLUSTERDOWN` and those of all primaries expire. This is with the `requestTimeout` of 1 s; with a longer one they may end in `RequestException` (§5.1).
@@ -269,7 +280,9 @@ If the instance started down, in `tiered` it subscribes at recovery, after the `
 
 **The recovery under sustained writes.** Its length depends on the keys that are pending when its pass starts, up to one probe interval after Valkey comes back, not on the writes that go on arriving afterwards. Up to 0.1.0 it repeated step 1 until no key was left, one key at a time: measured with 10 s of outage, `tiered` did not return in 40 s with 1 000 changes per second, nor `remote` with 3 000.
 
-**Events.** Only with a listener, given to `remote` or `tiered` at creation. The start of an outage and its end (once the instance is back in normal mode) are noted in the same step that changes the mode, and are reported on a daemon thread of the instance, `smart-cache-events`, one call at a time, never on a thread of GLIDE or of a caller and never with a lock held. The first can arrive before `remote` or `tiered` return. Only the state is kept, not a queue: after each call, the listener receives the current state if it differs from the last one it received. So start and end alternate, and a listener that blocks can miss whole outages but delays nothing except the events. If it throws, the class name is logged, once per class, and the next events go on. It can call the cache. `close()` waits at most 1 s, in real time, for a call under way and for what is left to deliver, and then discards the rest: no call starts after the first `close()` returns, and one already running is not interrupted. If the listener is the one that calls `close()`, there is no such wait. Closing during an outage does not report its end. Events carry no keys, values or passwords.
+**Events.** Only with a listener, given to `remote` or `tiered` at creation. The start of an outage and its end (once the instance is back in normal mode) are noted in the same step that changes the mode, and are reported on a daemon thread of the instance, `smart-cache-events`, one call at a time, never on a thread of GLIDE or of a caller and never with a lock held. The first can arrive before `remote` or `tiered` return. Of an outage only the state is kept, not a queue: after each call, the listener receives the current state if it differs from the last one it received. So start and end alternate, and a listener that blocks can miss whole outages but delays nothing except the events. If it throws, the class name is logged, once per class, and the next events go on. It can call the cache. `close()` waits at most 1 s, in real time, for a call under way and for what is left to deliver, and then discards the rest: no call starts after the first `close()` returns, and one already running is not interrupted. If the listener is the one that calls `close()`, there is no such wait. Closing during an outage does not report its end. Events carry no keys, values or passwords.
+
+**Event of the refused changes** (`onRefusedChanges`), on the same thread. A key is reported as refused the first time that Valkey refuses its change, or its deletion by the recovery, and is closed once: `deleted` when a deletion or a `put` of it succeeds, `expired` when its `ttl` passes, or `untracked`. Meanwhile it is one of the tracked keys (pending, being recovered, leftover or undeleted), so another refusal, another change, an outage or a recovery that fails count nothing. `untracked` also counts the changes that were never refused and that nobody will send: those that do not fit in the limit of the pending keys and those left at `close()`, whose sum is the number of its warning. A change whose notice alone failed counts nothing. What each transition counts is in §7, task 12.3. The counts add up for each cache: the first event goes at once, and after it at most one per second; what waits goes out when the second passes. `close()` sends what is left without waiting for that second, within its wait for the listener. `reason` is the class name of the last refusal since the previous event, also of one that counts nothing, such as that of a retry.
 
 ### 3.3 What is guaranteed
 
@@ -1079,7 +1092,7 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 
 ### Task 12.3: Event of the refused changes
 
-**Files:** `SmartCacheListener.kt`; in `internal/`, `OutageMode.kt`, `EventDelivery.kt`, `RemoteSmartCache.kt` and `RefusalWarnings.kt`.
+**Files:** `SmartCacheListener.kt`; in `internal/`, `OutageMode.kt`, `EventDelivery.kt`, `RemoteSmartCache.kt`, `RefusalWarnings.kt` and `CacheRuntime.kt`.
 
 **Detail**
 - `RefusedChangesEvent` and `onRefusedChanges`, with what §8 says is counted. The set of keys refused and not closed is kept in `OutageMode`, under its lock, and only holds keys that are already tracked, so it does not add a limit of its own.
@@ -1088,7 +1101,7 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 | Transition | Counts |
 |---|---|
 | Refused, in normal mode or in an outage | `refused` +1, `waiting` +1 |
-| Refused again, or changed again while it waits | nothing |
+| Refused again, or changed again while it waits, if the key is still tracked with that change | nothing |
 | Moved to pending by an outage, or put back by a recovery that fails | nothing |
 | Its `DEL` or `SET` succeeds: a retry, a later change or a recovery | `deleted` +1, `waiting` -1 |
 | Its `ttl` passes | `expired` +1, `waiting` -1 |
@@ -1100,10 +1113,15 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 | Left at `close()` | `untracked` +1; `waiting` to 0 |
 | Only its notice failed | nothing |
 
-- `reason` is the class name of the last refusal since the previous event, or `null` if there was none.
+- `reason` is the class name of the last refusal since the previous event, or `null` if there was none. The refusals of the retries and of the recovery are included.
 - At most one event per second and cache; what waits is sent when the second passes.
 - Any failure of an order that is not an `L2StoreException` leaves the key undeleted (§8). Today it is lost: it is reproduced first.
 - The line of the log, at most one per minute and cache, also without a listener.
+- A reported key that the recovery gets refused again, and that no longer fits, counts `untracked` +1 and `waiting` -1.
+- Once Valkey answers the `DEL` of a key in the recovery, only its notice is left: if the recovery then fails, it is put back to publish it, and counts nothing even if it does not fit.
+- At `close()` the last event of each cache does not wait for its second.
+- The line of the log goes out a minute after the first change that it counts, so that the tail of a burst is told.
+- From the review of 12.2: a listener that fails with two classes of the same simple name gets a line for each; the start of an outage is reported even if its probe cannot be launched.
 
 **Contract:** in §2.2, §3.1 and §3.2.
 
@@ -1127,6 +1145,7 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 - The examples `WriteKeepingResult`, in Kotlin and in Java, are replaced by one of a listener. The README section "When `write` throws after your block" becomes one about the refused changes, and "Before production" asks for the listener. The other README changes are of 12.8.
 - The README says that after an `invalidate` that throws, the change of the source is not to be repeated either.
 - First entry of the changelog, with what someone who catches the exception has to do.
+- In a `write` of several keys, an `Error` of the deletion of one is thrown even if the deletion of another was refused before. Today the first failure is thrown, with the rest as suppressed, so that `Error` would be lost once a refusal is not thrown.
 
 **Contract:** in §2, §2.2 and §3.1. The tests that expect the exception change because the contract does: `probador` changes them, and the summary lists them.
 
