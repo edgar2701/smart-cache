@@ -67,7 +67,7 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 - **Startup:** `remote` and `tiered` block until Valkey answers (and confirms the subscription, in `tiered`) or until it is established that it does not answer. If it does not answer, they start in outage mode (§3.2), with a `WARNING` notice in the log that says what to check (*host*, port, TLS and ACL permissions), without password or user. A wrong password, or none when the server asks for one (`NOAUTH`), throws `SmartCacheException` with only the class name of the error. How it is told apart (GLIDE 2.6.0 gives the same type of error on connect in both cases; measured with Valkey 9.2.1):
   - *Standalone:* the client connects lazily and the first order is a `PING`. A `TimeoutException` is "does not answer"; a `RequestException`, "refuses". A wrong *host*, port or TLS look like Valkey down: they start in outage mode and the log notice says so. The client carries a `connectionTimeout` of `requestTimeout` + 1 s, and at least 2 s (by default GLIDE abandons each attempt at 2 s with `RequestException`), so a server that accepts TCP and does not answer is "does not answer" and startup waits for it up to `requestTimeout`. If the connection fails, GLIDE gives up after a few seconds with `RequestException`: that is why the `PING` and the subscription that fail this way also probe the address over TCP, as in cluster; if it does not reply, it is "does not answer". With a `requestTimeout` of more than about 5 s, something that accepts TCP and then closes or replies with something else (a proxy in front of a dead server) throws (measured: with 5 s it starts in outage mode; with 30 s it throws at 5 or 6 s).
   - *Cluster:* before creating the client, each address `host` resolves to is probed over TCP, on `port`, with `requestTimeout` as the limit for each. If none replies, it starts in outage mode without a client, and the client is created at recovery. If some reply and the client does not connect, it throws `SmartCacheException`. That is why, in cluster, a wrong TLS throws instead of starting down, and a node that accepts TCP but takes more than 30 s to answer (starting up or saturated) also throws.
-- **Valkey permissions (ACL), measured with Valkey 9.2.1 and GLIDE 2.6.0** (the README's `ACL SETUSER` includes `UNSUBSCRIBE`, which only the closing of `tiered` uses: without it everything works, but each `close()` leaves a GLIDE `ERROR` line and takes about 0.5 s more): the user needs `PING` and `INFO` (GLIDE runs `INFO` on connect), and `GET`, `SET` and `DEL` on the keys `prefix:*`. In `tiered`, also `PUBLISH`, `SUBSCRIBE` and `UNSUBSCRIBE` on the channel `prefix:inv`. In cluster, also `CLUSTER SLOTS`, granted on each node; without it, startup throws `SmartCacheException` (measured in task 8; `ReadmeAclTest` pins it).
+- **Valkey permissions (ACL), measured with Valkey 9.2.1 and GLIDE 2.6.0** (the `ACL SETUSER` of `docs/permissions.md` includes `UNSUBSCRIBE`, which only the closing of `tiered` uses: without it everything works, but each `close()` leaves a GLIDE `ERROR` line and takes about 0.5 s more): the user needs `PING` and `INFO` (GLIDE runs `INFO` on connect), and `GET`, `SET` and `DEL` on the keys `prefix:*`. In `tiered`, also `PUBLISH`, `SUBSCRIBE` and `UNSUBSCRIBE` on the channel `prefix:inv`. In cluster, also `CLUSTER SLOTS`, granted on each node; without it, startup throws `SmartCacheException` (measured in task 8; `PermissionsAclTest` pins it).
   - Without `INFO` or without `PING`, startup throws `SmartCacheException`. A user with only `GET`, `SET`, `DEL`, `PUBLISH`, `SUBSCRIBE` and `PING` is not enough, because it lacks `INFO`.
   - Without access to the keys, it starts, but each order fails as "Valkey refuses the order" (§3.1).
   - In `tiered`, without `SUBSCRIBE` or without access to the channel, Valkey does not confirm the subscription and GLIDE gives `TimeoutException`: the instance stays in outage mode, with the log notice, as long as the permissions do not change. Without `PUBLISH` on the channel, the notices fail and are logged (§3.1).
@@ -376,7 +376,8 @@ Nominal size: S = 0.5 person-days, M = 1, L = 2.5.
 | 12.1 | Comparison with Valkey used directly | 10.8 | L |
 | 12.2 | Listener and events of an outage | 12.1 | M |
 | 12.3 | Event of the refused changes | 12.2 | L |
-| 12.4 | `write` returns the result | 12.3 | S |
+| 12.3.1 | Shared code before changing `write` | 12.3 | M |
+| 12.4 | `write` returns the result | 12.3.1 | S |
 | 12.5 | URL of Valkey and log of GLIDE | 12.4 | M |
 | 12.6 | Real failover | 12.5 | M |
 | 12.7 | TLS with a private CA and with a client certificate | 12.6 | L |
@@ -390,7 +391,7 @@ Nominal total: 16 person-days (the sum of the table, tasks 1 to 9.3). With the f
 
 Tasks 10.1 to 10.8 and task 11 are version 0.1.1 (§7, task 10): 8.5 person-days more, not included in that total.
 
-Tasks 12.1 to 12.10 are version 0.2.0 (§7, task 12): 13 person-days more, not included either.
+Tasks 12.1 to 12.10 are version 0.2.0 (§7, task 12): 14 person-days more, not included either.
 
 **Short path:** after task 2 there is already a usable in-memory cache; after 6, the three complete modes.
 
@@ -1118,7 +1119,7 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 - Any failure of an order that is not an `L2StoreException` leaves the key undeleted (§8). Today it is lost: it is reproduced first.
 - The line of the log, at most one per minute and cache, also without a listener.
 - A reported key that the recovery gets refused again, and that no longer fits, counts `untracked` +1 and `waiting` -1.
-- Once Valkey answers the `DEL` of a key in the recovery, only its notice is left: if the recovery then fails, it is put back to publish it, and counts nothing even if it does not fit.
+- Once Valkey answers the `DEL` of a key in the recovery, only its notice is left: if the recovery then fails, it is put back to publish it, and counts nothing even if it does not fit. The same holds in the later recoveries, until it gets a new change or a refusal (12.3.1).
 - At `close()` the last event of each cache does not wait for its second.
 - The line of the log goes out a minute after the first change that it counts, so that the tail of a burst is told.
 - From the review of 12.2: a listener that fails with two classes of the same simple name gets a line for each; the start of an outage is reported even if its probe cannot be launched.
@@ -1134,6 +1135,27 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 - `valkeyTest`: `NOREPLICAS` that is later removed gives `refused` and then `deleted`; a user without permission for `DEL` gives `refused` and, when the `ttl` passes, `expired`.
 
 **Done when** the commands of `CLAUDE.md` pass, and the changes per second of 12.1, with and without a listener, stay within the range of its runs or the difference is explained to the maintainer. Reviewers: the task's and `cache-consistency-reviewer`.
+
+### Task 12.3.1: Shared code before changing `write`
+
+**Goal:** what a review of the whole repository found repeated and worth joining, before 12.4 touches `write`. Except for the correction of `untracked`, nothing changes its behavior, and the public API does not change.
+
+**Files:** in `internal/`, `DefaultSmartCache.kt`, `RemoteSmartCache.kt`, `OutageMode.kt` and a new file for what they share; `SmartCaches.kt`; in `valkeyTest`, the ACL test and `LinesLogger`; `scripts/test/test-check-oss-docs.sh`.
+
+**Detail**
+- **Key of Valkey.** The text `prefix:cache:key` is built in one function, which the operations and the outage mode use. Today each one builds its own: if only one changed, the recovery would delete keys that do not exist, without an error.
+- **`local` and `remote`/`tiered`.** The creation of the single flight with its messages, the body of `write`, the check and conversion of a key, the failure with the rest as suppressed, and the exception of a closed instance are written once. `DefaultSmartCache` and `RemoteSmartCache` stay two classes, and what they do differently on purpose stays in each one.
+- **ACL test.** It takes the permissions from the `ACL SETUSER` line of `docs/permissions.md`, and the one that a cluster adds from the sentence below it, instead of a copy. It is called `PermissionsAclTest`.
+- **Tests of `check-oss-docs.sh`.** Each negative case checks the message of its failure, as those of `check-gradle-verification.sh` can.
+- **`LinesLogger`.** It also keeps the class and the message of a logged `Throwable` and of its causes, so that a secret inside one is seen.
+- **`untracked`.** A key of which only the notice is left counts nothing if it does not fit when a failed recovery puts it back, also when a later recovery sent its `DEL` again. It is no longer such a key once it gets a new change that is kept, or a refusal. Found by CodeRabbit in the review of 12.3.
+- No detector of duplicates is added: it would be one more dependency, and it does not see the same rule written in two ways.
+
+**Contract:** none new. 12.3 already says what `untracked` counts.
+
+**Tests:** first, and failing, those of `untracked`, `LinesLogger` and the ACL line. For what is only joined, the existing tests, plus one for each message or rule that no test fixes today in one of the two classes; those pass before and after.
+
+**Done when** the commands of `CLAUDE.md` pass and the ABI dump does not change. Reviewers: the task's and `cache-consistency-reviewer`.
 
 ### Task 12.4: `write` returns the result
 
@@ -1378,6 +1400,7 @@ A program of its own, outside `build` and CI, that anyone can repeat with one co
 | 12.1 | Comparison with Valkey used directly | It measures 0.1.1 before touching it |
 | 12.2 | Listener and events of an outage | The delivery of events, with the simplest ones |
 | 12.3 | Event of the refused changes | It uses that delivery |
+| 12.3.1 | Shared code | 12.4 touches what is repeated today |
 | 12.4 | `write` returns the result | It cannot stop throwing before 12.3 |
 | 12.5 | URL and log of GLIDE | Independent |
 | 12.6 | Real failover | It uses the events to check what is reported |
