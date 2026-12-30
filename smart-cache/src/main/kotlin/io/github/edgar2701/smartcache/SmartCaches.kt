@@ -210,9 +210,10 @@ public class SmartCaches internal constructor(
      * `write`, and their notices) to reach Valkey; if Valkey may not have received them all, it logs a warning with the
      * number of keys. Writes of one key are sent one at a time, so for a heavily written key that wait may not be enough
      * even with a healthy server: the calls whose changes are not sent still end without error.
-     * A change made after that, such as the end of a `write` whose block was still running, is not sent, or Valkey can
-     * still refuse it; it is logged once, and only if this method did not already warn. A notice to the other instances that cannot be published after that
-     * is logged once too, unless this method already warned.
+     * A change made after that, such as the end of a `write` whose block was still running, can still reach Valkey if the
+     * connection is not closed yet. If it is not sent, or Valkey refuses it, that is logged: one line for all of them, and
+     * only if this method did not already warn. A notice to the other instances that cannot be published after that is
+     * logged once too, unless this method already warned or one of those changes was already logged.
      * With a [SmartCacheListener] it then waits, at most 1 s more, for the listener to take what is left, and discards
      * the rest: no call starts after the first `close()` returns, and one under way is not interrupted. It does not wait
      * when the listener is the one that calls it.
