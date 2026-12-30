@@ -47,8 +47,8 @@ private fun logFilePath(fileName: String): Path {
  */
 private fun checkWritable(file: Path) {
     try {
-        // As GLIDE resolves it: under GLIDE_LOG_DIR or, if unset or empty, `glide-logs`, unless the name is absolute.
-        val base = System.getenv("GLIDE_LOG_DIR")?.ifEmpty { null } ?: "glide-logs"
+        // As GLIDE resolves it: under GLIDE_LOG_DIR or, if unset or blank, `glide-logs`, unless the name is absolute.
+        val base = System.getenv("GLIDE_LOG_DIR")?.ifBlank { null } ?: "glide-logs"
         val target = Paths.get(base).resolve(file).toAbsolutePath()
         val directory = target.parent
         // Asked first: createDirectories refuses a symbolic link to a directory.
