@@ -1234,7 +1234,7 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 
 **Goal:** leave the version ready. **The maintainer publishes and creates the tag,** with `docs/publishing.md`.
 
-- The comparison of 12.1 is repeated, and `docs/performance.md` says what changed since 0.1.1. The figures of "When to use it, and when not" in the README are updated with it.
+- The comparison of 12.1 is repeated, and `docs/performance.md` says what changed since 0.1.1. The figures of "When to use it, and when not" in the README are updated with it. Since task 12.3, stopping the server also waits until its ports refuse connections, so the "down" figures start a little later than those of 0.1.1: `docs/performance.md` says so if they are compared.
 - Version, README and changelog with its date: first, the change of `write`.
 - The ABI dump against that of `v0.1.1`: it only adds, plus the deprecation. The external project compiles without changes, and also uses the listener and `fromUrl`.
 - All the commands of `CLAUDE.md`, and `release/consumer-check/run.sh` against the local repository.
