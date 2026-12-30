@@ -400,8 +400,10 @@ internal class ListenerThreadTest {
             val other = scene(RecordingListener())
             scene.goDown(1)
             other.goDown(1)
+            // Only the current state is kept: an outage that ends before its start is taken reports nothing.
+            listener.await()
             comeBack(scene)
-            listener.await(2)
+            listener.await()
 
             val thread = scene.runtime.requireEventsThread()
             assertSame(thread, on.get())
@@ -435,7 +437,7 @@ internal class ListenerThreadTest {
             caches = SmartCaches(runtime, InMemoryL2Store(), "app", startDown = "TimeoutException")
             current.contextClassLoader = original
 
-            // close() returns after the call under way, so `seen` is set.
+            // await() returns once `started` has finished, so `seen` is set.
             listener.await()
             caches.close()
 

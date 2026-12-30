@@ -17,7 +17,10 @@ internal fun startedCall(
     atStartup: Boolean = false,
 ): String = "started atStartup=$atStartup reason=$reason"
 
-/** A listener that keeps its calls in order; [started] and [ended] run inside the call, after it was noted. */
+/**
+ * A listener that keeps its calls in order; [started] and [ended] run inside the call, after it was noted. [await]
+ * counts a call once they have returned or thrown, so what they wrote can be read after it.
+ */
 internal class RecordingListener(
     private val started: (OutageStartedEvent) -> Unit = {},
     private val ended: () -> Unit = {},
@@ -27,19 +30,25 @@ internal class RecordingListener(
 
     override fun onOutageStarted(event: OutageStartedEvent) {
         calls += startedCall(event.reason, event.atStartup)
-        arrived.release()
-        started(event)
+        try {
+            started(event)
+        } finally {
+            arrived.release()
+        }
     }
 
     override fun onOutageEnded(event: OutageEndedEvent) {
         calls += ENDED
-        arrived.release()
-        ended()
+        try {
+            ended()
+        } finally {
+            arrived.release()
+        }
     }
 
-    /** Waits, at most 30 s, for [count] more calls than those already awaited. For a listener on a real thread. */
+    /** Waits, at most 30 s, for [count] more calls to finish than already awaited. For a listener on a real thread. */
     fun await(count: Int = 1) {
-        assertTrue(arrived.tryAcquire(count, 30, SECONDS), "the listener did not get the call; it got $calls")
+        assertTrue(arrived.tryAcquire(count, 30, SECONDS), "the listener did not finish the call; it got $calls")
     }
 }
 
