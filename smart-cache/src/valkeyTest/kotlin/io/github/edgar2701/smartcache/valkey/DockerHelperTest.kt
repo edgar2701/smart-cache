@@ -5,6 +5,12 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The Docker helper itself: a server stops and starts again with the same data, on the same
@@ -107,4 +113,65 @@ class DockerHelperTest {
 
         assertEquals(listOf(30_000, 25_000, 26_000), ClusterValkey.freeClusterPorts(candidates::next))
     }
+
+    @Test
+    fun `waiting for refused ports fails, naming the port, while one of them is still listening`() {
+        val closed = Docker.freePort()
+        listener().use { server ->
+            val acceptor = acceptAndCut(server)
+
+            val failure = assertThrows<AssertionError> { awaitPortsRefused(listOf(closed, server.localPort), timeout = 500.milliseconds) }
+
+            assertTrue("port ${server.localPort}" in failure.message.orEmpty(), failure.message)
+            server.close()
+            acceptor.join(5_000)
+        }
+    }
+
+    @Test
+    fun `waiting for refused ports returns once a port that accepted and cut its connections stops listening`() {
+        listener().use { server ->
+            val accepted = AtomicInteger()
+            // As Docker after a stop: the port still takes a few connections and cuts them, and then it is closed.
+            val acceptor = acceptAndCut(server, accepted, closeAfter = 3)
+
+            awaitPortsRefused(listOf(server.localPort))
+
+            assertEquals(3, accepted.get(), "it waited while the port was accepting")
+            assertTrue(server.isClosed)
+            acceptor.join(5_000)
+        }
+    }
+
+    @Test
+    fun `one accepted connection starts the series of refusals again`() {
+        val answers = ArrayDeque(listOf(true, true, true, true, false))
+        val probes = AtomicInteger()
+
+        awaitPortsRefused(listOf(1)) {
+            probes.incrementAndGet()
+            answers.removeFirstOrNull() ?: true
+        }
+
+        // Four refusals, an accepted connection, and then five refusals in a row.
+        assertEquals(10, probes.get())
+    }
+
+    private fun listener(): ServerSocket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+
+    /** Accepts and closes each connection to [server], and closes [server] itself after [closeAfter] of them. */
+    private fun acceptAndCut(
+        server: ServerSocket,
+        accepted: AtomicInteger = AtomicInteger(),
+        closeAfter: Int = Int.MAX_VALUE,
+    ): Thread =
+        thread {
+            // accept() throws once the server is closed, which ends the thread.
+            runCatching {
+                while (accepted.get() < closeAfter) {
+                    server.accept().close()
+                    if (accepted.incrementAndGet() == closeAfter) server.close()
+                }
+            }
+        }
 }
