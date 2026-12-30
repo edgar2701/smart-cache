@@ -72,16 +72,17 @@ internal fun l2Key(
 
 /**
  * The body of `write`. Used by [DefaultSmartCache] and [RemoteSmartCache]. Every key is encoded before [block] runs, and
- * invalidated after it even if it failed. A failure of the invalidation is suppressed in that of [block]; once [block]
- * completed it goes to [onCompletedFailure], which by default throws it.
+ * invalidated after it even if it failed. [invalidateAll] returns its failures in key order. If [block] failed, they are
+ * suppressed in its failure, [combined]; once [block] completed, what [completedFailure] makes of them is thrown, and
+ * `null` returns the result.
  */
 internal suspend fun <K, R> writeThenInvalidate(
     key: K,
     otherKeys: Array<out K>,
     encode: (K) -> String,
     block: suspend () -> R,
-    invalidateAll: suspend (List<String>) -> Throwable?,
-    onCompletedFailure: (Throwable) -> Unit = { throw it },
+    invalidateAll: suspend (List<String>) -> List<Throwable>,
+    completedFailure: (List<Throwable>) -> Throwable? = ::combined,
 ): R {
     val encoded = ArrayList<String>(1 + otherKeys.size)
     encoded += encode(key)
@@ -91,16 +92,23 @@ internal suspend fun <K, R> writeThenInvalidate(
             block()
         } catch (failure: Throwable) {
             // The write may have been applied even if it failed or was cancelled: invalidate anyway.
-            invalidateAll(encoded)?.let { firstWithSuppressed(failure, it) }
+            combined(invalidateAll(encoded))?.let { firstWithSuppressed(failure, it) }
             throw failure
         }
-    invalidateAll(encoded)?.let(onCompletedFailure)
+    completedFailure(invalidateAll(encoded))?.let { throw it }
     return result
+}
+
+/** The first of [failures], with the rest suppressed in it, or `null` if there is none. */
+internal fun combined(failures: List<Throwable>): Throwable? {
+    var first: Throwable? = null
+    for (failure in failures) first = firstWithSuppressed(first, failure)
+    return first
 }
 
 /**
  * The failure to keep: [first], with [error] suppressed (never itself), or [error] if there was none. Used by
- * [writeThenInvalidate] and the invalidation of `write` in both caches.
+ * [writeThenInvalidate], [combined] and the invalidation of `write` in `remote` and `tiered`.
  */
 internal fun firstWithSuppressed(
     first: Throwable?,

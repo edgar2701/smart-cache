@@ -47,11 +47,11 @@ internal class RefusedEventsOperationsTest {
 
     @ParameterizedTest
     @EnumSource(value = RefusedMode::class, names = ["TIERED", "REMOTE"])
-    fun `write reports the refusal of each key and still throws InvalidationFailedException`(mode: RefusedMode) =
+    fun `write reports the refusal of each key and returns its result`(mode: RefusedMode) =
         scenario(mode) { scene ->
             scene.env.refusals = 3
 
-            assertThrowsSuspend<InvalidationFailedException> { scene.users.write(1, 2, 3) { "saved" } }
+            assertEquals("saved", scene.users.write(1, 2, 3) { "saved" })
             step(1.seconds)
 
             assertEquals(Changes(refused = 3, waiting = 3, reason = REFUSAL), total(scene.events))

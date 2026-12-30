@@ -446,7 +446,7 @@ class OutageRefusedChangeTest {
 
     @ParameterizedTest
     @EnumSource(RefusedMode::class)
-    internal fun `a write whose block completed and whose DEL is refused fails and leaves the key undeleted`(mode: RefusedMode) =
+    internal fun `a write whose block completed and whose DEL is refused returns and leaves the key undeleted`(mode: RefusedMode) =
         runTest {
             val env = RefusedEnv()
             open(env, mode).use { caches ->
@@ -454,7 +454,7 @@ class OutageRefusedChangeTest {
                 users.get(1)
                 env.refusals = 1
 
-                assertThrowsSuspend<InvalidationFailedException> { users.write(1) { env.version = "new" } }
+                assertEquals("saved", users.write(1) { "saved".also { env.version = "new" } })
 
                 assertFalse(caches.isInOutage())
                 val from = env.l2.events.size
@@ -674,7 +674,7 @@ class OutageRefusedChangeTest {
                 env.setRefusals = Int.MAX_VALUE
                 assertThrowsSuspend<SmartCacheException> { users.invalidate(987_001) }
                 assertThrowsSuspend<SmartCacheException> { users.put(987_002, UserDto("987002", "put")) }
-                assertThrowsSuspend<InvalidationFailedException> { users.write(987_003) { } }
+                users.write(987_003) { }
                 val from = env.logger.messages.size
                 val dels = env.l2.events.count { it.startsWith("DEL") }
 
@@ -701,7 +701,7 @@ class OutageRefusedChangeTest {
                 env.setRefusals = Int.MAX_VALUE
                 assertThrowsSuspend<SmartCacheException> { users.invalidate(987_001) }
                 assertThrowsSuspend<SmartCacheException> { users.put(987_002, UserDto("987002", "secret-put")) }
-                assertThrowsSuspend<InvalidationFailedException> { users.write(987_003, 987_004) { } }
+                users.write(987_003, 987_004) { }
                 repeat(4) { step(5.seconds) }
 
                 val warnings = env.warnings()

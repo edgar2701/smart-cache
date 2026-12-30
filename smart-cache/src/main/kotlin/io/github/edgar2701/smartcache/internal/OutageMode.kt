@@ -804,7 +804,8 @@ internal class OutageMode(
 
     /**
      * A change whose `DEL` or `SET` Valkey refused with [reason]: in outage mode the key is pending; otherwise it is
-     * undeleted and retried. Once closing, it is only kept, for the warning of [close].
+     * undeleted and retried. Once closing, it is only kept, for the warning of [close]; after that warning was decided,
+     * it logs its own line, if no line of a change was logged yet.
      */
     private fun keepRefusedChange(
         key: Pending,
@@ -813,6 +814,14 @@ internal class OutageMode(
         // Outside the lock, as every call to the caches.
         val ttl = cacheOf(key)?.ttl
         synchronized(lock) {
+            // Before [addLocked], so that it does not log this change as one that was not sent.
+            if (closed && !warned) {
+                warned = true
+                logger.log(
+                    System.Logger.Level.WARNING,
+                    "A change made after close() was refused by Valkey ($reason), which can keep the old value until ttl",
+                )
+            }
             if (down) {
                 val added = addLocked(key)
                 refusedLocked(key, reason, tracked = added || key in recovering)

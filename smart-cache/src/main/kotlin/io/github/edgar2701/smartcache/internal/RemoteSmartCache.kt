@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.internal
 
-import io.github.edgar2701.smartcache.InvalidationFailedException
 import io.github.edgar2701.smartcache.SmartCache
 import io.github.edgar2701.smartcache.SmartCacheException
 import kotlinx.coroutines.CoroutineScope
@@ -33,10 +32,10 @@ import kotlin.time.Duration
  * **Valkey refuses an order** (data or permissions, not [L2StoreException.unavailable]): it is a failure of that
  * operation and of nothing else. A load logs it and goes on with the source; it keeps the loaded value in L1 only if
  * L2 has it (a value read from L2, or a SET that wrote). The line of such a refusal is limited ([RefusalWarnings]).
- * `put`, `invalidate` and `write` throw [SmartCacheException]
- * after trying ([InvalidationFailedException] from a `write` whose block completed), and in `tiered` the notice is
- * published all the same. The key of such a `put`, `invalidate` or `write` is left undeleted: its `DEL` is retried, and
- * meanwhile its `get` behaves as during an outage (§3.2).
+ * `put` and `invalidate` throw [SmartCacheException] after trying, a `write` whose block completed returns its result
+ * (the listener and the log tell of the refusal), and in `tiered` the notice is published all the same. The key of such
+ * a `put`, `invalidate` or `write` is left undeleted: its `DEL` is retried, and meanwhile its `get` behaves as during an
+ * outage (§3.2).
  *
  * Nothing that reaches a log or an exception holds a key, a value or a password: of a failure only the class name
  * is kept, and the original is never attached.
@@ -95,20 +94,16 @@ internal class RemoteSmartCache<K : Any, V : Any>(
         key: K,
         vararg otherKeys: K,
         block: suspend () -> R,
-    ): R =
-        writeThenInvalidate(key, otherKeys, ::encode, block, ::invalidateAll) { failure ->
-            throw afterCompletedBlock(failure)
-        }
+    ): R = writeThenInvalidate(key, otherKeys, ::encode, block, ::invalidateAll, ::afterCompletedBlock)
 
     /**
-     * The failure of the invalidation once the block of `write` completed: a refusal of Valkey becomes an
-     * [InvalidationFailedException], with the same suppressed failures; anything else (an `Error`) stays as it is.
+     * What `write` throws once its block completed: nothing if Valkey only refused orders ([SmartCacheException]), since
+     * the source is written and the listener and the log tell of them. Anything else (an `Error`) is thrown: the first
+     * in key order, with every other failure suppressed in it, once each.
      */
-    private fun afterCompletedBlock(failure: Throwable): Throwable {
-        if (failure !is SmartCacheException) return failure
-        val completed = InvalidationFailedException("The write block completed, but invalidating failed. ${failure.message}")
-        failure.suppressed.forEach(completed::addSuppressed)
-        return completed
+    private fun afterCompletedBlock(failures: List<Throwable>): Throwable? {
+        val thrown = failures.firstOrNull { it !is SmartCacheException } ?: return null
+        return failures.distinct().fold(thrown, ::firstWithSuppressed)
     }
 
     override suspend fun invalidate(key: K) {
@@ -328,12 +323,12 @@ internal class RemoteSmartCache<K : Any, V : Any>(
     }
 
     /**
-     * Invalidates every key even if one fails; returns the first failure, with the rest suppressed. Every `DEL` is
-     * ordered, and every key counted for close(), before the thread of the caller is needed again: none waits for the
-     * answer of another. If nobody waits for the failures, each one is also logged: here when the caller was cancelled,
-     * or, for the future of Java, by whoever finds that the future refuses the outcome ([OrderHandover]).
+     * Invalidates every key even if one fails; returns the failures in key order, not suppressed in one another. Every
+     * `DEL` is ordered, and every key counted for close(), before the thread of the caller is needed again: none waits
+     * for the answer of another. If nobody waits for the failures, each one is also logged: here when the caller was
+     * cancelled, or, for the future of Java, by whoever finds that the future refuses the outcome ([OrderHandover]).
      */
-    private suspend fun invalidateAll(encoded: List<String>): Throwable? {
+    private suspend fun invalidateAll(encoded: List<String>): List<Throwable> {
         // Read here: inside NonCancellable the job is always active, so `apart` does not see the cancellation either.
         val caller = currentCoroutineContext()[Job]
         val handover = currentCoroutineContext()[OrderHandover]
@@ -363,10 +358,8 @@ internal class RemoteSmartCache<K : Any, V : Any>(
             } else if (caller?.isActive == false) {
                 report()
             }
-            var failure: Throwable? = null
-            for (error in errors) failure = firstWithSuppressed(failure, error)
             checkpoints.afterInvalidation()
-            failure
+            errors
         }
     }
 

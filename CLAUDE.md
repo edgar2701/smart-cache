@@ -44,7 +44,7 @@ Models: the orchestrator is Opus 5.6; `implementador` and `probador` Sonnet 5.6;
 
 ```bash
 ./gradlew spotlessApply
-./gradlew build
+./gradlew build --rerun-tasks  # without it, or with --rerun, the tests can be UP-TO-DATE and not run
 ./gradlew updateKotlinAbi      # only if the public API changed; review the diff of the dump
 ./gradlew checkKotlinAbi
 ./gradlew valkeyTest           # requires Docker running; without it, it fails, it is not skipped

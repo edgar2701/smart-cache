@@ -21,7 +21,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * §8: an order of a change that fails with something that is not an `L2StoreException` is a refusal too. Its key is
- * left undeleted (pending in an outage) and retried, and the caller gets a [SmartCacheException], or the `Error` itself.
+ * left undeleted (pending in an outage) and retried. The caller of `invalidate` and `put` gets a [SmartCacheException],
+ * that of a `write` whose block completed gets no error, and an `Error` is thrown as it is.
  */
 @Timeout(120)
 internal class RefusedChangeFailureTest {
@@ -100,8 +101,8 @@ internal class RefusedChangeFailureTest {
                 }
 
                 Change.WRITE -> {
-                    InvalidationFailedException::class.java to
-                        "The write block completed, but invalidating failed. Deleting the value from Valkey failed: $name"
+                    assertNull(thrown, "a write whose block completed returns when Valkey refuses the DEL")
+                    return
                 }
             }
         assertEquals(expected.first, thrown?.javaClass, "the caller gets ${thrown?.javaClass}")

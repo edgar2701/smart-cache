@@ -210,9 +210,10 @@ public class SmartCaches internal constructor(
      * `write`, and their notices) to reach Valkey; if Valkey may not have received them all, it logs a warning with the
      * number of keys. Writes of one key are sent one at a time, so for a heavily written key that wait may not be enough
      * even with a healthy server: the calls whose changes are not sent still end without error.
-     * A change made after that, such as the end of a `write` whose block was still running, is not sent; it is logged once,
-     * and only if this method did not already warn. A notice to the other instances that cannot be published after that
-     * is logged once too, unless this method already warned.
+     * A change made after that, such as the end of a `write` whose block was still running, can still reach Valkey if the
+     * connection is not closed yet. If it is not sent, or Valkey refuses it, that is logged: one line for all of them, and
+     * only if this method did not already warn. A notice to the other instances that cannot be published after that is
+     * logged once too, unless this method already warned or one of those changes was already logged.
      * With a [SmartCacheListener] it then waits, at most 1 s more, for the listener to take what is left, and discards
      * the rest: no call starts after the first `close()` returns, and one under way is not interrupted. It does not wait
      * when the listener is the one that calls it.
@@ -259,14 +260,14 @@ public class SmartCaches internal constructor(
          * `requestTimeout` of more than about 5 s, a wrong TLS setting may throw instead.
          *
          * **When Valkey refuses an order** (permissions or data), only that operation fails: a load uses the source,
-         * and `put`, `invalidate` and `write` throw [SmartCacheException] after trying ([InvalidationFailedException]
-         * from a `write` whose block completed). The library tries to delete that key again in the background until
-         * Valkey accepts it or `ttl` passes, and meanwhile this instance does not read it from Valkey: it asks the
-         * source and, with `outageTtl`, keeps what it loads in memory for that time. The keys are retried one at a
-         * time, in rounds that start 5 s after the previous one ends. At most 100 000 changed keys are tracked, those
-         * of an outage included: beyond that, a key is not retried and this instance can read its old value from Valkey
-         * until `ttl`. The user needs `PING`, `INFO` (the client uses it to connect) and `GET`, `SET` and `DEL` on the
-         * keys `prefix:*`; on a cluster also `CLUSTER SLOTS`, granted on every node.
+         * and `put` and `invalidate` throw [SmartCacheException] after trying. A `write` whose block completed returns its
+         * result: only the [SmartCacheListener] and the log tell of the refusal. The library tries to delete that key
+         * again in the background until Valkey accepts it or `ttl` passes, and meanwhile this instance does not read it
+         * from Valkey: it asks the source and, with `outageTtl`, keeps what it loads in memory for that time. The keys
+         * are retried one at a time, in rounds that start 5 s after the previous one ends. At most 100 000 changed keys
+         * are tracked, those of an outage included: beyond that, a key is not retried and this instance can read its old
+         * value from Valkey until `ttl`. The user needs `PING`, `INFO` (the client uses it to connect) and `GET`, `SET`
+         * and `DEL` on the keys `prefix:*`; on a cluster also `CLUSTER SLOTS`, granted on every node.
          *
          * Each instance owns a Valkey client and one daemon thread, `smart-cache-timer` (and `smart-cache-events` with a
          * listener); [close] releases them. Neither the messages nor the logs hold keys, values or passwords.
@@ -331,8 +332,8 @@ public class SmartCaches internal constructor(
          * for `outageTtl`. A user without `SUBSCRIBE` or without access to the channel keeps the instance in outage
          * mode, with the warning in the log.
          *
-         * **When Valkey refuses an order**, as in [remote]; the notice of a failed `put` or `invalidate` is published all
-         * the same. A notice that Valkey refuses is logged and the operation succeeds; one that gets no
+         * **When Valkey refuses an order**, as in [remote]; the notice of a refused `put`, `invalidate` or `write` is
+         * published all the same. A notice that Valkey refuses is logged and the operation succeeds; one that gets no
          * answer starts the outage mode, and its key is deleted and published again on recovery. The user needs, besides what
          * [remote] needs, `PUBLISH`, `SUBSCRIBE` and `UNSUBSCRIBE` on the channel `prefix:inv`. `UNSUBSCRIBE` is used
          * only on close: without it all works, but GLIDE writes one `ERROR` line per close.

@@ -139,8 +139,9 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
      * Runs [operation] and completes the future with its result or its exception, as it is. Cancelling the future cancels
      * the coroutine, which is the caller's wait: the load of a `get` is not part of it, and a `write` invalidates in its
      * `NonCancellable` step. With the default [start], a future cancelled before the coroutine starts runs nothing.
-     * With a [handover], a failed order that the future refuses, because it was cancelled or completed from outside
-     * (`orTimeout`), is logged.
+     * With a [handover], a failed order whose outcome the future refuses, because it was cancelled or completed from
+     * outside (`orTimeout`), is logged: also when that outcome is a result, that of a `write` whose deletion Valkey
+     * refused.
      */
     private fun <T> futureOf(
         start: CoroutineStart = CoroutineStart.DEFAULT,
@@ -150,11 +151,14 @@ private class DefaultSmartCacheAsync<K : Any, V : Any>(
         val future = CompletableFuture<T>()
         val job =
             scope.launch(handover ?: EmptyCoroutineContext, start) {
-                try {
-                    future.complete(operation())
-                } catch (failure: Throwable) {
-                    if (!future.completeExceptionally(failure)) handover?.unclaimed?.invoke()
-                }
+                val taken =
+                    try {
+                        future.complete(operation())
+                    } catch (failure: Throwable) {
+                        future.completeExceptionally(failure)
+                    }
+                // Outside the `try`: what this throws must not reach the future, nor call it twice.
+                if (!taken) handover?.unclaimed?.invoke()
             }
         future.whenComplete { _, _ -> if (future.isCancelled) job.cancel() }
         return future
