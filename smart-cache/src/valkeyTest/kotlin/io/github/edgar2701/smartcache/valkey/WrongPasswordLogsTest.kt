@@ -15,11 +15,13 @@ import java.util.concurrent.TimeUnit
 /**
  * What the child JVM of [WrongPasswordLogsTest] runs: connect to a server with a wrong password and print the exception
  * chain. GLIDE's native core writes straight to file descriptors 1 and 2, which only a separate process can capture.
+ * A fourth argument, if any, is the level of the log of the Valkey client.
  */
 internal object WrongPasswordProbe {
     @JvmStatic
     fun main(args: Array<String>) {
         val (host, port, password) = args
+        args.getOrNull(3)?.let { SmartCaches.setValkeyClientLog(System.Logger.Level.valueOf(it)) }
         println("PROBE-START")
         try {
             SmartCaches
@@ -47,6 +49,18 @@ internal object WrongPasswordProbe {
 class WrongPasswordLogsTest {
     @Test
     fun `a wrong password is in no exception, no log and no output of the process`() {
+        connectWithAWrongPassword()
+    }
+
+    @Test
+    fun `a wrong password is in no output of the process with the client log at INFO`() {
+        val output = connectWithAWrongPassword("INFO")
+
+        assertTrue(" INFO" in output, "no line of the client at INFO:\n${output.takeLast(2000)}")
+    }
+
+    /** What the probe wrote, checked to hold neither password. */
+    private fun connectWithAWrongPassword(vararg level: String): String {
         val right = "right-" + UUID.randomUUID()
         val wrong = "wrong-" + UUID.randomUUID()
         StandaloneValkey.start(password = right).use { valkey ->
@@ -65,6 +79,7 @@ class WrongPasswordLogsTest {
                         "127.0.0.1",
                         "${valkey.port}",
                         wrong,
+                        *level,
                     ).redirectErrorStream(true).start()
                 val output = process.inputStream.bufferedReader().readText()
                 assertTrue(process.waitFor(120, TimeUnit.SECONDS), "the probe JVM did not finish")
@@ -73,6 +88,7 @@ class WrongPasswordLogsTest {
                 assertTrue("PROBE-CONNECT-FAILED" in output, "the connection was expected to fail:\n${output.takeLast(2000)}")
                 assertFalse(wrong in output, "the wrong password is in the output of the process")
                 assertFalse(right in output, "the right password is in the output of the process")
+                return output
             } finally {
                 logging.delete()
             }

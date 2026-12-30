@@ -92,6 +92,8 @@ public final class io/github/edgar2701/smartcache/SmartCaches : java/lang/AutoCl
 	public static final fun local ()Lio/github/edgar2701/smartcache/SmartCaches;
 	public static final fun remote (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;
 	public static final fun remote (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;Lio/github/edgar2701/smartcache/SmartCacheListener;)Lio/github/edgar2701/smartcache/SmartCaches;
+	public static final fun setValkeyClientLog (Ljava/lang/System$Logger$Level;)V
+	public static final fun setValkeyClientLog (Ljava/lang/System$Logger$Level;Ljava/lang/String;)V
 	public static final fun tiered (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;
 	public static final fun tiered (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;Lio/github/edgar2701/smartcache/SmartCacheListener;)Lio/github/edgar2701/smartcache/SmartCaches;
 }
@@ -100,6 +102,8 @@ public final class io/github/edgar2701/smartcache/SmartCaches$Companion {
 	public final fun local ()Lio/github/edgar2701/smartcache/SmartCaches;
 	public final fun remote (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;
 	public final fun remote (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;Lio/github/edgar2701/smartcache/SmartCacheListener;)Lio/github/edgar2701/smartcache/SmartCaches;
+	public final fun setValkeyClientLog (Ljava/lang/System$Logger$Level;)V
+	public final fun setValkeyClientLog (Ljava/lang/System$Logger$Level;Ljava/lang/String;)V
 	public final fun tiered (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;
 	public final fun tiered (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;Lio/github/edgar2701/smartcache/SmartCacheListener;)Lio/github/edgar2701/smartcache/SmartCaches;
 }
@@ -113,6 +117,7 @@ public abstract interface class io/github/edgar2701/smartcache/SmartCachesAsync 
 public final class io/github/edgar2701/smartcache/ValkeyConfig {
 	public static final field Companion Lio/github/edgar2701/smartcache/ValkeyConfig$Companion;
 	public synthetic fun <init> (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;ZZLjava/time/Duration;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun fromUrl (Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
 	public static final fun host (Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
 	public fun toString ()Ljava/lang/String;
 	public final fun withCluster (Z)Lio/github/edgar2701/smartcache/ValkeyConfig;
@@ -124,6 +129,7 @@ public final class io/github/edgar2701/smartcache/ValkeyConfig {
 }
 
 public final class io/github/edgar2701/smartcache/ValkeyConfig$Companion {
+	public final fun fromUrl (Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
 	public final fun host (Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
 }
 

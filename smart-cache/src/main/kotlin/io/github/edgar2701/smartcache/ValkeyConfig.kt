@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache
 
+import io.github.edgar2701.smartcache.internal.valkeyConfigOf
 import java.time.Duration
 
 /**
  * How to reach Valkey, for [SmartCaches.remote] and [SmartCaches.tiered]. Immutable: each `with...` returns a new
- * instance. Start with [host]; what is not set keeps its default: port 6379, no username, no password, TLS on, a single
- * server and a request timeout of 1 s.
+ * instance. Start with [host] or [fromUrl]; what is not set keeps its default: port 6379, no username, no password, TLS
+ * on (in a URL, the scheme says it), a single server and a request timeout of 1 s.
  *
  * ```java
  * ValkeyConfig.host("valkey.internal").withPassword(password)
@@ -117,5 +118,29 @@ public class ValkeyConfig private constructor(
                 cluster = false,
                 requestTimeout = Duration.ofSeconds(1),
             )
+
+        /**
+         * A configuration read from [url], such as `rediss://user:password@host:6379`.
+         *
+         * ```java
+         * String url = Objects.requireNonNull(System.getenv("VALKEY_URL"), "VALKEY_URL is not set");
+         * ValkeyConfig config = ValkeyConfig.fromUrl(url);
+         * ```
+         *
+         * - The scheme, in any case: `redis` and `valkey` connect without TLS; `rediss` and `valkeys`, with TLS.
+         * - The host is a name or an IPv4 address (ASCII letters, digits, `.`, `-` and `_`), or an IPv6 address in
+         *   brackets. The port is 6379 if missing.
+         * - The credentials are optional: `:password@` or `user:password@`; `:@` means no password. Percent-encode them
+         *   as UTF-8, at least every `@`, `/`, `?`, `#` and `%`, and a `:` of the user. A `+` is a `+`.
+         * - The path can be empty, `/` or `/0`.
+         *
+         * Rejected: another scheme or none, a user without a password, another database, a query, a fragment, and any
+         * other form. Nothing is trimmed. The rest, a cluster included, is set with the `with...` functions.
+         *
+         * @throws IllegalArgumentException if [url] is not accepted. The message says which part is wrong and never
+         *   holds anything of the URL.
+         */
+        @JvmStatic
+        public fun fromUrl(url: String): ValkeyConfig = valkeyConfigOf(url)
     }
 }

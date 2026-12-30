@@ -63,7 +63,7 @@ CompletableFuture<User> saved = users.write(42L, () -> repository.saveAsync(chan
 - **Closing:** `close()` waits at most 5 s for the changes already requested to reach Valkey (§3.2), in `tiered` also at most 0.5 s to remove its subscription, and can be repeated. With a listener, it waits at most 1 s more for it (§3.2). Afterwards, any operation throws `IllegalStateException`, and `write` does not run the write.
 - **Own errors:** `SmartCacheException` and its subclass `LoadTimeoutException` (§3.1). `InvalidationFailedException` is deprecated and is no longer thrown. Those of the source and those of `write` arrive unwrapped, except a `CancellationException` from the source that does not come from `close()` or from `loadTimeout` (a `withTimeout` inside it or a source that cancels its own load): it arrives as `SmartCacheException` with the original as cause (§3.1). That of `write` is not wrapped, because the block runs in the caller's coroutine. The caller's cancellation is not wrapped either.
 - **Cache names and `prefix`:** `[A-Za-z0-9_.-]{1,64}`, ASCII only (they form the Valkey keys, the channel and the notices; a *surrogate* does not pass). A repeated name is rejected. The message does not carry the value.
-- **`ValkeyConfig`:** it is created with `ValkeyConfig.host(host)` and is immutable: each `with...` returns another instance. Default values: `port` = 6379, no user or password, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. The user is only set together with the password (`withCredentials`), so there is no "user without password"; `withPassword` afterwards changes only the password and keeps the user. `withPassword(null)` is "no password" (an undefined environment variable can be passed as is); with a user set it throws `IllegalArgumentException`. An invalid value throws `IllegalArgumentException` in the call that sets it. `toString()` does not show the password. `requestTimeout` must be > 0; above `Integer.MAX_VALUE` ms (about 24.8 days, the most GLIDE accepts) it is trimmed to that value, so that no order waits for Valkey without limit.
+- **`ValkeyConfig`:** it is created with `ValkeyConfig.host(host)`, or with `ValkeyConfig.fromUrl(url)` and the rules of §8, and is immutable: each `with...` returns another instance. Default values: `port` = 6379, no user or password, `tls` = `true`, `cluster` = `false`, `requestTimeout` = 1 s. The user is only set together with the password (`withCredentials`), so there is no "user without password"; `withPassword` afterwards changes only the password and keeps the user. `withPassword(null)` is "no password" (an undefined environment variable can be passed as is); with a user set it throws `IllegalArgumentException`. An invalid value throws `IllegalArgumentException` in the call that sets it. `toString()` does not show the password. `requestTimeout` must be > 0; above `Integer.MAX_VALUE` ms (about 24.8 days, the most GLIDE accepts) it is trimmed to that value, so that no order waits for Valkey without limit.
 - **Startup:** `remote` and `tiered` block until Valkey answers (and confirms the subscription, in `tiered`) or until it is established that it does not answer. If it does not answer, they start in outage mode (§3.2), with a `WARNING` notice in the log that says what to check (*host*, port, TLS and ACL permissions), without password or user. A wrong password, or none when the server asks for one (`NOAUTH`), throws `SmartCacheException` with only the class name of the error. How it is told apart (GLIDE 2.6.0 gives the same type of error on connect in both cases; measured with Valkey 9.2.1):
   - *Standalone:* the client connects lazily and the first order is a `PING`. A `TimeoutException` is "does not answer"; a `RequestException`, "refuses". A wrong *host*, port or TLS look like Valkey down: they start in outage mode and the log notice says so. The client carries a `connectionTimeout` of `requestTimeout` + 1 s, and at least 2 s (by default GLIDE abandons each attempt at 2 s with `RequestException`), so a server that accepts TCP and does not answer is "does not answer" and startup waits for it up to `requestTimeout`. If the connection fails, GLIDE gives up after a few seconds with `RequestException`: that is why the `PING` and the subscription that fail this way also probe the address over TCP, as in cluster; if it does not reply, it is "does not answer". With a `requestTimeout` of more than about 5 s, something that accepts TCP and then closes or replies with something else (a proxy in front of a dead server) throws (measured: with 5 s it starts in outage mode; with 30 s it throws at 5 or 6 s).
   - *Cluster:* before creating the client, each address `host` resolves to is probed over TCP, on `port`, with `requestTimeout` as the limit for each. If none replies, it starts in outage mode without a client, and the client is created at recovery. If some reply and the client does not connect, it throws `SmartCacheException`. That is why, in cluster, a wrong TLS throws instead of starting down, and a node that accepts TCP but takes more than 30 s to answer (starting up or saturated) also throws.
@@ -106,6 +106,8 @@ public class SmartCaches : AutoCloseable {                       // internal con
         public fun tiered(config: ValkeyConfig, prefix: String): SmartCaches   // task 5
         public fun remote(config: ValkeyConfig, prefix: String, listener: SmartCacheListener): SmartCaches   // task 12.2
         public fun tiered(config: ValkeyConfig, prefix: String, listener: SmartCacheListener): SmartCaches   // task 12.2
+        public fun setValkeyClientLog(level: System.Logger.Level)                      // task 12.5
+        public fun setValkeyClientLog(level: System.Logger.Level, fileName: String)    // task 12.5
     }
 }
 
@@ -135,6 +137,7 @@ public class ValkeyConfig {                                      // private cons
 
     public companion object {                                    // with @JvmStatic
         public fun host(host: String): ValkeyConfig
+        public fun fromUrl(url: String): ValkeyConfig            // task 12.5
     }
 }
 
@@ -404,6 +407,8 @@ GLIDE 2.6.0 against Valkey 9.2.1, measured on 2026-11-28:
 - `SET NX PX` returns `OK` the first time and `null` the second. `GlideString` keeps the exact bytes.
 - `publish` receives the message first and then the channel.
 - After a cut, the subscription recovers on its own and does not repeat messages.
+- Log of GLIDE 2.6.0 (measured on 2026-12-30, each case in its own process): `Logger.setLoggerConfig` takes effect at once, also after a client was created, in every direction (level, file, another file, back to standard output). `OFF` writes nothing, not even with a server that refuses the connection. The files are `<name>.<date and hour, UTC>` in `glide-logs/` of the working directory, or in the directory of the variable `GLIDE_LOG_DIR` (an empty one counts as not set); an absolute name is used as it is. If the file cannot be created, the process aborts (exit code 134) at the first line, not at the call. A failed connection is logged about 2 s after it starts. With `INFO` it shows the addresses and the settings of the connection, without user or password, also when the password is wrong.
+- GLIDE takes an IPv6 address with and without brackets.
 - Above `inflightRequestsLimit` (1 000 if not set), the order fails with `RequestException` before being sent (measured on 2026-12-23, standalone and in cluster). A request holds its slot until it is completed by an answer or by `requestTimeout`; cancelling the returned `CompletableFuture` does not release it.
 - GLIDE 2.6.0 does not keep the order of calls, not even of those made one after another from one thread (measured on 2026-12-23, Valkey 9.2.1): of 50 000 `SET` and `DEL` pairs of one key requested without waiting, 729 keys remained.
 - Loading the `BaseClient` class loads the native library: `local` mode must not touch it, and it cannot be simulated with mockk.
@@ -1189,7 +1194,7 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 
 **Detail**
 - `ValkeyConfig.fromUrl`, with the rules of §8.
-- `SmartCaches.setValkeyClientLog(level)` and `(level, fileName)`. First it is measured whether GLIDE accepts the change after a client was created; the KDoc says what is measured.
+- `SmartCaches.setValkeyClientLog(level)` and `(level, fileName)`, with the rules of §8. The KDoc says what was measured (§5.1).
 - `local` still does not load GLIDE (§5.1): the functions only touch its classes when they are called.
 - The README stops asking to declare `valkey-glide`.
 
@@ -1197,8 +1202,9 @@ A failure is reproduced with a test before it is corrected; if it is not reprodu
 
 **Tests**
 - URL: the four schemes, in upper case too; default port; IPv6; a host with `_`; user and password with `%40`, `%2F`, `+` and non-ASCII characters; `:@`; and every rejection of §8. For each rejection, no part of the URL is in the message, in the cause or in the suppressed ones.
-- Log: the levels that are not accepted; `LocalLoadsNoGlideTest` still passes.
-- `valkeyTest`, in a separate process: with `OFF` nothing is written to standard output when a client connects and is closed; with a file, it goes to the file.
+- Log: the levels that are not accepted; the names that are not; a directory that cannot be written, which throws and does not end the process; `LocalLoadsNoGlideTest` still passes.
+- `valkeyTest`, in a separate process: with `OFF` nothing is written to standard output when a client connects and is closed; with a file, it goes to the file, also when the call comes after a client was created; with `INFO`, no password in the output, right or wrong.
+- `valkeyTest`: a client connects with a configuration of `fromUrl`, with a user and a password that need encoding.
 
 **Done when** the commands of `CLAUDE.md` pass. Reviewers: the task's and `ecc:security-reviewer`.
 
@@ -1364,10 +1370,14 @@ The constructors are internal so that data can be added. The KDoc shows a listen
 - `redis` and `valkey` mean without TLS; `rediss` and `valkeys`, with TLS. Port 6379 if missing. IPv6 in brackets, and host names with `_`, which `java.net.URI` does not read as a host.
 - `:password@` or `user:password@`, percent-decoded as UTF-8; a `+` is a `+`. `:@` means no password. A user without a password, or with an empty one, is rejected, and so is a malformed `%`.
 - The scheme ignores case, and the brackets of an IPv6 address do not stay in the host.
-- The path can be empty, `/` or `/0`. Another database, a query or a fragment is rejected, not ignored.
+- The path can be empty, `/` or `/0`. Another database, a query or a fragment is rejected, not ignored, also an empty one.
+- Also rejected: another scheme or none; an empty host, or one with anything but ASCII letters, digits, `.`, `-` and `_`; an IPv6 address without brackets or not valid; a port that is empty or not a number from 1 to 65535; credentials without a `:`; and a `@`, `/`, `?` or `#` of the credentials that is not percent-encoded, with a message that says to encode it. Nothing is trimmed. The first `:` ends the user: the password can have more. Any other character of the credentials is taken as it is.
 - Every error is an `IllegalArgumentException` that says which part is wrong, never its content, and without a cause: that of `URISyntaxException` holds the whole URL.
 
 **`SmartCaches.setValkeyClientLog(level: System.Logger.Level)`** and an overload with `fileName: String`, both with `@JvmStatic`. They configure the native log of GLIDE, so that an application does not have to declare `valkey-glide` with the version of this library. Only `OFF`, `ERROR`, `WARNING` and `INFO`: with more detail, that the password does not appear is not verified. It affects the whole JVM, so the library never calls it by itself. The SLF4J bridge still belongs to the application.
+
+- It can be called at any moment, also with clients already created, and again to change the level or the file, or to go back to standard output (measured, §5.1).
+- With a file that cannot be created, GLIDE aborts the whole process when it writes its first line. So the overload with `fileName` creates the directory and a temporary file in it first, and throws `IllegalArgumentException` if it cannot, with the class name of the failure and without a cause, which holds the path. With `OFF` the file is not used, and the directory is neither created nor checked. A blank name, or one that ends in a separator, is always rejected.
 
 **No blocking variant of the API:** it is well explained, and an application with coroutines does not need it.
 

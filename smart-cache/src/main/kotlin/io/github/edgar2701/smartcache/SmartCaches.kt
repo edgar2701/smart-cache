@@ -16,6 +16,7 @@ import io.github.edgar2701.smartcache.internal.ResolvedOptions
 import io.github.edgar2701.smartcache.internal.ValueCodec
 import io.github.edgar2701.smartcache.internal.closedException
 import io.github.edgar2701.smartcache.internal.keyFunctionFor
+import io.github.edgar2701.smartcache.internal.setGlideLog
 import io.github.edgar2701.smartcache.internal.valueCodecFor
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
@@ -235,6 +236,41 @@ public class SmartCaches internal constructor(
     }
 
     public companion object {
+        /**
+         * Sets the level of the log of the Valkey client, which goes to standard output. Call it also to go back there
+         * after the overload with a file.
+         *
+         * This is the native log of the client, not the log of this library, which goes to [System.Logger]. It applies to
+         * the whole JVM, and the library never changes it by itself. It can be called at any moment, but call it before
+         * the first [remote] or [tiered] so that it covers their lines too. It loads the native library of the client.
+         *
+         * The levels are `OFF`, `ERROR`, `WARNING` and `INFO`. There is no more detail because it is not verified that
+         * the password stays out of it. The lines can show addresses of the servers.
+         *
+         * @throws IllegalArgumentException for any other level.
+         */
+        @JvmStatic
+        public fun setValkeyClientLog(level: System.Logger.Level): Unit = setGlideLog(level, fileName = null)
+
+        /**
+         * Like the one-argument [setValkeyClientLog], but the log goes to files instead of standard output.
+         *
+         * The files are `glide-logs/<fileName>.<date and hour>`, under the working directory. The environment variable
+         * `GLIDE_LOG_DIR` sets another directory, and an absolute [fileName] is used as it is.
+         *
+         * The directory must stay writable: if the client cannot create a file, it can end the whole process. Use a
+         * directory where only your application can write. This call creates the directory and checks once that a file
+         * can be created in it. With `OFF` the file is not used, and nothing is created or checked.
+         *
+         * @throws IllegalArgumentException for any other level; if [fileName] is blank, ends in a separator or is not a
+         *   valid path; or if a file cannot be created there.
+         */
+        @JvmStatic
+        public fun setValkeyClientLog(
+            level: System.Logger.Level,
+            fileName: String,
+        ): Unit = setGlideLog(level, fileName)
+
         /** A [SmartCaches] that keeps its entries in the memory of this process. */
         @JvmStatic
         public fun local(): SmartCaches = SmartCaches(CacheRuntime())

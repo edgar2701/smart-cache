@@ -89,10 +89,17 @@ class ReadmeTest {
     }
 
     @Test
-    fun `the GLIDE dependency the README asks for has the version of the build`() {
+    fun `the README names the GLIDE version of the build and does not ask to declare the dependency`() {
         val catalog = File("../gradle/libs.versions.toml").readText()
         val version = Regex("""(?m)^valkey-glide = "([^"]+)"""").find(catalog)!!.groupValues[1]
-        assertTrue("`io.valkey:valkey-glide:$version`" in readme)
+        val tested = Regex("""The tests run against Valkey [\d.]+ with GLIDE (\d+(?:\.\d+)*)""").findAll(readme)
+        assertEquals(listOf(version), tested.map { it.groupValues[1] }.toList(), "the GLIDE version the tests run with")
+        val asking =
+            documents.flatMap { document ->
+                val text = document.readText()
+                listOf("io.valkey:valkey-glide", "glide.api.logging").filter { it in text }.map { "${document.name}: $it" }
+            }
+        assertEquals(emptyList<String>(), asking)
     }
 
     /** Also the links of the pages back to the README, and those to a heading of either. */
