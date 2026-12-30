@@ -91,6 +91,8 @@ val valkeyTest by tasks.registering(Test::class) {
     outputs.upToDateWhen { false }
     testLogging {
         events("passed", "skipped", "failed")
+        // The message of a cluster that does not form carries the logs of its nodes: CI shows them only like this.
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         showStandardStreams = false
     }
 }
