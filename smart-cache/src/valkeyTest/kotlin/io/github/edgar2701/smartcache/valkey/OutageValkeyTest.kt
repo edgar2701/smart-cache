@@ -2,7 +2,6 @@
 package io.github.edgar2701.smartcache.valkey
 
 import glide.api.models.exceptions.RequestException
-import io.github.edgar2701.smartcache.InvalidationFailedException
 import io.github.edgar2701.smartcache.SmartCache
 import io.github.edgar2701.smartcache.SmartCacheException
 import io.github.edgar2701.smartcache.SmartCaches
@@ -75,6 +74,10 @@ internal class LinesLogger : System.Logger {
  * while the server is stopped, standalone and cluster. Each wait is bounded; the probe runs every 5 s in real time.
  */
 class OutageValkeyTest {
+    // For the tests that need GLIDE to refuse an order of a cluster that is down: it retries for about 4 s before it
+    // does, and on a busy machine for more than 5 s, when the order would time out instead.
+    private val refusalTimeout = java.time.Duration.ofSeconds(10)
+
     private val config1s = { fixture: ValkeyFixture -> fixture.config(requestTimeout = java.time.Duration.ofSeconds(1)) }
 
     private fun prefix(): String = "o-${UUID.randomUUID().toString().take(8)}"
@@ -321,9 +324,9 @@ class OutageValkeyTest {
                 // With three primaries each owns a third of the slots, in order: the keys reach all three.
                 val owners = keys.map { cluster.cli("cluster", "keyslot", it).toInt() * 3 / 16384 }.toSet()
                 assertEquals(setOf(0, 1, 2), owners, "keys of the three primaries")
-                // With 5 s GLIDE gives up on a stopped node before requestTimeout, with a RequestException; with the default of
-                // 1 s it would be a TimeoutException.
-                val config = cluster.configThrough(seed).withRequestTimeout(java.time.Duration.ofSeconds(5))
+                // With this timeout GLIDE gives up on a stopped node before requestTimeout, with a RequestException; with the
+                // default of 1 s it would be a TimeoutException.
+                val config = cluster.configThrough(seed).withRequestTimeout(refusalTimeout)
                 val caches = SmartCaches.tiered(config, prefix)
                 try {
                     val items = caches.items(AtomicInteger())
@@ -376,7 +379,7 @@ class OutageValkeyTest {
                 val absentId = ids[6]
                 val invalidated = ids.take(4)
                 val keys = ids.minus(absentId).map { "$prefix:items:$it" }
-                val config = cluster.configThrough(seed).withRequestTimeout(java.time.Duration.ofSeconds(5))
+                val config = cluster.configThrough(seed).withRequestTimeout(refusalTimeout)
                 // One instance for each kind of order, so that each is the first order of its instance that fails.
                 val invalidating = SmartCaches.tiered(config, prefix)
                 val putting = SmartCaches.tiered(config, prefix)
@@ -473,9 +476,9 @@ class OutageValkeyTest {
         caches: SmartCaches,
     ) {
         assertEquals(
-            listOf(SmartCacheException::class.java, SmartCacheException::class.java, InvalidationFailedException::class.java),
+            listOf(SmartCacheException::class.java, SmartCacheException::class.java, null),
             errors.map { it?.javaClass },
-            "the caller gets the error of each change: $errors",
+            "invalidate and put throw, the write whose block completed does not: $errors",
         )
         assertFalse(caches.isInOutage(), "a refused change is not outage mode")
         assertEquals(0, caches.pendingCount())
@@ -497,7 +500,7 @@ class OutageValkeyTest {
             val prefix = prefix()
             val ids = cluster.idOfEachNode(prefix)
             val keys = ids.map { "$prefix:items:$it" }
-            val config = cluster.config(requestTimeout = java.time.Duration.ofSeconds(5))
+            val config = cluster.config(requestTimeout = refusalTimeout)
             val caches = SmartCaches.tiered(config, prefix)
             try {
                 val items = caches.items(AtomicInteger())
@@ -524,7 +527,7 @@ class OutageValkeyTest {
                 val prefix = prefix()
                 val ids = cluster.idOfEachNode(prefix)
                 val keys = ids.map { "$prefix:items:$it" }
-                val config = cluster.configThrough(seed).withRequestTimeout(java.time.Duration.ofSeconds(5))
+                val config = cluster.configThrough(seed).withRequestTimeout(refusalTimeout)
                 val caches = SmartCaches.tiered(config, prefix)
                 var back: SeedForwarder? = null
                 try {
@@ -571,7 +574,7 @@ class OutageValkeyTest {
                     (0 until 40).map { "list$it" }.first {
                         cluster.cli("cluster", "keyslot", "$prefix:items:$it").toInt() * 3 / 16384 > 0
                     }
-                val config = cluster.configThrough(seed).withRequestTimeout(java.time.Duration.ofSeconds(5))
+                val config = cluster.configThrough(seed).withRequestTimeout(refusalTimeout)
                 val caches = SmartCaches.tiered(config, prefix)
                 var back: SeedForwarder? = null
                 try {

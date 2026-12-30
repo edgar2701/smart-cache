@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache.comparison
 
-import io.github.edgar2701.smartcache.InvalidationFailedException
 import io.github.edgar2701.smartcache.SmartCache
 import io.github.edgar2701.smartcache.SmartCaches
 import io.github.edgar2701.smartcache.ValkeyConfig
@@ -36,14 +35,7 @@ private class LibrarySubject(
 
     override suspend fun get(key: Long): Item? = cache.get(key)
 
-    override suspend fun change(key: Long): Long {
-        var written = 0L
-        try {
-            return cache.write(key) { source.change(key).also { written = it } }
-        } catch (failure: InvalidationFailedException) {
-            throw ChangeFailedAfterSource(written, failure)
-        }
-    }
+    override suspend fun change(key: Long): Long = cache.write(key) { source.change(key) }
 
     override fun close() = caches.close()
 }

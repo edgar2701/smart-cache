@@ -13,7 +13,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **`write` and `writeAll` return the result of the block even if Valkey refuses to delete a key.** Before, they threw `InvalidationFailedException`, although the source was already written, and a `write` inside the block of another cut it short. If you catch that exception, delete that `catch` and register a `SmartCacheListener`: `onRefusedChanges` tells you of the refusal. `invalidate` and `put` still throw `SmartCacheException`, and an `Error` is still thrown.
 - New log line, also without a listener: at most once per minute and cache, a `WARNING` with how many changed keys Valkey refused and how many changes are not tracked. It contains the name of the cache and no keys.
+
+### Deprecated
+
+- `InvalidationFailedException`: it is no longer thrown, and it will be removed in 1.0. Use `SmartCacheListener`.
 
 ### Fixed
 

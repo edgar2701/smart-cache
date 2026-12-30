@@ -361,81 +361,106 @@ A mode rejects the options it does not use: creating the cache throws `IllegalAr
 
 A change made **without** `write` or `invalidate` (another application, the external API itself) is not detected. You see it when the TTL expires.
 
-### When `write` throws after your block
+### When Valkey refuses a change
 
-In `remote` and `tiered`, if your block completed and Valkey then **refuses** to delete a key (permissions or data), `write` throws `InvalidationFailedException`. **Your source is already written**: do not run the write again as if it had failed. The exception does not carry the result of the block, so keep it inside the block. Valkey can keep the old value until `ttl`; the library tries to delete the key again in the background until Valkey accepts it or `ttl` passes, and meanwhile this instance does not read it from Valkey ([details and limit](#when-valkey-fails)).
+In `remote` and `tiered`, Valkey can **refuse** to delete a key that you changed (permissions or data). Then:
 
-A `write` made **inside** your block, on another cache, throws the same exception and cuts your block short. So treat it as "my source is written" only if your block got to its end, as the examples check. If it did not, what it committed before that `write` stays committed.
+- **`write` returns the result of your block**: your source is already written. If the block itself fails or is cancelled, you get its own error, with the refusal as a suppressed exception.
+- **`invalidate` and `put` throw `SmartCacheException`.** If you changed your source before calling `invalidate`, that change is already made: do not repeat it.
 
-If the block itself fails or is cancelled, you get its own error, with the refusal as a suppressed exception. A Valkey that does not answer is not a refusal: `write` returns normally and the key is deleted later (see [When Valkey fails](#when-valkey-fails)). `local` never throws this.
+In every case Valkey can keep the old value until `ttl`. The library tries to delete the key again in the background until Valkey accepts it or `ttl` passes, and meanwhile this instance does not read it from Valkey ([details and limit](#when-valkey-fails)).
 
-<!-- example: WriteKeepingResult.kt -->
+**Register a listener to know about it.** It is optional, but without it only the log tells you that `write` left an old value in Valkey. `onRefusedChanges` is called at most once per second for each cache, with counts and never with keys: `refused` is how many keys Valkey refused, `untracked` how many changes nobody will send any more, and `waiting` how many refused keys are still not deleted. If `waiting` does not go down, the refusal is lasting: check the permissions. The same listener tells you when an outage of Valkey starts and ends.
+
+A Valkey that does not answer is not a refusal: `write`, `invalidate` and `put` return normally and the key is deleted later (see [When Valkey fails](#when-valkey-fails)).
+
+<!-- example: RefusedChangesListener.kt -->
 ```kotlin
-import io.github.edgar2701.smartcache.InvalidationFailedException
-import io.github.edgar2701.smartcache.SmartCache
+import io.github.edgar2701.smartcache.OutageEndedEvent
+import io.github.edgar2701.smartcache.OutageStartedEvent
+import io.github.edgar2701.smartcache.RefusedChangesEvent
+import io.github.edgar2701.smartcache.SmartCacheListener
+import io.github.edgar2701.smartcache.SmartCaches
+import io.github.edgar2701.smartcache.ValkeyConfig
 
-/** [save] writes to your source of truth and returns what was stored. */
-suspend fun saveUser(
-    users: SmartCache<Long, User>,
-    id: Long,
-    save: suspend () -> User,
-): User {
-    var saved: User? = null
-    var completed = false
-    try {
-        users.write(id) {
-            saved = save()
-            completed = true
-        }
-    } catch (failure: InvalidationFailedException) {
-        // It can also come from a write made inside save(), which cut the block short: nothing to keep then.
-        if (!completed) throw failure
-        // The source is written: do not call save() again. Valkey may keep the old value until ttl.
-        System.getLogger("app").log(System.Logger.Level.WARNING, "Saved, but not invalidated", failure)
+/** Passes what the cache reports to your metrics or alerts. */
+class CacheListener(
+    private val refusedChanges: (cacheName: String, refused: Long, untracked: Long, waiting: Int) -> Unit,
+    private val outageStarted: (reason: String) -> Unit,
+    private val outageEnded: () -> Unit,
+) : SmartCacheListener {
+    // Valkey refused to delete changed keys, so it may still hold their old values. `write` does not throw for this.
+    override fun onRefusedChanges(event: RefusedChangesEvent) {
+        refusedChanges(event.cacheName, event.refused, event.untracked, event.waiting)
     }
-    return checkNotNull(saved)
+
+    // Valkey does not answer.
+    override fun onOutageStarted(event: OutageStartedEvent) {
+        outageStarted(event.reason)
+    }
+
+    override fun onOutageEnded(event: OutageEndedEvent) {
+        outageEnded()
+    }
 }
+
+fun connectWithListener(listener: CacheListener): SmartCaches =
+    SmartCaches.tiered(
+        ValkeyConfig.host("valkey.internal").withPassword(System.getenv("VALKEY_PASSWORD")),
+        prefix = "my-app",
+        listener = listener,
+    )
 ```
 
-From Java, the block runs on your executor and the future can fail with the exception wrapped in a `CompletionException`:
+From Java:
 
-<!-- example: WriteKeepingResult.java -->
+<!-- example: RefusedChangesListener.java -->
 ```java
-import io.github.edgar2701.smartcache.InvalidationFailedException;
-import io.github.edgar2701.smartcache.SmartCacheAsync;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Supplier;
+import io.github.edgar2701.smartcache.OutageEndedEvent;
+import io.github.edgar2701.smartcache.OutageStartedEvent;
+import io.github.edgar2701.smartcache.RefusedChangesEvent;
+import io.github.edgar2701.smartcache.SmartCacheListener;
+import io.github.edgar2701.smartcache.SmartCaches;
+import io.github.edgar2701.smartcache.SmartCachesAsync;
+import io.github.edgar2701.smartcache.ValkeyConfig;
+import java.util.function.Consumer;
 
-public final class WriteKeepingResult {
-    /** `save` writes to your source of truth and returns what was stored. It blocks, so it runs on `io`. */
-    public static CompletableFuture<String> saveName(
-            SmartCacheAsync<Long, String> names, long id, Supplier<String> save, Executor io) {
-        AtomicReference<String> saved = new AtomicReference<>();
-        AtomicBoolean completed = new AtomicBoolean();
-        return names.write(
-                        id,
-                        () -> CompletableFuture.runAsync(
-                                        () -> {
-                                            saved.set(save.get());
-                                            completed.set(true);
-                                        },
-                                        io)
-                                .thenApply(done -> saved.get()))
-                .exceptionally(failure -> {
-                    // The failure can come wrapped in a CompletionException.
-                    Throwable cause = failure instanceof CompletionException ? failure.getCause() : failure;
-                    // A write made inside save can throw it too, and cuts the block short: nothing to keep then.
-                    if (cause instanceof InvalidationFailedException && completed.get()) {
-                        // The source is written: do not call save again. Valkey may keep the old value until ttl.
-                        System.getLogger("app").log(System.Logger.Level.WARNING, "Saved, but not invalidated", cause);
-                        return saved.get();
-                    }
-                    throw new CompletionException(cause);
-                });
+/** Passes what the cache reports to your metrics or alerts. */
+public final class RefusedChangesListener implements SmartCacheListener {
+    public interface RefusedChanges {
+        void report(String cacheName, long refused, long untracked, int waiting);
+    }
+
+    private final RefusedChanges refusedChanges;
+    private final Consumer<String> outageStarted;
+    private final Runnable outageEnded;
+
+    public RefusedChangesListener(RefusedChanges refusedChanges, Consumer<String> outageStarted, Runnable outageEnded) {
+        this.refusedChanges = refusedChanges;
+        this.outageStarted = outageStarted;
+        this.outageEnded = outageEnded;
+    }
+
+    // Valkey refused to delete changed keys, so it may still hold their old values. `write` does not fail for this.
+    @Override
+    public void onRefusedChanges(RefusedChangesEvent event) {
+        refusedChanges.report(event.getCacheName(), event.getRefused(), event.getUntracked(), event.getWaiting());
+    }
+
+    // Valkey does not answer.
+    @Override
+    public void onOutageStarted(OutageStartedEvent event) {
+        outageStarted.accept(event.getReason());
+    }
+
+    @Override
+    public void onOutageEnded(OutageEndedEvent event) {
+        outageEnded.run();
+    }
+
+    public static SmartCachesAsync connect(RefusedChangesListener listener) {
+        ValkeyConfig config = ValkeyConfig.host("valkey.internal").withPassword(System.getenv("VALKEY_PASSWORD"));
+        return SmartCaches.tiered(config, "my-app", listener).asAsync();
     }
 }
 ```
@@ -550,9 +575,9 @@ Recovery finishes while your service keeps writing. The keys that change during 
 
 **Cancelling does not undo an order.** Once `put`, `invalidate` or `write` has ordered its change, it is sent even if you cancel the caller (`withTimeout`, `cancel` of a Java future): cancelling only stops your wait.
 
-**Closing.** `close()` waits at most 5 s for the changes already ordered to reach Valkey. With a heavily written key that may not be enough to send them all, even with a healthy server: the calls whose changes are not sent still end without error. If it is not enough, or keys changed during an outage or whose change Valkey refused are still not deleted, it logs one `WARNING` with the number of keys (which can be far smaller than the number of changes not sent), and Valkey can keep their old values until `ttl`. A change made after that (the block of a `write` that ends after `close()`) is not sent; it is logged once, and only if `close()` did not already warn. An `invalidate` or `put` whose Java future was cancelled and that had not run when `close()` was called sends nothing and logs nothing.
+**Closing.** `close()` waits at most 5 s for the changes already ordered to reach Valkey. With a heavily written key that may not be enough to send them all, even with a healthy server: the calls whose changes are not sent still end without error. If it is not enough, or keys changed during an outage or whose change Valkey refused are still not deleted, it logs one `WARNING` with the number of keys (which can be far smaller than the number of changes not sent), and Valkey can keep their old values until `ttl`. A change made after that (the block of a `write` that ends after `close()`) is not sent, or Valkey can still refuse it; it is logged once, and only if `close()` did not already warn. An `invalidate` or `put` whose Java future was cancelled and that had not run when `close()` was called sends nothing and logs nothing. With a listener, `close()` can take up to 1 s more, to deliver the last events.
 
-**Valkey refuses an order** (permissions or data). That is not an outage. A load logs it and uses the source. `put`, `invalidate` and `write` throw `SmartCacheException` after trying; with `write`, if **your block already completed** it is an [`InvalidationFailedException`](#when-write-throws-after-your-block). The library then tries to delete that key again in the background until Valkey accepts it or `ttl` passes. The keys are retried one at a time, in rounds that start 5 s after the previous one ends, so with many keys each one waits longer. Meanwhile this instance does not read the key from Valkey: it asks the source and, with `outageTtl` (in `tiered` it is `localTtl` by default), keeps what it loads in memory for that time. A key refused when 100 000 are already waiting is not retried, and this instance can read its old value from Valkey until `ttl`.
+**Valkey refuses an order** (permissions or data). That is not an outage. A load logs it and uses the source. `put` and `invalidate` throw `SmartCacheException` after trying; `write` returns the result of your block, and [a listener](#when-valkey-refuses-a-change) tells you of the refusal. The library then tries to delete that key again in the background until Valkey accepts it or `ttl` passes. The keys are retried one at a time, in rounds that start 5 s after the previous one ends, so with many keys each one waits longer. Meanwhile this instance does not read the key from Valkey: it asks the source and, with `outageTtl` (in `tiered` it is `localTtl` by default), keeps what it loads in memory for that time. A key refused when 100 000 are already waiting is not retried, and this instance can read its old value from Valkey until `ttl`. The log also tells of these refusals, even without a listener: at most once per minute for each cache, a `WARNING` with how many changed keys Valkey refused and how many changes are not tracked. If you have alerts on `WARNING` lines, expect this one.
 
 **At startup.** `remote` and `tiered` block until Valkey answers or is found not to answer; in the second case they start in outage mode and log what to check. A wrong or missing password, or a user without the permissions needed to connect, throws `SmartCacheException`.
 
@@ -636,7 +661,7 @@ Run it with the same host and TLS setting as production, and with a prefix of it
 - [ ] TLS on, and an ACL user with [only the permissions it needs](docs/permissions.md).
 - [ ] `ttl` and `localTtl` chosen knowing [how old a value can be](#guarantees-you-can-read-old-data).
 - [ ] Every change of the data goes through `write`, or calls `invalidate` after the commit.
-- [ ] `InvalidationFailedException` handled where you use `write` ([do not repeat the write](#when-write-throws-after-your-block)).
+- [ ] A [listener](#when-valkey-refuses-a-change) registered that reaches your metrics or alerts: `write` does not throw when Valkey refuses to delete a key.
 - [ ] The source does not block `Dispatchers.Default`, and nobody [waits on the threads of the source](#calling-the-cache-from-blocking-code).
 - [ ] Traffic limited before it reaches the service: a key that does not exist is read from the source on every request.
 - [ ] The source can take every read during an outage, or `outageTtl` is set in `remote`.

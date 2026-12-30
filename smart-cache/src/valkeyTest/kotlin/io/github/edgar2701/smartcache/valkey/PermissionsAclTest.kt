@@ -4,6 +4,7 @@ package io.github.edgar2701.smartcache.valkey
 import io.github.edgar2701.smartcache.SmartCacheException
 import io.github.edgar2701.smartcache.SmartCaches
 import io.github.edgar2701.smartcache.ValkeyConfig
+import io.github.edgar2701.smartcache.internal.CacheRuntime
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -52,6 +53,9 @@ internal fun documentedAcl(document: String): DocumentedAcl {
 }
 
 private const val PASSWORD_RULE = ">PASSWORD"
+
+/** The page says that the client also tries these, and that refusing them does no harm. */
+private val HARMLESS_REFUSALS = setOf("client|setinfo", "client|setname")
 private val CLUSTER_SENTENCE = Regex("""On a \[cluster]\(cluster\.md\), add `(\+[^`\s]+)`""")
 
 // Tests run in the module directory.
@@ -84,7 +88,38 @@ class PermissionsAclTest {
         .withTls(false)
         .withCluster(cluster)
 
-    /** `put` and `invalidate` throw if Valkey refuses an order, and a refused subscription leaves the instance down. */
+    /**
+     * Uses `tiered` as the user [name], closes it and checks that nothing was refused. `put` and `invalidate` throw if
+     * Valkey refuses an order, and a refused subscription leaves the instance down. A refused notice only shows in the
+     * log of the library, and a refused `UNSUBSCRIBE`, sent by `close()`, only in the `ACL LOG` of Valkey.
+     */
+    private fun ValkeyFixture.assertNothingRefused(
+        name: String,
+        cluster: Boolean,
+    ) {
+        val logger = LinesLogger()
+        SmartCaches.connectTiered(userConfig(name, cluster), "my-app", CacheRuntime(logger = logger)).use(::exercise)
+
+        assertEquals(emptyList<String>(), logger.lines.filter { it.startsWith("WARNING") || it.startsWith("ERROR") })
+        val refused = cliOnEveryNode("ACL", "LOG").flatMap { refusedTo(name, it) }
+        assertEquals(emptyList<String>(), refused.filterNot { it in HARMLESS_REFUSALS }, "refused by Valkey, in ACL LOG")
+    }
+
+    /**
+     * What `ACL LOG` says was refused to [user]: the command, key or channel of each entry. [log] is the raw output of
+     * `valkey-cli`: each field of an entry is a line with its name followed by one with its value.
+     */
+    private fun refusedTo(
+        user: String,
+        log: String,
+    ): List<String> {
+        val lines = log.lines().map { it.trim() }
+        val objects = lines.indices.filter { lines[it] == "object" }.map { lines[it + 1] }
+        val users = lines.indices.filter { lines[it] == "username" }.map { lines[it + 1] }
+        check(objects.size == users.size) { "unexpected ACL LOG:\n$log" }
+        return objects.filterIndexed { i, _ -> users[i] == user }
+    }
+
     private fun exercise(caches: SmartCaches) {
         val cache = caches.cache<String, String>("names", source = { "name-$it" }) { ttl = 1.minutes }
         runBlocking {
@@ -102,7 +137,7 @@ class PermissionsAclTest {
     fun `standalone - the command of the permissions page is enough`() {
         StandaloneValkey.start().use { valkey ->
             valkey.createUser("app")
-            SmartCaches.tiered(valkey.userConfig("app", cluster = false), "my-app").use(::exercise)
+            valkey.assertNothingRefused("app", cluster = false)
         }
     }
 
@@ -114,7 +149,7 @@ class PermissionsAclTest {
             assertThrows(SmartCacheException::class.java) {
                 SmartCaches.tiered(valkey.userConfig("no-slots", cluster = true), "my-app").close()
             }
-            SmartCaches.tiered(valkey.userConfig("app", cluster = true), "my-app").use(::exercise)
+            valkey.assertNothingRefused("app", cluster = true)
         }
     }
 }
