@@ -108,6 +108,12 @@ private const val CLOSE_POLL_MILLIS = 5L
  * each time some undeleted ones expire, and one WARNING per class name of a retry that fails for another cause. None
  * holds a key, a value or a password.
  *
+ * **Notice-only keys.** A tracked key is *notice only* when Valkey already accepted its change and only the notice is
+ * left: it was noted as pending just for its notice and had no change of its own tracked. Such a key that does not fit
+ * when a failed recovery puts it back counts nothing, also after a later recovery sent its `DEL` again. It stays so
+ * while it moves between the pending keys, the recovery and the leftover keys, until a new change of it is kept, Valkey
+ * refuses a change or `DEL` of it, or it stops being tracked.
+ *
  * **Refused changes.** A key is *reported* from the refusal of its change until it is closed, once: deleted, expired or
  * untracked. The reported keys are always tracked ones (pending, being recovered with their `DEL` not answered, leftover
  * or undeleted), so they add no limit. Every change of those four sets that closes a key calls one of [deletedLocked], [expiredLocked] or
@@ -158,6 +164,9 @@ internal class OutageMode(
 
     /** Those of them whose `DEL` was answered, accepted or refused: only their notice is left; guarded by [lock]. */
     private val announcing = HashSet<Pending>()
+
+    /** The notice-only keys; each one is in [pending], [recovering], [announcing] or [leftover]; guarded by [lock]. */
+    private val noticeOnly = HashSet<Pending>()
 
     /** Set at the end of [close], and whether its warning, or the one of a later change, was logged; guarded by [lock]. */
     private var closed = false
@@ -241,17 +250,18 @@ internal class OutageMode(
 
     /**
      * An order to L2 about [encoded] of [cache] got no answer: enter outage mode and keep the key as pending. [unsent] is
-     * false when only the notice of the change was not sent.
+     * false when only the notice of the change was not sent. [newChange] is false when nothing changed the key now.
      */
     fun recordFailure(
         cache: String,
         encoded: String,
         reason: String,
         unsent: Boolean = true,
+        newChange: Boolean = unsent,
     ) {
         synchronized(lock) {
             enterLocked(reason, atStartup = false)
-            noteLocked(Pending(cache, encoded), unsent)
+            noteLocked(Pending(cache, encoded), unsent, newChange)
         }
     }
 
@@ -464,6 +474,7 @@ internal class OutageMode(
                     events?.refusedChanges(cache, untracked = count.toLong(), waiting = 0)
                 }
                 reported.clear()
+                noticeOnly.clear()
                 waiting.clear()
                 closed = true
                 if (keys.isNotEmpty()) warned = true
@@ -515,11 +526,19 @@ internal class OutageMode(
     private fun noteLocked(
         key: Pending,
         unsent: Boolean,
+        newChange: Boolean = unsent,
     ) {
-        if (!addLocked(key, unsent) && unsent) countLocked(key.cache, untracked = 1)
+        if (addLocked(key, unsent)) {
+            if (newChange) noticeOnly.remove(key)
+        } else if (unsent) {
+            countLocked(key.cache, untracked = 1)
+        }
     }
 
-    /** Adds [key] to [pending]; `false` if the limit does not let it. */
+    /**
+     * Adds [key] to [pending]; `false` if the limit does not let it. Without [unsent] it is added only for its notice,
+     * and becomes notice only unless a change of its own is tracked.
+     */
     private fun addLocked(
         key: Pending,
         unsent: Boolean = true,
@@ -541,6 +560,7 @@ internal class OutageMode(
             }
         }
         if (fullLocked(key)) return false
+        if (!unsent && !hasOwnChangeLocked(key)) noticeOnly += key
         pending += key
         return true
     }
@@ -558,6 +578,14 @@ internal class OutageMode(
             )
         }
         return true
+    }
+
+    private fun hasOwnChangeLocked(key: Pending): Boolean =
+        key !in noticeOnly && (key in pending || key in recovering || key in leftover || key in undeleted)
+
+    /** Ends the notice-only state of [key] once it is in none of the sets that can hold such a key. */
+    private fun forgetUntrackedLocked(key: Pending) {
+        if (key !in pending && key !in recovering && key !in announcing && key !in leftover) noticeOnly.remove(key)
     }
 
     private fun apartToPendingLocked() {
@@ -578,6 +606,7 @@ internal class OutageMode(
         val entry = refused ?: leftover[key] ?: return
         if (entry.refusal > upTo) return
         if (refused == null) leftover.remove(key) else undeleted.remove(key)
+        forgetUntrackedLocked(key)
         // A key that is pending too is still tracked: the recovery deletes it, and counts it then.
         if (key !in pending) deletedLocked(key)
         // While down, the line of the end of the outage says what is left.
@@ -653,15 +682,19 @@ internal class OutageMode(
                     // Not ours: rethrown as it is, it would only end this worker, and its keys would be lost.
                     throw L2StoreException(cancelled.javaClass.simpleName, unavailable = false)
                 }
-                synchronized(lock) { announcing.remove(key) }
+                synchronized(lock) {
+                    announcing.remove(key)
+                    forgetUntrackedLocked(key)
+                }
             }
         } catch (failure: Throwable) {
             synchronized(lock) {
                 apartToPendingLocked()
-                recovering.forEach { if (!addLocked(it)) untrackedLocked(it) }
+                // A notice-only one that does not fit loses its notice, and counts nothing.
+                recovering.forEach { if (!addLocked(it) && !noticeOnly.remove(it)) untrackedLocked(it) }
                 recovering.clear()
                 // Back only to publish their notices: one that does not fit loses its notice, and counts nothing.
-                announcing.forEach { addLocked(it, unsent = false) }
+                announcing.forEach { if (!addLocked(it, unsent = false)) noticeOnly.remove(it) }
                 announcing.clear()
             }
             throw failure
@@ -741,7 +774,7 @@ internal class OutageMode(
     private suspend fun deletePending(key: Pending): String? {
         var refusal: String? = null
         try {
-            l2.delete(l2Key(key))
+            l2.delete(l2Key(keyPrefix, key.cache, key.encoded))
         } catch (failure: L2StoreException) {
             if (failure.unavailable) throw failure
             refusal = failure.reason
@@ -766,8 +799,6 @@ internal class OutageMode(
         }
         return refusal
     }
-
-    private fun l2Key(key: Pending): String = "$keyPrefix${key.cache}:${key.encoded}"
 
     private fun cacheOf(key: Pending): ManagedCache? = caches().firstOrNull { it.name == key.cache }
 
@@ -914,7 +945,11 @@ internal class OutageMode(
     ) {
         keys.entries.removeIf { (key, entry) ->
             val expired = entry.deadline - now <= 0
-            if (expired) expiredLocked(key)
+            if (expired) {
+                expiredLocked(key)
+                // It is still in [keys] here, so [forgetUntrackedLocked] would not see it leave.
+                if (key !in pending && key !in recovering && key !in announcing) noticeOnly.remove(key)
+            }
             expired
         }
     }
@@ -929,6 +964,7 @@ internal class OutageMode(
         reason: String,
         tracked: Boolean,
     ) {
+        noticeOnly.remove(key)
         when {
             tracked && reported.add(key) -> countLocked(key.cache, waitingChange = 1, refused = 1, reason = reason)
             tracked -> reasonLocked(key, reason)
@@ -996,11 +1032,12 @@ internal class OutageMode(
                 entry?.takeIf { it.deadline - ticker.read() > 0 }?.refusal
             } ?: return
         try {
-            l2.delete(l2Key(key))
+            l2.delete(l2Key(keyPrefix, key.cache, key.encoded))
         } catch (failure: L2StoreException) {
             if (failure.unavailable) {
                 currentCoroutineContext().ensureActive()
-                recordFailure(key.cache, key.encoded, failure.reason)
+                // This `DEL` again is not a new change of the key.
+                recordFailure(key.cache, key.encoded, failure.reason, newChange = false)
             } else {
                 keepRefusedLeftover(key, number, failure.reason)
             }
@@ -1022,6 +1059,7 @@ internal class OutageMode(
     ) {
         val ttl = cacheOf(key)?.ttl
         synchronized(lock) {
+            noticeOnly.remove(key)
             if (leftover[key]?.refusal != number) {
                 reasonLocked(key, reason)
                 return

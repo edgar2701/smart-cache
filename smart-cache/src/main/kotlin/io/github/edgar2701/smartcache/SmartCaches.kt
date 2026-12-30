@@ -14,6 +14,7 @@ import io.github.edgar2701.smartcache.internal.OutageMode
 import io.github.edgar2701.smartcache.internal.RemoteSmartCache
 import io.github.edgar2701.smartcache.internal.ResolvedOptions
 import io.github.edgar2701.smartcache.internal.ValueCodec
+import io.github.edgar2701.smartcache.internal.closedException
 import io.github.edgar2701.smartcache.internal.keyFunctionFor
 import io.github.edgar2701.smartcache.internal.valueCodecFor
 import kotlinx.coroutines.CoroutineName
@@ -56,6 +57,9 @@ public class SmartCaches internal constructor(
     // The loads run here, not in the scope of whoever calls `get`; `close()` cancels it.
     private val scope = CoroutineScope(SupervisorJob() + runtime.dispatcher + CoroutineName("smart-cache"))
 
+    /** `prefix:`, the start of every key in Valkey, for the caches and the outage mode. Unused in `local` mode. */
+    private val keyPrefix = "$prefix:"
+
     /** The outage mode of §3.2, shared by every cache of this instance; only in `remote` and `tiered`. */
     private val outage: OutageMode? =
         l2?.let { store ->
@@ -63,7 +67,7 @@ public class SmartCaches internal constructor(
                 scope,
                 store,
                 bus,
-                keyPrefix = "$prefix:",
+                keyPrefix = keyPrefix,
                 notice = { cache, encoded -> InvalidationMessage(originId, cache, encoded).encode() },
                 caches = { synchronized(lock) { caches.values.toList() } },
                 checkpoints = runtime.checkpoints,
@@ -100,7 +104,7 @@ public class SmartCaches internal constructor(
         keyType: KType,
         valueType: KType,
     ): SmartCache<K, V> {
-        check(!closed.get()) { "SmartCaches is closed" }
+        if (closed.get()) throw closedException()
         require(NAME_PATTERN.matches(name)) { "A cache name must match [A-Za-z0-9_.-]{1,64}" }
         val builder = CacheOptionsBuilder().apply(options)
         val cache: ManagedCache =
@@ -123,7 +127,7 @@ public class SmartCaches internal constructor(
                     scope,
                     closed,
                     l2,
-                    "$prefix:$name:",
+                    keyPrefix,
                     codec,
                     name,
                     checkNotNull(outage),
@@ -131,7 +135,7 @@ public class SmartCaches internal constructor(
                 )
             }
         synchronized(lock) {
-            check(!closed.get()) { "SmartCaches is closed" }
+            if (closed.get()) throw closedException()
             require(name !in caches) { "A cache named '$name' already exists" }
             caches[name] = cache
         }
