@@ -33,6 +33,17 @@ class JavaValkeyConfigTest {
     }
 
     @Test
+    void theUrlFactory() {
+        ValkeyConfig config = ValkeyConfig.fromUrl("rediss://svc:" + CREDENTIAL + "@valkey.internal:6390").withCluster(true);
+
+        assertEquals(
+                "ValkeyConfig(host=valkey.internal, port=6390, username=svc, password=***, tls=true, cluster=true, "
+                        + "requestTimeout=PT1S)",
+                config.toString());
+        assertThrows(IllegalArgumentException.class, () -> ValkeyConfig.fromUrl("http://valkey.internal"));
+    }
+
+    @Test
     void aNullPasswordMeansNoPasswordUnlessThereIsAUsername() {
         ValkeyConfig none = ValkeyConfig.host("h").withPassword(CREDENTIAL).withPassword(null);
         ValkeyConfig user = ValkeyConfig.host("h").withCredentials("svc", CREDENTIAL);

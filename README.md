@@ -171,6 +171,8 @@ The latest version is **0.1.1**, published on [Maven Central](https://central.so
 
 Create one `SmartCaches` per application, reuse it, and `close()` it on shutdown. For an ACL user or a cluster, see [ACL permissions](docs/permissions.md) and [Valkey Cluster](docs/cluster.md). Both modes always use Valkey database 0.
 
+If your platform gives you a URL, use `ValkeyConfig.fromUrl(url)` instead of `ValkeyConfig.host(...)`: `rediss://user:password@host:6379`. `redis` and `valkey` connect without TLS; `rediss` and `valkeys`, with TLS. In the user and the password, percent-encode `@`, `/`, `?`, `#` and `%` (`p@ss` is `p%40ss`), and a `:` of the user. Another database than 0, a query or a fragment is rejected. The rest, a cluster included, is set with the `with...` functions.
+
 <!-- example: RemoteExample.kt -->
 ```kotlin
 import io.github.edgar2701.smartcache.SmartCaches
@@ -697,21 +699,21 @@ It is always bounded, but the windows are real:
 - There is no option for a private CA or a client certificate: `withTls(false)` is not the way out, because it sends the password in clear text.
 - The library logs through `System.Logger` (name `io.github.edgar2701.smartcache`). Its logs and exceptions never hold keys, values or passwords. Some lines are written on GLIDE's threads: the handler behind your `System.Logger` **must not block**, or it delays the requests to Valkey.
 - To send the library's log to SLF4J, add `org.slf4j:slf4j-jdk-platform-logging`, of the same version as your `slf4j-api`, to **your** application: it is not a dependency of this library. It routes every `System.Logger` of the JVM, not only this one.
-- GLIDE has its own **native logger, which writes to standard output and can show addresses**. The library does not change it; you configure it with `glide.api.logging.Logger` (to call it, add `io.valkey:valkey-glide:2.6.0`, the version this library uses, to your compile dependencies). The check that the password does not leak covers GLIDE's default log level: if you turn on its debug or trace log, that is your responsibility.
-- If the output of your application is JSON, GLIDE's lines break it: they are plain text with colors, on standard output. Measured with GLIDE 2.6.0: with a file name, `Logger.setLoggerConfig(Logger.Level.WARN, "glide.log")` writes them to files `glide-logs/glide.log.<date and hour>` under the working directory (which must be writable) and nothing to standard output; `Logger.setLoggerConfig(Logger.Level.OFF)` silences it.
+- The Valkey client (GLIDE) has its own **native log, which goes to standard output and can show addresses**. It is not the log of this library. `SmartCaches.setValkeyClientLog(level)` sets its level for the whole JVM: `OFF`, `ERROR`, `WARNING` or `INFO`. There is no more detail because it is not verified that the password stays out of it. It can be called at any moment; call it before the first `remote` or `tiered` to cover their lines too.
+- If the output of your application is JSON, those lines break it: they are plain text with colors. `OFF` silences them, and `SmartCaches.setValkeyClientLog(level, fileName)` sends them to files `glide-logs/<fileName>.<date and hour>` under the working directory (the environment variable `GLIDE_LOG_DIR` sets another directory). **That directory must stay writable:** the call checks it once, but if a file cannot be created later, the client ends the whole process.
 
-<!-- example: GlideLogging.kt -->
+<!-- example: ValkeyClientLog.kt -->
 ```kotlin
-import glide.api.logging.Logger
+import io.github.edgar2701.smartcache.SmartCaches
 
 /** Call it before you create the first SmartCaches. */
-fun configureGlideLogging() {
-    Logger.setLoggerConfig(Logger.Level.WARN)
+fun configureValkeyClientLog() {
+    SmartCaches.setValkeyClientLog(System.Logger.Level.WARNING)
 }
 
-/** Call it before you create the first SmartCaches: GLIDE's log goes to files, not to standard output. */
-fun configureGlideLoggingForJsonOutput() {
-    Logger.setLoggerConfig(Logger.Level.WARN, "glide.log")
+/** Call it before you create the first SmartCaches: the Valkey client logs to files, not to standard output. */
+fun configureValkeyClientLogForJsonOutput() {
+    SmartCaches.setValkeyClientLog(System.Logger.Level.WARNING, "valkey-client.log")
 }
 ```
 

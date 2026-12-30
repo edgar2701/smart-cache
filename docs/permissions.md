@@ -26,7 +26,7 @@ Without `PING` or `INFO` (or, on a cluster, `CLUSTER SLOTS`), startup throws. Wi
 
 ## Connecting with an ACL user or to a cluster
 
-Start with `ValkeyConfig.host(...)`; each `with...` returns a new configuration. Use `withCredentials(username, password)` to authenticate as the ACL user (without it you are the `default` user, and these permissions do not apply to you), and `withCluster(true)` for a [Valkey Cluster](cluster.md). If the environment variable with the password is not set, say so yourself, as these examples do: passing the missing value on would end in an unclear `NullPointerException`.
+Start with `ValkeyConfig.host(...)`, or with `ValkeyConfig.fromUrl(...)` if you have a URL; each `with...` returns a new configuration. Use `withCredentials(username, password)` to authenticate as the ACL user (without it you are the `default` user, and these permissions do not apply to you), and `withCluster(true)` for a [Valkey Cluster](cluster.md). If the environment variable with the password is not set, say so yourself, as these examples do: passing the missing value on would end in an unclear `NullPointerException`.
 
 <!-- example: ClusterConfig.kt -->
 ```kotlin

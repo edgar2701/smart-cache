@@ -44,6 +44,7 @@ final class JavaApiSurfaceTest {
         visible.sort(null);
         assertEquals(
                 List.of(
+                        "fromUrl",
                         "host",
                         "toString",
                         "withCluster",
@@ -53,6 +54,20 @@ final class JavaApiSurfaceTest {
                         "withRequestTimeout",
                         "withTls"),
                 visible);
+    }
+
+    @Test
+    void theUrlFactoryAndTheClientLogAreStatic() throws Exception {
+        Method fromUrl = ValkeyConfig.class.getMethod("fromUrl", String.class);
+        assertTrue(Modifier.isStatic(fromUrl.getModifiers()), fromUrl.toString());
+        assertEquals(ValkeyConfig.class, fromUrl.getReturnType());
+
+        for (Class<?>[] parameters : List.of(
+                new Class<?>[] {System.Logger.Level.class}, new Class<?>[] {System.Logger.Level.class, String.class})) {
+            Method log = SmartCaches.class.getMethod("setValkeyClientLog", parameters);
+            assertTrue(Modifier.isStatic(log.getModifiers()), log.toString());
+            assertEquals(void.class, log.getReturnType());
+        }
     }
 
     @Test
