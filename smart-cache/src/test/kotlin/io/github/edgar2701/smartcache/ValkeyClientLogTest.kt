@@ -23,8 +23,9 @@ import java.util.concurrent.TimeUnit
  * it and capture it. The probe itself writes only to standard error: standard output is the client's alone.
  *
  * Steps: `level=L`, `file=L=name` and `javaFile=L=name` call the functions of the library; `refused=L=name` calls one that
- * must fail and reports how; `client=port` creates a `remote` instance for a port where nothing listens; `await` waits
- * for a line on standard input; `settle` gives the client time to write a line that must not appear.
+ * must fail and reports how; `accepted` and `rejected` report the level of GLIDE after each call; `client=port` creates a
+ * `remote` instance for a port where nothing listens; `await` waits for a line on standard input; `settle` gives the
+ * client time to write a line that must not appear.
  */
 internal object ClientLogProbe {
     @JvmStatic
@@ -49,6 +50,10 @@ internal object ClientLogProbe {
                     report(parts[2]) { SmartCaches.setValkeyClientLog(levelOf(parts[1]), parts[2]) }
                 }
 
+                "accepted" -> {
+                    accepted()
+                }
+
                 "rejected" -> {
                     rejected()
                 }
@@ -62,8 +67,10 @@ internal object ClientLogProbe {
                     readln()
                 }
 
-                // Only for the absence of a line, which the client writes about 2 s after the attempt: there is no
-                // condition to wait for, so the test can only give it time.
+                // An exception to the project rule "No `sleep`", accepted by the maintainer only for this test. It checks
+                // that a line does NOT appear: the client writes it about 2 s after the failed attempt and gives no signal
+                // of having decided not to, so there is no condition to wait for; 4 s is double what was measured.
+                // The wait can only make the test miss a failure, never fail wrongly.
                 "settle" -> {
                     Thread.sleep(SETTLE_MILLIS)
                 }
@@ -108,7 +115,7 @@ internal object ClientLogProbe {
             call: () -> Unit,
         ) {
             report(name, call)
-            System.err.println("PROBE-LEVEL\t${name.printable()}\t${Logger.getLoggerLevel()}")
+            reportLevel(name)
         }
         for (level in listOf(System.Logger.Level.ALL, System.Logger.Level.TRACE, System.Logger.Level.DEBUG)) {
             case("level $level") { SmartCaches.setValkeyClientLog(level) }
@@ -121,6 +128,36 @@ internal object ClientLogProbe {
             case("$name with OFF") { SmartCaches.setValkeyClientLog(System.Logger.Level.OFF, REJECTED_NAMES.getValue(name)) }
         }
     }
+
+    private fun reportLevel(case: String) {
+        System.err.println("PROBE-LEVEL\t${case.printable()}\t${Logger.getLoggerLevel()}")
+    }
+
+    /** Every accepted level, with and without a file, with another level of GLIDE set before each call. */
+    private fun accepted() {
+        fun case(
+            name: String,
+            call: () -> Unit,
+        ) {
+            // None of the expected ones, so that a call that does nothing shows.
+            Logger.setLoggerConfig(Logger.Level.DEBUG)
+            call()
+            reportLevel(name)
+        }
+        for (level in ACCEPTED_LEVELS.keys) {
+            case("level $level") { SmartCaches.setValkeyClientLog(level) }
+            case("level $level with a file") { SmartCaches.setValkeyClientLog(level, "client.log") }
+        }
+    }
+
+    /** Each accepted level and the one of GLIDE that it stands for. */
+    val ACCEPTED_LEVELS =
+        mapOf(
+            System.Logger.Level.OFF to Logger.Level.OFF,
+            System.Logger.Level.ERROR to Logger.Level.ERROR,
+            System.Logger.Level.WARNING to Logger.Level.WARN,
+            System.Logger.Level.INFO to Logger.Level.INFO,
+        )
 
     val REJECTED_NAMES =
         mapOf(
@@ -272,6 +309,18 @@ class ValkeyClientLogTest {
     fun `with OFF and a good name the directory is not created`() = writesNothing("offFile")
 
     @Test
+    fun `each accepted level sets that level of the client, with and without a file`() {
+        val run = run("accepted")
+
+        val expected =
+            ClientLogProbe.ACCEPTED_LEVELS.entries
+                .flatMap { (level, glide) ->
+                    listOf("level $level" to glide.name, "level $level with a file" to glide.name)
+                }.toMap()
+        assertEquals(expected, run.levels(), run.describe())
+    }
+
+    @Test
     fun `ALL, TRACE and DEBUG are rejected, with and without a file, and the level does not change`() {
         val run = run("rejected")
 
@@ -361,6 +410,13 @@ class ValkeyClientLogTest {
                 .map { it.split('\t') }
                 .associate { it[1] to it.drop(2) }
 
+        fun levels(): Map<String, String> =
+            stderr
+                .lines()
+                .filter { it.startsWith("PROBE-LEVEL\t") }
+                .map { it.split('\t') }
+                .associate { it[1] to it[2] }
+
         fun assertRefused(names: List<String>) {
             val refusals = refusals()
             for (name in names) {
@@ -377,12 +433,7 @@ class ValkeyClientLogTest {
 
         fun assertRejected(cases: List<String>) {
             val refusals = refusals()
-            val levels =
-                stderr
-                    .lines()
-                    .filter { it.startsWith("PROBE-LEVEL\t") }
-                    .map { it.split('\t') }
-                    .associate { it[1] to it[2] }
+            val levels = levels()
             for (case in cases) {
                 assertEquals("IAE", refusals.getValue(case).first(), "$case: ${refusals.getValue(case)}")
                 assertEquals("ERROR", levels.getValue(case), "$case changed the level of the client")
@@ -454,6 +505,7 @@ class ValkeyClientLogTest {
                         child(base, listOf("file=OFF=client.log", "client=A", "settle"))
                     },
                     "offFile" to { base -> child(base, listOf("file=OFF=client.log", "client=A", "settle")) },
+                    "accepted" to { base -> child(base, listOf("accepted")) },
                     "rejected" to { base -> child(base, listOf("rejected")) },
                 )
             runs =
