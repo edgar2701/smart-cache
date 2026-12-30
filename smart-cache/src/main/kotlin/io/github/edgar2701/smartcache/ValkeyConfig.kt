@@ -123,7 +123,8 @@ public class ValkeyConfig private constructor(
          * A configuration read from [url], such as `rediss://user:password@host:6379`.
          *
          * ```java
-         * ValkeyConfig.fromUrl(System.getenv("VALKEY_URL"))
+         * String url = Objects.requireNonNull(System.getenv("VALKEY_URL"), "VALKEY_URL is not set");
+         * ValkeyConfig config = ValkeyConfig.fromUrl(url);
          * ```
          *
          * - The scheme, in any case: `redis` and `valkey` connect without TLS; `rediss` and `valkeys`, with TLS.

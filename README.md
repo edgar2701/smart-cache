@@ -171,7 +171,7 @@ The latest version is **0.1.1**, published on [Maven Central](https://central.so
 
 Create one `SmartCaches` per application, reuse it, and `close()` it on shutdown. For an ACL user or a cluster, see [ACL permissions](docs/permissions.md) and [Valkey Cluster](docs/cluster.md). Both modes always use Valkey database 0.
 
-If your platform gives you a URL, use `ValkeyConfig.fromUrl(url)` instead of `ValkeyConfig.host(...)`: `rediss://user:password@host:6379`. `redis` and `valkey` connect without TLS; `rediss` and `valkeys`, with TLS. In the user and the password, percent-encode `@`, `/`, `?`, `#` and `%` (`p@ss` is `p%40ss`), and a `:` of the user. Another database than 0, a query or a fragment is rejected. The rest, a cluster included, is set with the `with...` functions.
+If your platform gives you a URL, use `ValkeyConfig.fromUrl(url)` instead of `ValkeyConfig.host(...)`: `rediss://user:password@host:6379`. `redis` and `valkey` connect without TLS; `rediss` and `valkeys`, with TLS. In the user and the password, percent-encode `@`, `/`, `?`, `#` and `%` (`p@ss` is `p%40ss`), and a `:` of the user. A database other than 0, a query or a fragment is rejected. The rest, a cluster included, is set with the `with...` functions.
 
 <!-- example: RemoteExample.kt -->
 ```kotlin
@@ -700,7 +700,7 @@ It is always bounded, but the windows are real:
 - The library logs through `System.Logger` (name `io.github.edgar2701.smartcache`). Its logs and exceptions never hold keys, values or passwords. Some lines are written on GLIDE's threads: the handler behind your `System.Logger` **must not block**, or it delays the requests to Valkey.
 - To send the library's log to SLF4J, add `org.slf4j:slf4j-jdk-platform-logging`, of the same version as your `slf4j-api`, to **your** application: it is not a dependency of this library. It routes every `System.Logger` of the JVM, not only this one.
 - The Valkey client (GLIDE) has its own **native log, which goes to standard output and can show addresses**. It is not the log of this library. `SmartCaches.setValkeyClientLog(level)` sets its level for the whole JVM: `OFF`, `ERROR`, `WARNING` or `INFO`. There is no more detail because it is not verified that the password stays out of it. It can be called at any moment; call it before the first `remote` or `tiered` to cover their lines too.
-- If the output of your application is JSON, those lines break it: they are plain text with colors. `OFF` silences them, and `SmartCaches.setValkeyClientLog(level, fileName)` sends them to files `glide-logs/<fileName>.<date and hour>` under the working directory (the environment variable `GLIDE_LOG_DIR` sets another directory). **That directory must stay writable:** the call checks it once, but if a file cannot be created later, the client ends the whole process.
+- If the output of your application is JSON, those lines break it: they are plain text with colors. `OFF` silences them, and `SmartCaches.setValkeyClientLog(level, fileName)` sends them to files `glide-logs/<fileName>.<date and hour>` under the working directory (the environment variable `GLIDE_LOG_DIR` sets another directory). **That directory must stay writable:** the call checks it once, but if a file cannot be created later, the client can end the whole process. Use a directory where only your application can write.
 
 <!-- example: ValkeyClientLog.kt -->
 ```kotlin

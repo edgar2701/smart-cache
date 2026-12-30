@@ -253,14 +253,14 @@ public class SmartCaches internal constructor(
         public fun setValkeyClientLog(level: System.Logger.Level): Unit = setGlideLog(level, fileName = null)
 
         /**
-         * As the [setValkeyClientLog] of one argument, but the log goes to files instead of standard output.
+         * Like the one-argument [setValkeyClientLog], but the log goes to files instead of standard output.
          *
          * The files are `glide-logs/<fileName>.<date and hour>`, under the working directory. The environment variable
          * `GLIDE_LOG_DIR` sets another directory, and an absolute [fileName] is used as it is.
          *
-         * The directory must stay writable: if the client cannot create a file, it ends the whole process. This call
-         * creates the directory and checks once that a file can be created in it. With `OFF` the file is not used, and
-         * nothing is created or checked.
+         * The directory must stay writable: if the client cannot create a file, it can end the whole process. Use a
+         * directory where only your application can write. This call creates the directory and checks once that a file
+         * can be created in it. With `OFF` the file is not used, and nothing is created or checked.
          *
          * @throws IllegalArgumentException for any other level; if [fileName] is blank, ends in a separator or is not a
          *   valid path; or if a file cannot be created there.
