@@ -16,6 +16,8 @@ Which mode to choose, the examples and when Valkey directly is enough are recomm
 | `remote` | Valkey (GLIDE client) | Instances must share the data | User profiles, orders already closed |
 | `tiered` | Memory and Valkey, with invalidation notices over pub/sub | Shared data that is read very often and changes little | A product catalog, shared settings |
 
+`remote` and `tiered` need a Valkey server, or a compatible Redis: see [Status](#status).
+
 **Do not use it for:**
 
 - **Data that cannot be old**, such as a balance or the stock you are about to sell. The cache [can return an old value](#guarantees-you-can-read-old-data): read the source instead.
@@ -134,6 +136,7 @@ class UserService(
         caches.cache<Long, User>("users", source = { withContext(Dispatchers.IO) { repository.find(it) } }) {
             ttl = 10.minutes // lifetime in Valkey
             localTtl = 30.seconds // lifetime in memory
+            loadTimeout = 3.seconds // maximum time of one call to the source
         }
 
     suspend fun find(id: Long) = users.get(id)
@@ -199,7 +202,8 @@ public final class Application {
         public Names(SmartCachesAsync caches, Map<Long, String> rows, ExecutorService blocking) {
             this.rows = rows;
             this.blocking = blocking;
-            CacheOptions options = CacheOptions.ttl(Duration.ofMinutes(10)).withLocalTtl(Duration.ofSeconds(30));
+            CacheOptions options = CacheOptions.ttl(Duration.ofMinutes(10)).withLocalTtl(Duration.ofSeconds(30))
+                    .withLoadTimeout(Duration.ofSeconds(3)); // maximum time of one call to the source
             cache = caches.cache("names", Long.class, String.class,
                     id -> CompletableFuture.supplyAsync(() -> rows.get(id), blocking), options);
         }
@@ -243,17 +247,17 @@ The first run prints the old name (Alan) and then the new one (Ada). Run it agai
 
 ## Options
 
+Only `ttl` is required. In `tiered`, choose `localTtl` too: it is how long an instance can serve an old value when a notice is lost. The others are adjustments you can leave out: the table says what applies then.
+
 | Option | Default | Meaning |
 |---|---|---|
 | `ttl` | required, finite | Lifetime in Valkey; in `local`, in memory |
 | `localTtl` | the smaller of `ttl` and 1 minute | `tiered` only. Lifetime in memory |
-| `outageTtl` | `localTtl` in `tiered`; unset in `remote` | Lifetime in memory of what is stored while Valkey is down, and of a key whose deletion (or `put`) Valkey refused, until it accepts the deletion. Not in `local` |
+| `outageTtl` | `localTtl` in `tiered`; unset in `remote` | Lifetime in memory of what is stored while Valkey is down, and of a key whose deletion (or `put`) Valkey refused, until it accepts the deletion. It does not extend what was already in memory before the outage, which in `tiered` normally expires with its `localTtl`. Not in `local` |
 | `maxEntries` | 10 000 | Entries in memory, per cache |
-| `loadTimeout` | 30 s | Maximum time of one call to the source. It does not cover Valkey, where the request timeout of `ValkeyConfig` (`withRequestTimeout`, 1 s) bounds each request, not the wait for its turn |
+| `loadTimeout` | 30 s | Maximum time of one call to the source. The default is a safety limit: set it according to how long your source takes. It does not cover Valkey, where the request timeout of `ValkeyConfig` (`withRequestTimeout`, 1 s) bounds each request, not the wait for its turn |
 
-`localTtl` and `outageTtl` cannot be greater than `ttl`: creating the cache throws `IllegalArgumentException`.
-
-Java sets the same ones with `CacheOptions.ttl(...).withLocalTtl(...)` and so on.
+`localTtl` and `outageTtl` cannot be greater than `ttl`: creating the cache throws `IllegalArgumentException`. Java sets the options with `CacheOptions.ttl(...).withLocalTtl(...)` and so on.
 
 A mode rejects the options it does not use: creating the cache throws `IllegalArgumentException`. Keep it in mind when the same options are meant to work in several modes.
 
@@ -266,7 +270,7 @@ A mode rejects the options it does not use: creating the cache throws `IllegalAr
 ## The source of truth
 
 - It is a read-only function from key to value. A `null` is returned and **not cached**, so requests for keys that do not exist all reach the source. The library does not limit traffic: do that in your gateway.
-- Loads run on `Dispatchers.Default`. **A blocking source (JDBC, a blocking HTTP client) occupies its threads**: wrap it in `withContext(Dispatchers.IO)` or use a non-blocking client. `loadTimeout` still releases the key, because its timer runs on its own thread, but the blocked thread stays blocked.
+- Loads run on `Dispatchers.Default`. **A blocking source (JDBC, a blocking HTTP client) occupies its threads**: wrap it in `withContext(Dispatchers.IO)` or use a non-blocking client. `loadTimeout` still releases the key, because its timer runs on its own thread, but the blocked thread stays blocked. So set the timeout of your HTTP or JDBC client too, a little shorter than `loadTimeout`: it is what frees the thread.
 - What the source throws reaches every caller waiting for that load. A timeout is a `LoadTimeoutException`. A `CancellationException` of the source itself arrives wrapped in a `SmartCacheException`.
 
 ## `write` or `invalidate`
@@ -328,7 +332,7 @@ The latest version is **0.1.1**, published on [Maven Central](https://central.so
 
 - Java 11 or later.
 - To compile Kotlin code against it, Kotlin 2.2 or later; an older compiler cannot read the library. Java projects need no Kotlin plugin.
-- Valkey, for `remote` and `tiered`. The tests run against Valkey 9.2.1 with GLIDE 2.6.0.
+- A server for `remote` and `tiered`: Valkey. The tests run against Valkey 9.2.1 with GLIDE 2.6.0. Redis 6.2 to 7.2 should also work, because GLIDE 2.6.0 [lists those versions as compatible](https://github.com/valkey-io/valkey-glide/blob/v2.6.0/README.md#supported-engine-versions), but the automated tests of this project do not cover Redis. Redis 8 is not on that list.
 - The GLIDE JAR (about 44 MB, with a native library) is a dependency even if you only use `local`.
 
 ## More pages
@@ -352,4 +356,4 @@ License: Apache-2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
 
 ## Trademarks
 
-Valkey is a trademark of LF Projects, LLC. smart-cache is an independent project and is not affiliated with or endorsed by the Valkey project or LF Projects.
+Valkey is a trademark of LF Projects, LLC. smart-cache is an independent project and is not affiliated with or endorsed by the Valkey project or LF Projects. Redis is a registered trademark of Redis Ltd. Any rights therein are reserved to Redis Ltd. smart-cache is not affiliated with, endorsed, supported or certified by Redis Ltd.
