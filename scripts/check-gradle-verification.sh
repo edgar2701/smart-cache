@@ -19,7 +19,8 @@
 # the version control, IDE and tool directories, and the directories named build outside .github,
 # scripts and src. It does not look at the home directory (for example, the gradle.properties of the
 # user) nor at the environment, and it does not follow a value built at run time, an escaped property
-# name or a short option whose value is on the next line of a YAML block.
+# name or a short option whose value is on the next line of a YAML block. A call split over lines is
+# read whole only when each line ends with a comma (or a backslash).
 #
 # Exits 0 when all checks pass, and exits 1 after printing each failed item.
 #
@@ -205,7 +206,7 @@ STRICT_SCAN='
     }
     check_option(text)
     # The short option. "[F]" keeps this line from matching itself.
-    if (text ~ /(^|[^A-Za-z0-9_-])-[F][ \t=,"\047\\]*([Oo][Ff][Ff]|[Ll][Ee][Nn][Ii][Ee][Nn][Tt])($|[^A-Za-z0-9_])/)
+    if (text ~ /(^|[^A-Za-z0-9_])-[F][ \t=,"\047\\]*([Oo][Ff][Ff]|[Ll][Ee][Nn][Ii][Ee][Nn][Tt])($|[^A-Za-z0-9_])/)
       report()
   }
   # A continued line is checked as one with the next. In a properties file only an odd number of
@@ -220,6 +221,7 @@ STRICT_SCAN='
       else if (text ~ /^[ \t\f]*[#!]/) return
     }
     if (continues(text)) joined = joined substr(text, 1, length(text) - 1)
+    else if (kind == "build" && text ~ /,[ \t]*$/) joined = joined text " "
     else { check(joined text); joined = "" }
   }
   FNR == 1 {

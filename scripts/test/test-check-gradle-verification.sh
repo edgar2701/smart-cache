@@ -424,6 +424,17 @@ expect_fail AT-OS13_neg_script_name_with_line_break "create 'scripts/a${NL}b.sh'
 off_case AT-OS13_neg_flag_default_value_equals append scripts/check-oss-docs.sh "./gradlew build \"\${V:-$FLAG=off}\""
 off_case AT-OS13_neg_flag_default_value_space append scripts/check-oss-docs.sh "./gradlew build \${V:-$FLAG off}"
 
+# The short option as the default value of a shell variable, and after two hyphens.
+off_case AT-OS13_neg_short_default_value_space append scripts/check-oss-docs.sh "./gradlew build \${V:-$SHORT off}"
+off_case AT-OS13_neg_short_default_value_attached append scripts/check-oss-docs.sh "./gradlew build \${V:-${SHORT}off}"
+off_case AT-OS13_neg_short_two_dashes append scripts/check-oss-docs.sh "./gradlew build -$SHORT off"
+
+# A call of a build script broken after a comma.
+off_case AT-OS13_neg_command_line_short_next_line append build.gradle.kts "commandLine(\"./gradlew\", \"$SHORT\",${NL}    \"off\")"
+off_case AT-OS13_neg_command_line_buildlogic_next_line append build-logic/src/main/kotlin/smartcache/buildlogic/HygieneRules.kt \
+  "commandLine(\"./gradlew\", \"$FLAG\",${NL}    \"off\")"
+off_case AT-OS13_neg_set_property_next_line append build.gradle.kts "System.setProperty(\"$PROP\",${NL}    \"off\")"
+
 # Metadata: an extra checksum to trust, and processing instructions.
 ALSO='<also-trust value=\"0000000000000000000000000000000000000000000000000000000000000000\"/>'
 ALSO_PROGRAM="/<sha256 / && !done { sub(/\\/>[[:space:]]*\$/, \">$ALSO</sha256>\"); done = 1 } { print }"
@@ -462,6 +473,9 @@ COMMAND_STRICT="commandLine(\"./gradlew\", \"$FLAG\", \"strict\")"
 allowed_case AT-OS13_pos_command_line_kts_strict append build.gradle.kts "$COMMAND_STRICT"
 allowed_case AT-OS13_pos_command_line_buildlogic_strict append build-logic/src/main/kotlin/smartcache/buildlogic/HygieneRules.kt "$COMMAND_STRICT"
 allowed_case AT-OS13_pos_flag_default_value_strict append scripts/check-oss-docs.sh "./gradlew build \"\${V:-$FLAG=strict}\""
+allowed_case AT-OS13_pos_short_default_value_strict append scripts/check-oss-docs.sh "./gradlew build \${V:-$SHORT strict}"
+allowed_case AT-OS13_pos_command_line_next_line_strict append build.gradle.kts "commandLine(\"./gradlew\", \"$FLAG\",${NL}    \"strict\")"
+allowed_case AT-OS13_pos_set_property_next_line_strict append build.gradle.kts "System.setProperty(\"$PROP\",${NL}    \"strict\")"
 
 wait
 i=1
