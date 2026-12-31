@@ -47,12 +47,14 @@ final class JavaApiSurfaceTest {
                         "fromUrl",
                         "host",
                         "toString",
+                        "withClientCertificate",
                         "withCluster",
                         "withCredentials",
                         "withPassword",
                         "withPort",
                         "withRequestTimeout",
-                        "withTls"),
+                        "withTls",
+                        "withTrustedCertificates"),
                 visible);
     }
 

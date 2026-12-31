@@ -503,8 +503,8 @@ internal class OutageMode(
         val message =
             if (atStartup) {
                 "Valkey did not answer at startup ($reason): starting in outage mode, with memory only, and trying again " +
-                    "every ${OutageLimits.PROBE_INTERVAL.inWholeSeconds} s. If it never recovers, check host, port, tls " +
-                    "and the ACL permissions of the user"
+                    "every ${OutageLimits.PROBE_INTERVAL.inWholeSeconds} s. If it never recovers, check host, port, tls, " +
+                    "the certificates and the ACL permissions of the user"
             } else {
                 "Valkey did not answer ($reason): entering outage mode, with memory only, and trying again every " +
                     "${OutageLimits.PROBE_INTERVAL.inWholeSeconds} s"
