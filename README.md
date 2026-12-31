@@ -271,7 +271,7 @@ A mode rejects the options it does not use: creating the cache throws `IllegalAr
 
 ## `write` or `invalidate`
 
-- **`write(key) { ... }`** is the normal way to change data. It runs your block once, without retries, and then invalidates the key, **also when the block fails or is cancelled** (a request with no answer may have been applied). It returns the result of the block and does not cache it. In Kotlin the block runs in the coroutine that calls `write`, on its dispatcher. It takes several keys: `write(1, 2) { ... }`. In Java, this is `writeAll`, which takes a `Collection` of keys and a `Supplier` of a `CompletionStage`.
+- **`write(key) { ... }`** is the normal way to change data. It runs your block once, without retries, and then invalidates the key, **also when the block fails or is cancelled** (a request with no answer may have been applied). It returns the result of the block and does not cache it. In Kotlin the block runs in the coroutine that calls `write`, on its dispatcher. It takes several keys: `write(1, 2) { ... }`. In Java, for several keys use `writeAll`, which takes a `Collection` of keys and a `Supplier` of a `CompletionStage`; for one key, `write`.
   Commit inside the block. Inside a transaction that is still open, the key would be invalidated before the commit and another read could cache the old value again.
 - **`invalidate(key)`** is for that case, and for changes you learn about in another way (a webhook, an event). Call it **after** the change is committed.
 - **`put(key, value)`** is optional, when you already hold the whole new value. It writes the cache, never the source. In `tiered` it writes Valkey, not memory: the next `get` reads it from Valkey.
