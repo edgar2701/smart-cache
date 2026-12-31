@@ -29,12 +29,12 @@ Which mode to choose, the examples and when Valkey directly is enough are recomm
 
 | | `remote` | `tiered` | By hand |
 |---|---|---|---|
-| Reads per second, keys already loaded | 60,789 | 7,030,081 | 59,892 |
+| Reads per second, keys already loaded | 60,884 | 7,100,251 | 59,091 |
 | Calls to the source, 1,000 simultaneous reads of a missing key | 1 | 1 | 1,000 |
-| Median read with Valkey paused, 32 readers | 5.9 ms | 1.50 µs | 1.01 s |
-| Old reads with Valkey paused, 32 readers | 0 % | 16.17 % | 0 % |
-| Changes per second, 1,000 keys | 65,000 | 29,566 | 70,691 |
-| Changes per second, a single key | 1,679 | 1,844 | 73,773 |
+| Median read with Valkey paused, 32 readers | 6.0 ms | 1.46 µs | 1.01 s |
+| Old reads with Valkey paused, 32 readers | 0 % | 16.09 % | 0 % |
+| Changes per second, 1,000 keys | 63,014 | 29,347 | 72,040 |
+| Changes per second, a single key | 1,848 | 1,809 | 68,379 |
 
 The row of old reads covers only the time while Valkey is paused. After an outage, `remote` and `tiered` can also return old values, and so did the code by hand once Valkey was back after being stopped: see [what to look at](docs/performance.md#what-to-look-at).
 
@@ -42,7 +42,7 @@ Medians of 3 runs on an Apple M1 (8 cores, 16 GiB), with Valkey in Docker on the
 
 ## Quick start
 
-Add the library (version **0.1.1**):
+Add the library (version **0.2.0**):
 
 <!-- install -->
 ```kotlin
@@ -53,7 +53,7 @@ plugins {
 }
 
 dependencies {
-    implementation("io.github.edgar2701:smart-cache:0.1.1")
+    implementation("io.github.edgar2701:smart-cache:0.2.0")
     // To call the suspend functions from Kotlin (runBlocking, Dispatchers.IO).
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     // Only if your own classes are @Serializable (@ProtoNumber lives here).
@@ -328,7 +328,7 @@ It is always bounded, but the windows are real:
 
 ## Status
 
-The latest version is **0.1.1**, published on [Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701/smart-cache). Before version 1.0 the API can still change. See [CHANGELOG.md](CHANGELOG.md) for what each version contains; the design is in [PLAN.md](PLAN.md).
+The latest version is **0.2.0**, published on [Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701/smart-cache). Before version 1.0 the API can still change. See [CHANGELOG.md](CHANGELOG.md) for what each version contains; the design is in [PLAN.md](PLAN.md).
 
 - Java 11 or later.
 - To compile Kotlin code against it, Kotlin 2.2 or later; an older compiler cannot read the library. Java projects need no Kotlin plugin.

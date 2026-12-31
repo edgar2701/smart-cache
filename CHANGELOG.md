@@ -6,13 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Added
+## [0.2.0] - 2026-12-31
 
-- An optional listener, `SmartCacheListener`, that you pass to `SmartCaches.remote` or `SmartCaches.tiered`: it tells your application when an outage of Valkey starts and ends, and when Valkey refuses to delete or replace changed keys (`onRefusedChanges`): how many, how many were deleted later, and how many nobody will send any more. The refused changes are at most one event per second and cache. It runs on a daemon thread of its own, `smart-cache-events`, so a listener that is slow or fails does not affect the cache. With a listener, `close()` can take up to 1 s more.
-- A comparison of `remote` and `tiered` with Valkey used directly, that anyone can repeat, in `docs/performance.md`.
-- `ValkeyConfig.fromUrl`: the configuration from a URL with the scheme `redis`, `rediss`, `valkey` or `valkeys`, with percent-encoded credentials. What it does not accept is rejected, with a message that never holds a part of the URL.
-- `SmartCaches.setValkeyClientLog`: the level of the native log of the Valkey client, and optionally a file for it. You no longer have to declare `valkey-glide` to change it; if you did it only for that, you can remove it.
-- `ValkeyConfig.withTrustedCertificates` and `ValkeyConfig.withClientCertificate`: TLS with a private CA, and with a client certificate, both in PEM format. The CA you give replaces those of the system. The private key must be unencrypted, and it is never logged or shown by `toString()`. The form of the PEM is checked when you set it (its markers, and only Base64 inside), but not whether it holds a valid certificate or key.
+The API only adds, but behaviour changes: above all, `write` no longer throws when Valkey refuses to delete a key. Before you update, read the first entry, and *Fixed* for an exception of `invalidate` and `put`.
 
 ### Changed
 
@@ -25,6 +21,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Deprecated
 
 - `InvalidationFailedException`: it is no longer thrown, and it will be removed in 1.0. Use `SmartCacheListener`.
+
+### Added
+
+- An optional listener, `SmartCacheListener`, that you pass to `SmartCaches.remote` or `SmartCaches.tiered`: it tells your application when an outage of Valkey starts and ends, and when Valkey refuses to delete or replace changed keys (`onRefusedChanges`): how many, how many were deleted later, and how many nobody will send any more. The refused changes are at most one event per second and cache. It runs on a daemon thread of its own, `smart-cache-events`, so a listener that is slow or fails does not affect the cache. With a listener, `close()` can take up to 1 s more.
+- A comparison of `remote` and `tiered` with Valkey used directly, that anyone can repeat, in `docs/performance.md`.
+- `ValkeyConfig.fromUrl`: the configuration from a URL with the scheme `redis`, `rediss`, `valkey` or `valkeys`, with percent-encoded credentials. What it does not accept is rejected, with a message that never holds a part of the URL.
+- `SmartCaches.setValkeyClientLog`: the level of the native log of the Valkey client, and optionally a file for it. You no longer have to declare `valkey-glide` to change it; if you did it only for that, you can remove it.
+- `ValkeyConfig.withTrustedCertificates` and `ValkeyConfig.withClientCertificate`: TLS with a private CA, and with a client certificate, both in PEM format. The CA you give replaces those of the system. The private key must be unencrypted, and it is never logged or shown by `toString()`. The form of the PEM is checked when you set it (its markers, and only Base64 inside), but not whether it holds a valid certificate or key.
 
 ### Fixed
 
