@@ -35,7 +35,8 @@ public final class Application {
         public Names(SmartCachesAsync caches, Map<Long, String> rows, ExecutorService blocking) {
             this.rows = rows;
             this.blocking = blocking;
-            CacheOptions options = CacheOptions.ttl(Duration.ofMinutes(10)).withLocalTtl(Duration.ofSeconds(30));
+            CacheOptions options = CacheOptions.ttl(Duration.ofMinutes(10)).withLocalTtl(Duration.ofSeconds(30))
+                    .withLoadTimeout(Duration.ofSeconds(3)); // maximum time of one call to the source
             cache = caches.cache("names", Long.class, String.class,
                     id -> CompletableFuture.supplyAsync(() -> rows.get(id), blocking), options);
         }

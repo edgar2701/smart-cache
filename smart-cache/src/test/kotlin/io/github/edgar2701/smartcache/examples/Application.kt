@@ -32,6 +32,7 @@ class UserService(
         caches.cache<Long, User>("users", source = { withContext(Dispatchers.IO) { repository.find(it) } }) {
             ttl = 10.minutes // lifetime in Valkey
             localTtl = 30.seconds // lifetime in memory
+            loadTimeout = 3.seconds // maximum time of one call to the source
         }
 
     suspend fun find(id: Long) = users.get(id)
