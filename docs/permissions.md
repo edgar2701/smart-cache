@@ -73,9 +73,9 @@ The key is treated like the password: it is never logged, never in an exception,
 `ValkeyConfig` keeps a copy of the PEM, so to renew a CA or a client certificate, switch like this:
 
 1. Build a new `ValkeyConfig` with the new PEM, and create a new `SmartCaches` with it, with a listener.
-2. Check that it connected. With a wrong certificate, on a single server, it can start in outage mode without throwing (with a `requestTimeout` of more than about 5 s it may throw instead). Then its listener receives `onOutageStarted` with `atStartup` true. The listener runs on another thread, so the event can arrive before or shortly after `remote` or `tiered` returns. The log has a `WARNING`. Wait a few seconds before you decide, and do not look only once right after creating it. If that happens, close the new one and keep the old one. On a cluster it throws.
+2. Check that it connected. With a wrong certificate it can start in outage mode without throwing: on a single server, and on a cluster when no node accepts the connection. Look at the log right after creating it: the `WARNING` that Valkey did not answer at startup is written before `remote` or `tiered` returns. Its listener also receives `onOutageStarted` with `atStartup` true, but on another thread, so it can arrive a little later. If that happens, close the new one and keep the old one. It throws instead on a cluster when a node accepts the connection and the client then fails, and it may throw on a single server with a `requestTimeout` of more than about 5 s.
 3. Create the caches again from the new `SmartCaches`, and move your services to them. The caches of a closed `SmartCaches` throw `IllegalStateException`.
-4. When no `write` is running on the old one, close it.
+4. When no `write` is running on the old one, close it. The changed keys that it has not deleted from Valkey yet are lost when it closes, and Valkey keeps their old values until `ttl`. So if the old one is in outage mode, wait for `onOutageEnded` first, and if Valkey refused changes, wait until `onRefusedChanges` says that `waiting` is 0. If it cannot recover, call `invalidate` on the new caches for the keys changed meanwhile. When it closes with keys left, it logs a `WARNING` with how many.
 
 Both can live at the same time, with the same prefix.
 
