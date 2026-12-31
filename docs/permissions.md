@@ -70,6 +70,13 @@ public final class ClusterConfig {
 
 The key is treated like the password: it is never logged, never in an exception, and not in `toString()`. Valkey asks for a client certificate by default (`tls-auth-clients yes`).
 
-`ValkeyConfig` keeps a copy of the PEM, so to renew a CA or a client certificate build a new `ValkeyConfig` with the new PEM, create a new `SmartCaches` with it and close the old one.
+`ValkeyConfig` keeps a copy of the PEM, so to renew a CA or a client certificate, switch like this:
+
+1. Build a new `ValkeyConfig` with the new PEM, and create a new `SmartCaches` with it, with a listener.
+2. Check that it connected. With a wrong certificate, on a single server, it can start in outage mode without throwing (with a `requestTimeout` of more than about 5 s it may throw instead). Then its listener receives `onOutageStarted` with `atStartup` true, which can arrive before `remote` or `tiered` returns, and the log has a `WARNING`. If that happens, close the new one and keep the old one. On a cluster it throws.
+3. Create the caches again from the new `SmartCaches`, and move your services to them. The caches of a closed `SmartCaches` throw `IllegalStateException`.
+4. When no `write` is running on the old one, close it.
+
+Both can live at the same time, with the same prefix.
 
 `withTls(false)` is still not the way out, because it sends the password in clear text.

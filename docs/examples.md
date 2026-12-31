@@ -2,6 +2,8 @@
 
 Complete examples of each mode.
 
+The Kotlin examples use `User` and `UserRepository`, which are in `Domain.kt` in [the complete tiered application](../README.md#a-complete-tiered-application).
+
 Back to the [README](../README.md).
 
 ## `local`

@@ -10,6 +10,8 @@ If your code cannot suspend or chain futures, it has to wait with `runBlocking` 
 
 Give the source threads of its own: `Dispatchers.IO.limitedParallelism(n)` in Kotlin, or a separate executor in Java.
 
+The Kotlin examples use `User` and `UserRepository`, which are in `Domain.kt` in [the complete tiered application](../README.md#a-complete-tiered-application).
+
 <!-- example: BlockingCaller.kt -->
 ```kotlin
 import io.github.edgar2701.smartcache.SmartCache
