@@ -227,21 +227,17 @@ class ValkeyClientLogTest {
     }
 
     @Test
-    fun `an empty GLIDE_LOG_DIR counts as not set`() {
-        val run = run("emptyDirectory")
-
-        assertEquals("", run.stdout.trim(), run.describe())
-        run.assertLogFile(run.work.resolve("glide-logs"), "client.log")
-    }
+    fun `an empty GLIDE_LOG_DIR counts as not set`() = countsAsUnset("emptyDirectory")
 
     @Test
-    fun `with an empty GLIDE_LOG_DIR, a glide-logs that cannot be a directory throws`() {
-        val run = run("emptyDirectoryUnwritable")
+    fun `a GLIDE_LOG_DIR with only spaces counts as not set`() = countsAsUnset("blankDirectory")
 
-        run.assertRefused(listOf("zqname.log"))
-        assertTrue(run.warnsOf("A", run.stdout), run.describe())
-        assertEquals("", run.work.resolve("glide-logs").readText())
-    }
+    @Test
+    fun `with an empty GLIDE_LOG_DIR, a glide-logs that cannot be a directory throws`() = refusesGlideLogs("emptyDirectoryUnwritable")
+
+    @Test
+    fun `with a GLIDE_LOG_DIR with only spaces, a glide-logs that cannot be a directory throws`() =
+        refusesGlideLogs("blankDirectoryUnwritable")
 
     @Test
     fun `an absolute name is used as it is and its directory is created`() {
@@ -350,6 +346,29 @@ class ValkeyClientLogTest {
         run.assertRejected(ClientLogProbe.REJECTED_WITH_OFF.map { "$it with OFF" })
     }
 
+    private fun countsAsUnset(scenario: String) {
+        val run = run(scenario)
+
+        assertEquals("", run.stdout.trim(), run.describe())
+        run.assertLogFile(run.work.resolve("glide-logs"), "client.log")
+        assertEquals(
+            listOf("glide-logs"),
+            run.work
+                .list()
+                .orEmpty()
+                .toList(),
+            "something was left behind",
+        )
+    }
+
+    private fun refusesGlideLogs(scenario: String) {
+        val run = run(scenario)
+
+        run.assertRefused(listOf("zqname.log"))
+        assertTrue(run.warnsOf("A", run.stdout), run.describe())
+        assertEquals("", run.work.resolve("glide-logs").readText())
+    }
+
     private fun writesNothing(scenario: String) {
         val run = run(scenario)
 
@@ -446,6 +465,9 @@ class ValkeyClientLogTest {
     companion object {
         private const val RUN_SECONDS = 120L
 
+        /** Only spaces. */
+        private const val BLANK = "   "
+
         /** How long to wait for a line that must appear. */
         private const val LINE_SECONDS = 30L
 
@@ -470,15 +492,10 @@ class ValkeyClientLogTest {
                         val directory = base.resolve("elsewhere/logs")
                         fileScenario(base, "file=WARNING=client.log", directory, mapOf("GLIDE_LOG_DIR" to directory.path))
                     },
-                    "emptyDirectory" to { base ->
-                        val directory = base.resolve("work/glide-logs")
-                        fileScenario(base, "file=WARNING=client.log", directory, mapOf("GLIDE_LOG_DIR" to ""))
-                    },
-                    "emptyDirectoryUnwritable" to { base ->
-                        cannotBeADirectory(base.resolve("work/glide-logs"))
-                        val steps = listOf("refused=WARNING=zqname.log", "client=A", "await")
-                        child(base, steps, mapOf("GLIDE_LOG_DIR" to ""), listOf(onStdout("A")))
-                    },
+                    "emptyDirectory" to { base -> unsetDirectoryScenario(base, "") },
+                    "blankDirectory" to { base -> unsetDirectoryScenario(base, BLANK) },
+                    "emptyDirectoryUnwritable" to { base -> unsetDirectoryUnwritableScenario(base, "") },
+                    "blankDirectoryUnwritable" to { base -> unsetDirectoryUnwritableScenario(base, BLANK) },
                     "absolute" to { base ->
                         val directory = base.resolve("abs/nested")
                         fileScenario(base, "file=WARNING=${directory.path}/client.log", directory)
@@ -566,6 +583,21 @@ class ValkeyClientLogTest {
             directory: File = base.resolve("work/glide-logs"),
             environment: Map<String, String> = emptyMap(),
         ): Run = child(base, listOf(call, "client=A", "await"), environment, listOf(inFile("A", directory, "client.log")))
+
+        /** [value] is a `GLIDE_LOG_DIR` that GLIDE counts as not set. */
+        private fun unsetDirectoryScenario(
+            base: File,
+            value: String,
+        ): Run = fileScenario(base, "file=WARNING=client.log", environment = mapOf("GLIDE_LOG_DIR" to value))
+
+        private fun unsetDirectoryUnwritableScenario(
+            base: File,
+            value: String,
+        ): Run {
+            cannotBeADirectory(base.resolve("work/glide-logs"))
+            val steps = listOf("refused=WARNING=zqname.log", "client=A", "await")
+            return child(base, steps, mapOf("GLIDE_LOG_DIR" to value), listOf(onStdout("A")))
+        }
 
         private fun unwritableScenario(base: File): Run {
             cannotBeADirectory(base.resolve("work/glide-logs"))

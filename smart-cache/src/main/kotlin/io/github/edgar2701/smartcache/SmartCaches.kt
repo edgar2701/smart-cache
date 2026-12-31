@@ -260,7 +260,8 @@ public class SmartCaches internal constructor(
          *
          * The directory must stay writable: if the client cannot create a file, it can end the whole process. Use a
          * directory where only your application can write. This call creates the directory and checks once that a file
-         * can be created in it. With `OFF` the file is not used, and nothing is created or checked.
+         * can be created in it. With `OFF` the file is not used, and this call neither creates nor checks anything, but
+         * the client itself creates the directory of `GLIDE_LOG_DIR` if it does not exist.
          *
          * @throws IllegalArgumentException for any other level; if [fileName] is blank, ends in a separator or is not a
          *   valid path; or if a file cannot be created there.

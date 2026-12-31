@@ -10,7 +10,9 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The Docker helper itself: a server stops and starts again with the same data, on the same
@@ -112,6 +114,15 @@ class DockerHelperTest {
         val candidates = listOf(30_000, 40_000, 30_000, 20_000, 25_000, 26_000).iterator()
 
         assertEquals(listOf(30_000, 25_000, 26_000), ClusterValkey.freeClusterPorts(candidates::next))
+    }
+
+    @Test
+    fun `waiting with no time left still checks the condition once`() {
+        // Callers pass what is left of a bound, which can be zero or negative.
+        for (timeout in listOf(Duration.ZERO, (-1).seconds)) {
+            awaitCondition("a condition that holds", timeout) { true }
+            assertThrows<AssertionError> { awaitCondition("a condition that does not hold", timeout) { false } }
+        }
     }
 
     @Test
