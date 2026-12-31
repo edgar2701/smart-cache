@@ -28,6 +28,10 @@ Without `PING` or `INFO` (or, on a cluster, `CLUSTER SLOTS`), startup throws. Wi
 
 Start with `ValkeyConfig.host(...)`, or with `ValkeyConfig.fromUrl(...)` if you have a URL; each `with...` returns a new configuration. To authenticate as the ACL user, use `withCredentials(username, password)` or a URL that already has them (without credentials you are the `default` user, and these permissions do not apply to you), and `withCluster(true)` for a [Valkey Cluster](cluster.md). If the environment variable with the password is not set, say so yourself, as these examples do: passing the missing value on would end in an unclear `NullPointerException`.
 
+If your platform gives you a URL, use `ValkeyConfig.fromUrl(url)` instead of `ValkeyConfig.host(...)`: `rediss://user:password@host:6379`. `redis` and `valkey` connect without TLS; `rediss` and `valkeys`, with TLS. In the user and the password, percent-encode `@`, `/`, `?`, `#` and `%` (`p@ss` is `p%40ss`), and a `:` of the user. A database other than 0, a query or a fragment is rejected. The rest, a cluster included, is set with the `with...` functions.
+
+Both modes always use Valkey database 0.
+
 <!-- example: ClusterConfig.kt -->
 ```kotlin
 import io.github.edgar2701.smartcache.ValkeyConfig
@@ -55,3 +59,17 @@ public final class ClusterConfig {
     }
 }
 ```
+
+## TLS with a private CA or a client certificate
+
+**A private CA and a client certificate** are set in `ValkeyConfig`.
+
+`withTrustedCertificates(pem)` takes the CA certificates, in PEM format, that verify the server. They replace those of the system, so include every CA you need.
+
+`withClientCertificate(certificatePem, privateKeyPem)` takes the client certificate, in PEM format, and its private key, which must be unencrypted (PKCS#8, PKCS#1 or SEC1) and in PEM format. Keep the line breaks of the PEM: if they were lost, for example in an environment variable, it is rejected.
+
+The key is treated like the password: it is never logged, never in an exception, and not in `toString()`. Valkey asks for a client certificate by default (`tls-auth-clients yes`).
+
+`ValkeyConfig` keeps a copy of the PEM, so to renew a CA or a client certificate build a new `ValkeyConfig` with the new PEM, create a new `SmartCaches` with it and close the old one.
+
+`withTls(false)` is still not the way out, because it sends the password in clear text.
