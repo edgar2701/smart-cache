@@ -253,11 +253,11 @@ Only `ttl` is required. In `tiered`, choose `localTtl` too: it is how long an in
 |---|---|---|
 | `ttl` | required, finite | Lifetime in Valkey; in `local`, in memory |
 | `localTtl` | the smaller of `ttl` and 1 minute | `tiered` only. Lifetime in memory |
-| `outageTtl` | `localTtl` in `tiered`; unset in `remote` | Lifetime in memory of what is stored while Valkey is down, and of a key whose deletion (or `put`) Valkey refused, until it accepts the deletion. It does not extend what was already in memory before the outage: that expires with its `localTtl`. Not in `local` |
+| `outageTtl` | `localTtl` in `tiered`; unset in `remote` | Lifetime in memory of what is stored while Valkey is down, and of a key whose deletion (or `put`) Valkey refused, until it accepts the deletion. It does not extend what was already in memory before the outage, which in `tiered` normally expires with its `localTtl`. Not in `local` |
 | `maxEntries` | 10 000 | Entries in memory, per cache |
 | `loadTimeout` | 30 s | Maximum time of one call to the source. The default is a safety limit: set it according to how long your source takes. It does not cover Valkey, where the request timeout of `ValkeyConfig` (`withRequestTimeout`, 1 s) bounds each request, not the wait for its turn |
 
-`localTtl` and `outageTtl` cannot be greater than `ttl`: creating the cache throws `IllegalArgumentException`. Java sets the same ones with `CacheOptions.ttl(...).withLocalTtl(...)` and so on.
+`localTtl` and `outageTtl` cannot be greater than `ttl`: creating the cache throws `IllegalArgumentException`. Java sets the options with `CacheOptions.ttl(...).withLocalTtl(...)` and so on.
 
 A mode rejects the options it does not use: creating the cache throws `IllegalArgumentException`. Keep it in mind when the same options are meant to work in several modes.
 
