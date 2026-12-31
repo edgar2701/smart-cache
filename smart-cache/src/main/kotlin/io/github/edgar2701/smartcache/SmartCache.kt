@@ -37,20 +37,21 @@ public interface SmartCache<K : Any, V : Any> {
      * The change must be committed inside [block]. Inside a transaction that is still open, invalidate after the
      * commit with [invalidate].
      *
-     * In `remote` and `tiered` modes, throws [InvalidationFailedException] when [block] completed and Valkey refuses to
-     * delete a key (data or permissions; a Valkey that does not answer is not an error). The change is in the source of
-     * truth: do not run [block] again. Valkey may keep the old value until its `ttl`; the library tries to delete the
-     * key again in the background until Valkey accepts it or `ttl` passes, and meanwhile this instance does not read it
-     * from Valkey: it asks the source and, with `outageTtl` (in `tiered` it is `localTtl` by default), keeps what it
-     * loads in memory for that time. The keys are retried one at a time, in rounds that start 5 s after the previous
-     * one ends. At most 100 000 changed keys are tracked: beyond that, a key is not retried and this instance can read
-     * its old value from Valkey until `ttl`. The exception does not carry the result of [block]: keep it inside the
-     * block if you need it. Every key is tried even if one fails. If [block] failed, its error is thrown and a
-     * [SmartCacheException] of the refusal is added to it as suppressed.
+     * In `remote` and `tiered` modes, the result of [block] is returned even if Valkey refuses to delete a key (data or
+     * permissions; a Valkey that does not answer is not an error either). The change is in the source of truth: do not
+     * run [block] again. Valkey may keep the old value of that key until its `ttl`, and other instances can serve it
+     * for that long plus their `localTtl`. The library tries to delete it again in the background until Valkey accepts
+     * it or `ttl` passes, and meanwhile this instance does not read it from Valkey: it asks the source and, with
+     * `outageTtl` (in `tiered` it is `localTtl` by default), keeps what it loads in memory for that time. The keys are
+     * retried one at a time, in rounds that start 5 s after the previous one ends. At most 100 000 changed keys are
+     * tracked: beyond that, a key is not retried and this instance can read its old value from Valkey until `ttl`.
      *
-     * A `write` made inside [block], on another cache, throws [InvalidationFailedException] too, and that cuts [block]
-     * short. So catching it does not prove that [block] got to its end, and what [block] committed before that `write`
-     * stays committed.
+     * To hear of a refusal, pass a [SmartCacheListener] when you create the instance and use its
+     * [SmartCacheListener.onRefusedChanges]. The log also has a `WARNING`.
+     *
+     * Every key is tried even if one fails. An `Error` of the invalidation is still thrown, with the other failures as
+     * suppressed. If [block] failed, its error is thrown and a [SmartCacheException] of the refusal is added to it as
+     * suppressed.
      *
      * Cancelling the caller does not stop the invalidation: it happens, and `write` returns after it.
      */

@@ -2,9 +2,7 @@
 package io.github.edgar2701.smartcache.internal
 
 import io.github.edgar2701.smartcache.CacheOptionsBuilder
-import io.github.edgar2701.smartcache.LoadTimeoutException
 import io.github.edgar2701.smartcache.SmartCache
-import io.github.edgar2701.smartcache.SmartCacheException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -75,25 +73,6 @@ internal class ResolvedOptions(
     }
 }
 
-/**
- * Checks the text of a key before anything else runs: not empty, and no lone UTF-16 surrogate (a high one not followed
- * by a low one, or a low one not preceded by a high one). In UTF-8 a lone surrogate becomes `?`, so two different keys
- * would share one entry in Valkey. The messages are fixed text: they never hold the key.
- */
-internal fun requireValidKeyText(encoded: String) {
-    require(encoded.isNotEmpty()) { "A key cannot be converted to an empty text" }
-    var i = 0
-    while (i < encoded.length) {
-        val c = encoded[i]
-        if (Character.isHighSurrogate(c) && i + 1 < encoded.length && Character.isLowSurrogate(encoded[i + 1])) {
-            i += 2
-            continue
-        }
-        require(!Character.isSurrogate(c)) { "A key cannot contain an unpaired UTF-16 surrogate" }
-        i++
-    }
-}
-
 /** Resolves how a key becomes text (decision H). Throws [IllegalArgumentException] for a type without a default. */
 internal fun <K : Any> keyFunctionFor(
     keyType: KType,
@@ -125,18 +104,7 @@ internal class DefaultSmartCache<K : Any, V : Any>(
     ManagedCache {
     private val marks = Marks()
     private val local = LocalCache(options.maxEntries, runtime.ticker, runtime.executor)
-    private val flights =
-        SingleFlight(
-            scope,
-            loadTimeout = options.loadTimeout,
-            timerDispatcher = runtime.timerDispatcher,
-            timeoutError = { LoadTimeoutException("The load did not finish within loadTimeout") },
-            closedError = ::closedException,
-            sourceCancelledError = { cancellation ->
-                SmartCacheException("The source of truth threw a CancellationException while the load was active", cancellation)
-            },
-            afterJoin = runtime.checkpoints.afterJoin,
-        )
+    private val flights = singleFlight(scope, options, runtime)
     private val checkpoints = runtime.checkpoints
 
     override suspend fun get(key: K): V? {
@@ -151,21 +119,7 @@ internal class DefaultSmartCache<K : Any, V : Any>(
         key: K,
         vararg otherKeys: K,
         block: suspend () -> R,
-    ): R {
-        val encoded = ArrayList<String>(1 + otherKeys.size)
-        encoded += encode(key)
-        otherKeys.mapTo(encoded) { encode(it) }
-        val result =
-            try {
-                block()
-            } catch (failure: Throwable) {
-                // The write may have been applied even if it failed or was cancelled: invalidate anyway.
-                invalidateAll(encoded)?.let { if (it !== failure) failure.addSuppressed(it) }
-                throw failure
-            }
-        invalidateAll(encoded)?.let { throw it }
-        return result
-    }
+    ): R = writeThenInvalidate(key, otherKeys, ::encode, block, ::invalidateAll)
 
     override suspend fun invalidate(key: K) {
         val encoded = encode(key)
@@ -211,25 +165,20 @@ internal class DefaultSmartCache<K : Any, V : Any>(
         }
     }
 
-    /** Invalidates every key even if `NonCancellable` code fails; returns the first failure, with the rest suppressed. */
-    private suspend fun invalidateAll(encoded: List<String>): Throwable? =
+    /** Invalidates every key even if `NonCancellable` code fails; returns the failures, in key order. */
+    private suspend fun invalidateAll(encoded: List<String>): List<Throwable> =
         // Caller's dispatcher kept: invalidation completes and `write` returns its result; a new dispatcher would not.
         withContext(NonCancellable) {
-            var failure: Throwable? = null
+            val failures = mutableListOf<Throwable>()
             for (key in encoded) {
                 try {
                     checkpoints.beforeInvalidate(key)
                     drop(key)
                 } catch (error: Throwable) {
-                    val first = failure
-                    if (first == null) {
-                        failure = error
-                    } else if (first !== error) {
-                        first.addSuppressed(error)
-                    }
+                    failures += error
                 }
             }
-            failure
+            failures
         }
 
     private suspend fun load(
@@ -265,14 +214,5 @@ internal class DefaultSmartCache<K : Any, V : Any>(
         checkpoints.afterStore(encoded)
     }
 
-    private fun encode(key: K): String {
-        if (closed.get()) throw closedException()
-        val encoded = keyFunction(key)
-        requireValidKeyText(encoded)
-        return encoded
-    }
-
-    private companion object {
-        fun closedException() = IllegalStateException("SmartCaches is closed")
-    }
+    private fun encode(key: K): String = encodeKey(key, keyFunction, closed)
 }

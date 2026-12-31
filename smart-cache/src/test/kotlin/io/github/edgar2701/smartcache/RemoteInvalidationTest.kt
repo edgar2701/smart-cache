@@ -427,16 +427,17 @@ class RemoteInvalidationTest {
         }
 
     @Test
-    fun `write throws SmartCacheException when the block succeeds and the invalidation fails`() =
+    fun `write returns its result when the block succeeds and the invalidation is refused`() =
         runTest {
             val l2 = InMemoryL2Store()
             l2.failAll(L2Op.DELETE, secretFailure)
-            val caches = remoteCaches(l2)
+            val logger = CapturingLogger()
+            val caches = remoteCaches(l2, logger = logger)
             val users = caches.cache<Long, UserDto>("users", source = CountingSource()::invoke) { ttl = 10.minutes }
 
-            val error = assertThrowsSuspend<SmartCacheException> { users.write(1) { "saved" } }
+            assertEquals("saved", users.write(1) { "saved" })
 
-            assertNoSecrets(error)
+            assertFalse("SECRET" in logger.text(), logger.text())
             caches.close()
         }
 
@@ -466,7 +467,7 @@ class RemoteInvalidationTest {
             val caches = remoteCaches(l2)
             val users = caches.cache<Long, UserDto>("users", source = CountingSource()::invoke) { ttl = 10.minutes }
 
-            assertThrowsSuspend<SmartCacheException> { users.write(1, 2) { "saved" } }
+            assertEquals("saved", users.write(1, 2) { "saved" })
 
             assertEquals(listOf("DEL app:users:1", "DEL app:users:2"), l2.events.filter { it.startsWith("DEL") })
             caches.close()

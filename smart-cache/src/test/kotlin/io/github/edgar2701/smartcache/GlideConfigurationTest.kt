@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache
 
+import glide.api.models.configuration.BaseClientConfiguration
 import glide.api.models.configuration.GlideClientConfiguration
 import glide.api.models.configuration.GlideClusterClientConfiguration
+import glide.api.models.configuration.TlsAdvancedConfiguration
 import io.github.edgar2701.smartcache.internal.GlideL2Store
 import io.github.edgar2701.smartcache.internal.RequestLimiter
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Duration
@@ -89,5 +93,74 @@ class GlideConfigurationTest {
         assertEquals(2_001, standaloneConnectionTimeout(Duration.ofMillis(1_001)))
         assertEquals(6_000, standaloneConnectionTimeout(Duration.ofSeconds(5)))
         assertEquals(Int.MAX_VALUE, standaloneConnectionTimeout(Duration.ofSeconds(Long.MAX_VALUE)))
+    }
+
+    private fun tlsOf(configuration: BaseClientConfiguration): TlsAdvancedConfiguration? =
+        when (configuration) {
+            is GlideClusterClientConfiguration -> configuration.advancedConfiguration?.tlsAdvancedConfiguration
+            else -> (configuration as GlideClientConfiguration).advancedConfiguration?.tlsAdvancedConfiguration
+        }
+
+    private fun bothTopologies(config: ValkeyConfig): List<BaseClientConfiguration> =
+        listOf(false, true).map { GlideL2Store.configurationOf(config.withCluster(it)) }
+
+    @Test
+    fun `trusted certificates reach GLIDE, standalone and cluster, with the verification on`() {
+        for (configuration in bothTopologies(ValkeyConfig.host("h").withTrustedCertificates(TlsPems.CA))) {
+            val tls = tlsOf(configuration)
+
+            assertTrue(configuration.isUseTLS)
+            assertArrayEquals(TlsPems.CA, tls?.rootCertificates, "$configuration")
+            assertNull(tls?.clientCertificate)
+            assertNull(tls?.clientKey)
+            assertFalse(tls!!.isUseInsecureTLS)
+        }
+    }
+
+    @Test
+    fun `a client certificate and its key reach GLIDE, standalone and cluster, without own trusted certificates`() {
+        val config = ValkeyConfig.host("h").withClientCertificate(TlsPems.CLIENT, TlsPems.PKCS8_KEY)
+
+        for (configuration in bothTopologies(config)) {
+            val tls = tlsOf(configuration)
+
+            assertArrayEquals(TlsPems.CLIENT, tls?.clientCertificate, "$configuration")
+            assertArrayEquals(TlsPems.PKCS8_KEY, tls?.clientKey)
+            assertNull(tls?.rootCertificates)
+            assertFalse(tls!!.isUseInsecureTLS)
+        }
+    }
+
+    @Test
+    fun `trusted certificates and a client certificate reach GLIDE together and standalone keeps its connection timeout`() {
+        val config =
+            ValkeyConfig
+                .host("h")
+                .withRequestTimeout(Duration.ofSeconds(5))
+                .withTrustedCertificates(TlsPems.CA)
+                .withClientCertificate(TlsPems.CLIENT, TlsPems.PKCS8_KEY)
+
+        for (configuration in bothTopologies(config)) {
+            val tls = tlsOf(configuration)
+
+            assertArrayEquals(TlsPems.CA, tls?.rootCertificates, "$configuration")
+            assertArrayEquals(TlsPems.CLIENT, tls?.clientCertificate)
+            assertArrayEquals(TlsPems.PKCS8_KEY, tls?.clientKey)
+            assertFalse(tls!!.isUseInsecureTLS)
+        }
+        val standalone = GlideL2Store.configurationOf(config) as GlideClientConfiguration
+        assertEquals(6_000, standalone.advancedConfiguration.connectionTimeout)
+    }
+
+    @Test
+    fun `without certificates GLIDE gets none and the verification stays on`() {
+        for (configuration in bothTopologies(ValkeyConfig.host("h"))) {
+            val tls = tlsOf(configuration)
+
+            assertNull(tls?.rootCertificates, "$configuration")
+            assertNull(tls?.clientCertificate)
+            assertNull(tls?.clientKey)
+            assertFalse(tls?.isUseInsecureTLS ?: false)
+        }
     }
 }

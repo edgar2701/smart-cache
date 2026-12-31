@@ -6,6 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
+The API only adds, but behaviour changes: above all, `write` no longer throws when Valkey refuses to delete a key. Before you update, read the first entry, and *Fixed* for an exception of `invalidate` and `put`.
+
+### Changed
+
+- **`write` and `writeAll` return the result of the block even if Valkey refuses to delete a key.** Before, they threw `InvalidationFailedException`, although the source was already written, and a `write` inside the block of another cut it short. If you catch that exception, delete that `catch` and register a `SmartCacheListener`: `onRefusedChanges` tells you of the refusal. `invalidate` and `put` still throw `SmartCacheException`, and an `Error` is still thrown.
+- New log line, also without a listener: at most once per minute and cache, a `WARNING` with how many changed keys Valkey refused and how many changes are not tracked. It contains the name of the cache and no keys.
+- New log line: a `WARNING` when Valkey refuses a change made after `close()` (the block of a `write` that was still running). Of this line and that of a change not sent after `close()`, only one is written, once, and only if `close()` did not already warn. It contains no keys.
+- The startup warning, when Valkey does not answer, now also names the certificates.
+- `ValkeyConfig.toString()` ends with whether the certificates are set (`trustedCertificates` and `clientCertificate`), never with their content.
+
+### Deprecated
+
+- `InvalidationFailedException`: it is no longer thrown, and it will be removed in 1.0. Use `SmartCacheListener`.
+
+### Added
+
+- An optional listener, `SmartCacheListener`, that you pass to `SmartCaches.remote` or `SmartCaches.tiered`: it tells your application when an outage of Valkey starts and ends, and when Valkey refuses to delete or replace changed keys (`onRefusedChanges`): how many, how many were deleted later, and how many nobody will send any more. The refused changes are at most one event per second and cache. It runs on a daemon thread of its own, `smart-cache-events`, so a listener that is slow or fails does not affect the cache. With a listener, `close()` can take up to 1 s more.
+- A comparison of `remote` and `tiered` with Valkey used directly, that anyone can repeat, in `docs/performance.md`.
+- `ValkeyConfig.fromUrl`: the configuration from a URL with the scheme `redis`, `rediss`, `valkey` or `valkeys`, with percent-encoded credentials. What it does not accept is rejected, with a message that never holds a part of the URL.
+- `SmartCaches.setValkeyClientLog`: the level of the native log of the Valkey client, and optionally a file for it. You no longer have to declare `valkey-glide` to change it; if you did it only for that, you can remove it.
+- `ValkeyConfig.withTrustedCertificates` and `ValkeyConfig.withClientCertificate`: TLS with a private CA, and with a client certificate, both in PEM format. The CA you give replaces those of the system. The private key must be unencrypted, and it is never logged or shown by `toString()`. The form of the PEM is checked when you set it (its markers, and only Base64 inside), but not whether it holds a valid certificate or key.
+
+### Fixed
+
+- A `write`, `invalidate` or `put` whose order to Valkey failed in an unexpected way (not a refusal nor a lack of answer) left the old value in Valkey, and the same instance went on reading it until `ttl`. Its key is now treated as a refused one: it is not read from Valkey, and its deletion is tried again.
+- If such an order was cancelled by something other than the caller, `invalidate` and `put` threw a bare `CancellationException`. They now throw `SmartCacheException`.
+
 ## [0.1.1] - 2026-12-28
 
 Fixes only: the public API does not change. If you use `remote` or `tiered`, update: 0.1.0 can serve an old value for longer than it should after a failover, a refused change or a load that coincides with a change.

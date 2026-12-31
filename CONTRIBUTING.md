@@ -52,7 +52,7 @@ If a commit lacks `Signed-off-by`:
 
 ### Status of the DCO check
 
-The `DCO` check, run by the DCO2 app, is a required status check on `main`: a pull request to `main` cannot be merged until it passes. On pull requests to `develop` the check also runs, and maintainers wait for it before merging (see [MAINTAINERS.md](MAINTAINERS.md)). It accepts commits authored and signed off with a GitHub no-reply address.
+The `DCO` check, run by the DCO2 app, is a required status check on `main` and on `develop`: a pull request to either of them cannot be merged until it passes. It accepts commits authored and signed off with a GitHub no-reply address.
 
 ## Workflow
 
