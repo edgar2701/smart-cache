@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.2.0] - 2026-12-31
 
-The API only adds, but one behaviour changes: `write` no longer throws when Valkey refuses to delete a key. Read the first entry before you update.
+The API only adds, but behaviour changes: above all, `write` no longer throws when Valkey refuses to delete a key. Before you update, read the first entry, and *Fixed* for an exception of `invalidate` and `put`.
 
 ### Changed
 

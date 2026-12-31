@@ -64,7 +64,7 @@ public class ValkeyConfig private constructor(
      * need. The array is copied, so you can clear yours. It needs TLS: with TLS off it is rejected, and so is turning
      * TLS off afterwards. To renew a certificate, build a new `ValkeyConfig` with the new PEM, create a new
      * `SmartCaches` with it, check that it connected, move to caches created from it, and close the old one when no
-     * `write` is running on it.
+     * `write` is running on it and no changed key is waiting to be deleted from Valkey.
      *
      * @throws IllegalArgumentException if [pem] holds no well-formed PEM certificate, or TLS is off.
      */
@@ -82,7 +82,7 @@ public class ValkeyConfig private constructor(
      * password: it is never logged, never part of an exception and never part of [toString]. It needs TLS: with TLS off
      * it is rejected, and so is turning TLS off afterwards. To renew a certificate, build a new `ValkeyConfig` with the
      * new PEM, create a new `SmartCaches` with it, check that it connected, move to caches created from it, and close
-     * the old one when no `write` is running on it.
+     * the old one when no `write` is running on it and no changed key is waiting to be deleted from Valkey.
      *
      * @throws IllegalArgumentException if [certificatePem] holds no well-formed PEM certificate, [privateKeyPem] holds
      *   no well-formed PEM of an unencrypted private key, or TLS is off.

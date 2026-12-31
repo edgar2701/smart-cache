@@ -79,7 +79,7 @@ internal object Parameters {
             HEALTHY,
         )} healthy; "going down", while Valkey is paused (`docker pause`) or stopped (`docker stop`); ${text(
             DOWN,
-        )} "down", after that command returns; "returning", while the command that brings it back runs (`docker unpause`, or a start with its data); and ${text(
+        )} "down", after that command returns and, in `stopped`, the ports of the server refuse connections; "returning", while the command that brings it back runs (`docker unpause`, or a start with its data); and ${text(
             BACK,
         )} "back". The results have two cases, "down" and "back", with the same columns, each for the phase of its name. The reads of "going down" and "returning" are in neither case, because Valkey may still, or already, answer during them. In the case "down", "errors" also counts those of "going down" and of operations that started healthy, and "slowest operation" covers "going down" and "down". In the case "back", "errors" and "slowest operation" cover "returning" and "back". Calls to the source are counted when they are made, the rest by the phase in which the operation started. "last old read started after" counts from the start of the phase of the case; "still at the end" means that it started in the last second of that phase. No column counts the changes of the outage; their errors and times do count in the "errors" and "slowest operation" columns.
         - A reader or a writer waits for its answer, and then its pause, before its next operation, so a slow subject does fewer reads: compare the calls to the source per read, not only the calls.
