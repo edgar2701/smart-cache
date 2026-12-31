@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
  * Steps: `level=L`, `file=L=name` and `javaFile=L=name` call the functions of the library; `refused=L=name` calls one that
  * must fail and reports how; `accepted` and `rejected` report the level of GLIDE after each call; `client=port` creates a
  * `remote` instance for a port where nothing listens; `await` waits for a line on standard input; `settle` gives the
- * client time to write a line that must not appear.
+ * client time to write a line that must not appear; `seenDirectory` reports the characters of `GLIDE_LOG_DIR`.
  */
 internal object ClientLogProbe {
     @JvmStatic
@@ -56,6 +56,11 @@ internal object ClientLogProbe {
 
                 "rejected" -> {
                     rejected()
+                }
+
+                "seenDirectory" -> {
+                    val codes = System.getenv("GLIDE_LOG_DIR").orEmpty().map { it.code }
+                    System.err.println("PROBE-DIRECTORY\t${codes.joinToString(",")}")
                 }
 
                 "client" -> {
@@ -238,6 +243,27 @@ class ValkeyClientLogTest {
     @Test
     fun `with a GLIDE_LOG_DIR with only spaces, a glide-logs that cannot be a directory throws`() =
         refusesGlideLogs("blankDirectoryUnwritable")
+
+    /** Kotlin counts U+001C to U+001F as blank and GLIDE does not: it uses them as the name of a directory. */
+    @Test
+    fun `a GLIDE_LOG_DIR with only U+001C is a directory, and glide-logs is not needed`() {
+        val run = run("separatorDirectory")
+
+        assertEquals("", run.stdout.trim(), run.describe())
+        run.assertLogFile(run.work.resolve(SEPARATOR), "client.log")
+        assertEquals("", run.work.resolve("glide-logs").readText())
+    }
+
+    /** GLIDE counts U+0085 as blank and Kotlin does not. */
+    @Test
+    fun `with a GLIDE_LOG_DIR with only U+0085, a glide-logs that cannot be a directory throws`() {
+        val run = run("nextLineDirectoryUnwritable")
+
+        assertTrue("PROBE-DIRECTORY\t133\n" in run.stderr, "the child did not get U+0085: ${run.describe()}")
+        run.assertRefused(listOf("zqname.log"))
+        assertTrue(run.warnsOf("A", run.stdout), run.describe())
+        assertEquals("", run.work.resolve("glide-logs").readText())
+    }
 
     @Test
     fun `an absolute name is used as it is and its directory is created`() {
@@ -468,6 +494,16 @@ class ValkeyClientLogTest {
         /** Only spaces. */
         private const val BLANK = "   "
 
+        /** U+001C, a control character. */
+        private const val SEPARATOR = "\u001c"
+
+        /**
+         * A shell that sets `GLIDE_LOG_DIR` to the UTF-8 bytes of U+0085 and runs the child in a UTF-8 locale, so that
+         * the value does not depend on the locale of this JVM.
+         */
+        private val WITH_NEXT_LINE_DIRECTORY =
+            listOf("sh", "-c", """GLIDE_LOG_DIR="$(printf '\302\205')" LC_ALL=C.UTF-8 exec "$0" "$@" """.trim())
+
         /** How long to wait for a line that must appear. */
         private const val LINE_SECONDS = 30L
 
@@ -496,6 +532,16 @@ class ValkeyClientLogTest {
                     "blankDirectory" to { base -> unsetDirectoryScenario(base, BLANK) },
                     "emptyDirectoryUnwritable" to { base -> unsetDirectoryUnwritableScenario(base, "") },
                     "blankDirectoryUnwritable" to { base -> unsetDirectoryUnwritableScenario(base, BLANK) },
+                    "separatorDirectory" to { base ->
+                        cannotBeADirectory(base.resolve("work/glide-logs"))
+                        val directory = base.resolve("work").resolve(SEPARATOR)
+                        fileScenario(base, "file=WARNING=client.log", directory, mapOf("GLIDE_LOG_DIR" to SEPARATOR))
+                    },
+                    "nextLineDirectoryUnwritable" to { base ->
+                        cannotBeADirectory(base.resolve("work/glide-logs"))
+                        val steps = listOf("seenDirectory", "refused=WARNING=zqname.log", "client=A", "await")
+                        child(base, steps, awaits = listOf(onStdout("A")), launcher = WITH_NEXT_LINE_DIRECTORY)
+                    },
                     "absolute" to { base ->
                         val directory = base.resolve("abs/nested")
                         fileScenario(base, "file=WARNING=${directory.path}/client.log", directory)
@@ -646,6 +692,7 @@ class ValkeyClientLogTest {
             steps: List<String>,
             environment: Map<String, String> = emptyMap(),
             awaits: List<(Map<String, Int>, File) -> Boolean> = emptyList(),
+            launcher: List<String> = emptyList(),
         ): Run {
             val ports = closedPorts()
             val stdout = base.resolve("stdout")
@@ -656,12 +703,13 @@ class ValkeyClientLogTest {
                 }
             val builder =
                 ProcessBuilder(
-                    listOf(
-                        File(System.getProperty("java.home"), "bin/java").path,
-                        "-cp",
-                        System.getProperty("java.class.path"),
-                        ClientLogProbe::class.java.name,
-                    ) + arguments,
+                    launcher +
+                        listOf(
+                            File(System.getProperty("java.home"), "bin/java").path,
+                            "-cp",
+                            System.getProperty("java.class.path"),
+                            ClientLogProbe::class.java.name,
+                        ) + arguments,
                 ).directory(base.resolve("work"))
                     .redirectOutput(stdout)
                     .redirectError(stderr)
