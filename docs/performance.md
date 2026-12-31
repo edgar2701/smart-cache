@@ -120,7 +120,7 @@ Each cell: median (lowest–highest) of 3 runs.
 
 The same comparison was run with 0.1.1 on 2026-12-29, on the same machine; its tables are in the [history of this page](https://github.com/edgar2701/smart-cache/blob/af4b86e/docs/performance.md).
 
-- No change in speed that can be attributed to the version. The code by hand, which is the same, varies between the two runs about as much as the library: its reads in `two-instances` went from 52,333 to 57,104, and those of `remote` from 51,859 to 56,755. In the tables of reads and changes per second, the largest difference is in `remote` with 64 callers that change a single key, from 1,679 to 1,848, and there the ranges overlap.
+- No change in speed that can be attributed to the version. The code by hand, which is the same, varies between the two runs about as much as the library: its reads in `two-instances` went from 52,333 to 57,104, and those of `remote` from 51,859 to 56,755. In the tables of reads and changes per second, the largest difference in proportion is in `remote` with 64 callers that change a single key, from 1,679 to 1,848, and there the ranges overlap.
 - In `stopped`, `remote` returned old values after the outage in two of the three runs, and in one of three with 0.1.1. It depends on which instance recovers first, so three runs do not say that it is more frequent now.
 - The "down" figures of `stopped` start a little later than those of 0.1.1, because the comparison now also waits until the ports of the stopped server refuse connections.
 - The comparison registers no listener, so it does not measure what one costs.
