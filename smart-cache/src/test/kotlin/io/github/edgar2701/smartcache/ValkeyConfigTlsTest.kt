@@ -45,6 +45,8 @@ class ValkeyConfigTlsTest {
             val certificate = "${begin("CERTIFICATE")}\n$MARK\n${end("CERTIFICATE")}"
             val key = "${begin(PRIVATE_KEY)}\n$MARK\n${end(PRIVATE_KEY)}"
             val literal = "\\n"
+
+            fun other(name: String) = "${begin(name)}\n$MARK\n${end(name)}\n"
             return mapOf(
                 "line breaks turned into spaces" to good.replace('\n', ' '),
                 "line breaks turned into a literal backslash and n" to good.replace("\n", literal),
@@ -73,6 +75,11 @@ class ValkeyConfigTlsTest {
                 "URL-safe base64 in the body" to "$begin\n${MARK}_-\n$end\n",
                 "a byte that is not ASCII in the body" to "$begin\n$MARK\u00e9\n$end\n",
                 "a NUL in the body" to "$begin\n$MARK\u0000\n$end\n",
+                "a tab after BEGIN" to good + "$begin\t\n$MARK\n$end\n",
+                "a form feed after BEGIN" to good + "$begin\u000C\n$MARK\n$end\n",
+                "a tab after END" to good + "$begin\n$MARK\n$end\t\n",
+                "a label in lower case" to good + other(MARK),
+                "a label of 65 characters" to good + other("A".repeat(65)),
             ).mapValues { it.value.toByteArray(Charsets.ISO_8859_1) }
         }
 
@@ -87,11 +94,14 @@ class ValkeyConfigTlsTest {
                 "CRLF" to good.replace("\n", "\r\n"),
                 "CR" to good.replace("\n", "\r"),
                 "blank lines" to "\n\n$begin\n\n$MARK\n \t\n$end\n\n",
-                "trailing white space" to "$begin \t\n$MARK  \n$end\t \n",
+                "trailing white space" to "$begin  \n$MARK \t\u000C\n$end  \n",
                 "no final line break" to good.trimEnd(),
                 "a body in a single line" to "$begin\n${MARK.repeat(20)}\n$end\n",
                 "text outside the blocks" to "Bag Attributes\n    localKeyID: 01 00\nsubject=/CN=x\n${good}the end - really\n",
                 "a block of parameters before" to parameters + good,
+                "a label with digits before" to "${begin("X509 CRL")}\n$MARK\n${end("X509 CRL")}\n" + good,
+                "a label of 64 characters before" to
+                    "${begin("A".repeat(64))}\n$MARK\n${end("A".repeat(64))}\n" + good,
                 "two blocks" to good + good,
             ).mapValues { it.value.toByteArray(Charsets.US_ASCII) }
         }

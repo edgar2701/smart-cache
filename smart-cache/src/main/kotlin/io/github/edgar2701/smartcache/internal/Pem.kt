@@ -3,7 +3,7 @@ package io.github.edgar2701.smartcache.internal
 
 private const val DASHES = "-----"
 private const val WHITE_SPACE = " \t\u000C"
-private val MARKER = Regex("$DASHES(BEGIN|END) ([^-]+)$DASHES")
+private val MARKER = Regex("$DASHES(BEGIN|END) ([A-Z0-9 ]{1,64})$DASHES")
 private val BASE64 = (('A'..'Z') + ('a'..'z') + ('0'..'9') + '+' + '/' + '=').toSet()
 
 /**
@@ -15,7 +15,7 @@ internal fun pemLabelsOf(pem: ByteArray): List<String>? {
     var open: String? = null
     for (line in pem.toString(Charsets.ISO_8859_1).lineSequence()) {
         if (DASHES in line) {
-            val (kind, label) = MARKER.matchEntire(line.trimEnd { it in WHITE_SPACE })?.destructured ?: return null
+            val (kind, label) = MARKER.matchEntire(line.trimEnd(' '))?.destructured ?: return null
             if (kind == "BEGIN") {
                 if (open != null) return null
                 open = label
