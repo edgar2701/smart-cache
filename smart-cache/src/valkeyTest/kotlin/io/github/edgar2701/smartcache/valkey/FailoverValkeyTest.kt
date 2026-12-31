@@ -285,13 +285,36 @@ class FailoverValkeyTest {
         truth: Truth,
         keys: List<String>,
     ) {
-        val old =
-            keys.mapNotNull { key ->
-                val stored = stored("$start:$key")
-                if (stored.isEmpty() || truth.value(key) in stored) null else "$key holds '$stored'"
-            }
-        assertEquals(emptyList<String>(), old, message)
+        assertEquals(emptyList<String>(), old(start, truth, keys), message)
     }
+
+    /** As [assertNothingOld], but waits up to 30 s for the old values to be gone. */
+    private fun ClusterValkey.awaitNothingOld(
+        message: String,
+        start: String,
+        truth: Truth,
+        keys: List<String>,
+    ) {
+        var last = emptyList<String>()
+        try {
+            awaitCondition(message, 30.seconds) {
+                last = old(start, truth, keys)
+                last.isEmpty()
+            }
+        } catch (failure: AssertionError) {
+            throw AssertionError("${failure.message}; still old: $last", failure)
+        }
+    }
+
+    private fun ClusterValkey.old(
+        start: String,
+        truth: Truth,
+        keys: List<String>,
+    ): List<String> =
+        keys.mapNotNull { key ->
+            val stored = stored("$start:$key")
+            if (stored.isEmpty() || truth.value(key) in stored) null else "$key holds '$stored'"
+        }
 
     /** The primary to take down: the configured node, or the first of the others. */
     private fun ClusterValkey.victim(configured: Boolean): Int {
@@ -504,7 +527,9 @@ class FailoverValkeyTest {
                         assertEquals("master", cluster.replicationInfo(replica)["role"], "$name: the failover happened")
                         assertEquals("slave", cluster.replicationInfo(old)["role"], "$name: the failover happened")
                         // An ordered failover loses nothing: what was changed is not in Valkey with its old value.
-                        cluster.assertNothingOld("$name: $eventsA", "$prefix:changed", truth, changed)
+                        // A refused key is deleted by a retry (every 5 s). Far below the ttl of 10 minutes,
+                        // so it is not expiry that makes this pass.
+                        cluster.awaitNothingOld("$name: $eventsA", "$prefix:changed", truth, changed)
                         assertEquals(emptyList<String>(), stale(changedA, truth, changed), "$name: $eventsA")
                         awaitCurrent("$name: b reads the changes", mode.memory + 5.seconds, changedB, truth, changed)
                         // Keys that were read while they changed: the window of §3.3, at most ttl (+ localTtl).
@@ -610,7 +635,9 @@ class FailoverValkeyTest {
                             // With the source changed and the key gone from Valkey, only the memory of b has the old value.
                             truth.change(key)
                             cluster.cliOnNode(cluster.liveNodes().first(), "-c", "DEL", "$prefix:texts:$key")
-                            assertEquals(before, runBlocking { onB.get(key) }, "$how: $key is in the memory of b")
+                            // Not an assertion: the poll below would not catch it, and it has to try another key.
+                            // The direct callers assert the result, so they still fail here.
+                            if (runBlocking { onB.get(key) } != before) return false
                             runBlocking { onA.change(truth, key, way) }
                             return runCatching {
                                 awaitCondition("$how: the notice of $key reaches b", limit) {

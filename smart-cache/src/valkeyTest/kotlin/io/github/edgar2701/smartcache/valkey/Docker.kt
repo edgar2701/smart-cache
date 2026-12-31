@@ -249,7 +249,10 @@ internal object Docker {
     }
 }
 
-/** Waits for [condition] with bounded polls; fails with [message] if it does not hold within [timeout]. Never a fixed pause. */
+/**
+ * Waits for [condition] with bounded polls; fails with [message] if it does not hold within [timeout]. Never a fixed
+ * pause. The condition is checked at least once, also with a [timeout] of zero or less.
+ */
 internal fun awaitCondition(
     message: String,
     timeout: Duration = 30.seconds,
@@ -257,7 +260,7 @@ internal fun awaitCondition(
 ) {
     val deadline = System.nanoTime() + timeout.inWholeNanoseconds
     var lastError: Throwable? = null
-    while (System.nanoTime() < deadline) {
+    do {
         try {
             if (condition()) return
             lastError = null
@@ -265,7 +268,7 @@ internal fun awaitCondition(
             lastError = failure
         }
         Thread.sleep(25)
-    }
+    } while (System.nanoTime() < deadline)
     throw AssertionError(
         "Timed out after $timeout waiting for: $message" + (
             lastError?.let {
