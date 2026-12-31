@@ -47,11 +47,11 @@ public interface SmartCacheAsync<K : Any, V : Any> {
      * future is cancelled, the key is invalidated when the stage completes.
      * The change must be committed inside the stage.
      *
-     * In `remote` and `tiered` modes the future fails with [InvalidationFailedException] when the stage completed and
-     * Valkey refuses to delete a key (data or permissions; a Valkey that does not answer is not an error). The change is
-     * in the source of truth: do not run it again. The exception does not carry the result of the stage: keep it inside
-     * the block if you need it. If the stage failed, the future fails with that error and a [SmartCacheException] of the
-     * refusal is added to it as suppressed.
+     * In `remote` and `tiered` modes, the future completes with the result of the stage even if Valkey refuses to delete
+     * a key: do not run the change again. Valkey may keep the old value for a while, and
+     * [SmartCacheListener.onRefusedChanges] and a `WARNING` in the log tell of it, as [SmartCache.write] explains. An
+     * `Error` of the invalidation still fails the future. If the stage failed, the future fails with that error and a
+     * [SmartCacheException] of the refusal is added to it as suppressed.
      */
     public fun <R> write(
         key: K,

@@ -82,7 +82,7 @@ class AbandonedWriteRefusedTest {
         runTest { cancelledFuture(2) { cache, block -> cache.writeAll(listOf(KEY, OTHER_KEY), block) } }
 
     @Test
-    fun `a waited future of write or writeAll gets the failure and nothing is logged`() =
+    fun `a waited future of write or writeAll gets the result and nothing is logged`() =
         runTest {
             withCache { _, cache ->
                 val block = Supplier { CompletableFuture.completedFuture("saved") }
@@ -90,7 +90,7 @@ class AbandonedWriteRefusedTest {
                 val two = cache.writeAll(listOf(KEY, OTHER_KEY), block)
                 runCurrent()
 
-                assertTrue(one.isCompletedExceptionally && two.isCompletedExceptionally)
+                assertEquals(listOf("saved", "saved"), listOf(one.getNow(null), two.getNow(null)))
                 assertWarnings(0, refused = true)
             }
         }
@@ -190,15 +190,15 @@ class AbandonedWriteRefusedTest {
         }
 
     @Test
-    fun `a waiting coroutine gets the failure and nothing is logged, also when its block failed`() =
+    fun `a waiting coroutine logs nothing, gets the result, and the error of its block if it failed`() =
         runTest {
             remoteCaches(store, logger = logger).use { caches ->
                 val cache = kotlinCache(caches)
 
-                val refused = runCatching { cache.write(KEY, OTHER_KEY) { } }.exceptionOrNull()
+                val result = cache.write(KEY, OTHER_KEY) { "saved" }
                 val failed = runCatching { cache.write(KEY) { error("block") } }.exceptionOrNull()
 
-                assertTrue(refused is SmartCacheException, "$refused")
+                assertEquals("saved", result)
                 assertEquals(1, failed?.suppressed?.size)
                 assertWarnings(0, refused = true)
             }

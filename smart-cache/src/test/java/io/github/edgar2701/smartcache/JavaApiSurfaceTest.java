@@ -44,15 +44,32 @@ final class JavaApiSurfaceTest {
         visible.sort(null);
         assertEquals(
                 List.of(
+                        "fromUrl",
                         "host",
                         "toString",
+                        "withClientCertificate",
                         "withCluster",
                         "withCredentials",
                         "withPassword",
                         "withPort",
                         "withRequestTimeout",
-                        "withTls"),
+                        "withTls",
+                        "withTrustedCertificates"),
                 visible);
+    }
+
+    @Test
+    void theUrlFactoryAndTheClientLogAreStatic() throws Exception {
+        Method fromUrl = ValkeyConfig.class.getMethod("fromUrl", String.class);
+        assertTrue(Modifier.isStatic(fromUrl.getModifiers()), fromUrl.toString());
+        assertEquals(ValkeyConfig.class, fromUrl.getReturnType());
+
+        for (Class<?>[] parameters : List.of(
+                new Class<?>[] {System.Logger.Level.class}, new Class<?>[] {System.Logger.Level.class, String.class})) {
+            Method log = SmartCaches.class.getMethod("setValkeyClientLog", parameters);
+            assertTrue(Modifier.isStatic(log.getModifiers()), log.toString());
+            assertEquals(void.class, log.getReturnType());
+        }
     }
 
     @Test
@@ -62,5 +79,46 @@ final class JavaApiSurfaceTest {
                 assertTrue(method.isSynthetic(), "createCache exposes KType and Kotlin function types");
             }
         }
+    }
+
+    @Test
+    void theFactoriesAreStaticWithAndWithoutAListener() throws Exception {
+        for (String name : List.of("remote", "tiered")) {
+            for (Class<?>[] parameters : List.of(
+                    new Class<?>[] {ValkeyConfig.class, String.class},
+                    new Class<?>[] {ValkeyConfig.class, String.class, SmartCacheListener.class})) {
+                Method factory = SmartCaches.class.getMethod(name, parameters);
+                assertTrue(Modifier.isStatic(factory.getModifiers()), factory.toString());
+                assertEquals(SmartCaches.class, factory.getReturnType());
+            }
+        }
+    }
+
+    @Test
+    void refusedChangesEventShowsJavaItsGetters() {
+        List<String> visible = new ArrayList<>();
+        for (Method method : RefusedChangesEvent.class.getDeclaredMethods()) {
+            if (Modifier.isPublic(method.getModifiers()) && !method.isSynthetic()) {
+                visible.add(method.getName());
+            }
+        }
+        visible.sort(null);
+        assertEquals(
+                List.of(
+                        "getCacheName",
+                        "getDeleted",
+                        "getExpired",
+                        "getReason",
+                        "getRefused",
+                        "getUntracked",
+                        "getWaiting"),
+                visible);
+    }
+
+    @Test
+    void everyFunctionOfTheListenerHasADefaultInJava() throws Exception {
+        assertTrue(SmartCacheListener.class.getMethod("onRefusedChanges", RefusedChangesEvent.class).isDefault());
+        assertTrue(SmartCacheListener.class.getMethod("onOutageStarted", OutageStartedEvent.class).isDefault());
+        assertTrue(SmartCacheListener.class.getMethod("onOutageEnded", OutageEndedEvent.class).isDefault());
     }
 }

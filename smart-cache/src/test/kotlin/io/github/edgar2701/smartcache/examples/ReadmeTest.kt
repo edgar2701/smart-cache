@@ -21,7 +21,22 @@ class ReadmeTest {
     private val readme = File("../README.md").readText()
 
     /** The README and the pages it was split into. */
-    private val documents = listOf("README.md", "docs/cluster.md", "docs/permissions.md", "docs/comparison.md").map { File("../$it") }
+    private val pages =
+        listOf(
+            "README.md",
+            "docs/cluster.md",
+            "docs/permissions.md",
+            "docs/comparison.md",
+            "docs/values.md",
+            "docs/blocking-code.md",
+            "docs/valkey-down.md",
+            "docs/logging.md",
+            "docs/testing.md",
+            "docs/examples.md",
+        ).map { File("../$it") }
+
+    // A missing page fails its own test; the others check the pages that are there.
+    private val documents = pages.filter { it.isFile }
 
     private val sources: Map<String, File> =
         listOf("test/kotlin", "test/java", "valkeyTest/kotlin")
@@ -46,6 +61,17 @@ class ReadmeTest {
     private val version = publishedProperty("smartcache.version")
 
     private fun publishedProperty(name: String): String = requireNotNull(System.getProperty(name)) { "the test task does not pass $name" }
+
+    @Test
+    fun `the README and its pages exist`() {
+        assertEquals(emptyList<String>(), pages.filterNot { it.isFile }.map { it.name })
+    }
+
+    @Test
+    fun `the README is short enough to be read whole`() {
+        val lines = File("../README.md").readLines().size
+        assertTrue(lines <= MAX_README_LINES, "README.md has $lines lines, more than $MAX_README_LINES")
+    }
 
     @Test
     fun `every code block has a marker`() {
@@ -89,16 +115,30 @@ class ReadmeTest {
     }
 
     @Test
-    fun `the GLIDE dependency the README asks for has the version of the build`() {
+    fun `the README names the GLIDE version of the build and does not ask to declare the dependency`() {
         val catalog = File("../gradle/libs.versions.toml").readText()
         val version = Regex("""(?m)^valkey-glide = "([^"]+)"""").find(catalog)!!.groupValues[1]
-        assertTrue("`io.valkey:valkey-glide:$version`" in readme)
+        val tested = Regex("""The tests run against Valkey [\d.]+ with GLIDE (\d+(?:\.\d+)*)""").findAll(readme)
+        assertEquals(listOf(version), tested.map { it.groupValues[1] }.toList(), "the GLIDE version the tests run with")
+        val asking =
+            documents.flatMap { document ->
+                val text = document.readText()
+                listOf("io.valkey:valkey-glide", "glide.api.logging").filter { it in text }.map { "${document.name}: $it" }
+            }
+        assertEquals(emptyList<String>(), asking)
     }
 
     /** Also the links of the pages back to the README, and those to a heading of either. */
     @Test
     fun `every relative link of the README and its pages leads to a file and a heading that exist`() {
-        val others = listOf("CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md", "docs/publishing.md").map { File("../$it") }
+        val others =
+            listOf(
+                "CONTRIBUTING.md",
+                "SECURITY.md",
+                "CHANGELOG.md",
+                "docs/publishing.md",
+                "docs/performance.md",
+            ).map { File("../$it") }
         val broken =
             (documents + others).flatMap { document ->
                 LINK
@@ -134,6 +174,7 @@ class ReadmeTest {
     private companion object {
         const val EXAMPLE = "example: "
         const val INSTALL = "install"
+        const val MAX_README_LINES = 360
 
         val LINK = Regex("""\]\(([^)\s]+)\)""")
         val ANY_FENCE = Regex("""(?m)^```[\s\S]*?^```$""")

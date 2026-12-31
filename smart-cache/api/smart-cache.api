@@ -33,6 +33,24 @@ public final class io/github/edgar2701/smartcache/LoadTimeoutException : io/gith
 	public fun <init> (Ljava/lang/String;)V
 }
 
+public final class io/github/edgar2701/smartcache/OutageEndedEvent {
+}
+
+public final class io/github/edgar2701/smartcache/OutageStartedEvent {
+	public final fun getAtStartup ()Z
+	public final fun getReason ()Ljava/lang/String;
+}
+
+public final class io/github/edgar2701/smartcache/RefusedChangesEvent {
+	public final fun getCacheName ()Ljava/lang/String;
+	public final fun getDeleted ()J
+	public final fun getExpired ()J
+	public final fun getReason ()Ljava/lang/String;
+	public final fun getRefused ()J
+	public final fun getUntracked ()J
+	public final fun getWaiting ()I
+}
+
 public abstract interface class io/github/edgar2701/smartcache/SmartCache {
 	public abstract fun get (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun invalidate (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -54,6 +72,18 @@ public class io/github/edgar2701/smartcache/SmartCacheException : java/lang/Runt
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
+public abstract interface class io/github/edgar2701/smartcache/SmartCacheListener {
+	public fun onOutageEnded (Lio/github/edgar2701/smartcache/OutageEndedEvent;)V
+	public fun onOutageStarted (Lio/github/edgar2701/smartcache/OutageStartedEvent;)V
+	public fun onRefusedChanges (Lio/github/edgar2701/smartcache/RefusedChangesEvent;)V
+}
+
+public final class io/github/edgar2701/smartcache/SmartCacheListener$DefaultImpls {
+	public static fun onOutageEnded (Lio/github/edgar2701/smartcache/SmartCacheListener;Lio/github/edgar2701/smartcache/OutageEndedEvent;)V
+	public static fun onOutageStarted (Lio/github/edgar2701/smartcache/SmartCacheListener;Lio/github/edgar2701/smartcache/OutageStartedEvent;)V
+	public static fun onRefusedChanges (Lio/github/edgar2701/smartcache/SmartCacheListener;Lio/github/edgar2701/smartcache/RefusedChangesEvent;)V
+}
+
 public final class io/github/edgar2701/smartcache/SmartCaches : java/lang/AutoCloseable {
 	public static final field Companion Lio/github/edgar2701/smartcache/SmartCaches$Companion;
 	public final fun asAsync ()Lio/github/edgar2701/smartcache/SmartCachesAsync;
@@ -61,13 +91,21 @@ public final class io/github/edgar2701/smartcache/SmartCaches : java/lang/AutoCl
 	public final synthetic fun createCache (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/reflect/KType;Lkotlin/reflect/KType;)Lio/github/edgar2701/smartcache/SmartCache;
 	public static final fun local ()Lio/github/edgar2701/smartcache/SmartCaches;
 	public static final fun remote (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;
+	public static final fun remote (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;Lio/github/edgar2701/smartcache/SmartCacheListener;)Lio/github/edgar2701/smartcache/SmartCaches;
+	public static final fun setValkeyClientLog (Ljava/lang/System$Logger$Level;)V
+	public static final fun setValkeyClientLog (Ljava/lang/System$Logger$Level;Ljava/lang/String;)V
 	public static final fun tiered (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;
+	public static final fun tiered (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;Lio/github/edgar2701/smartcache/SmartCacheListener;)Lio/github/edgar2701/smartcache/SmartCaches;
 }
 
 public final class io/github/edgar2701/smartcache/SmartCaches$Companion {
 	public final fun local ()Lio/github/edgar2701/smartcache/SmartCaches;
 	public final fun remote (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;
+	public final fun remote (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;Lio/github/edgar2701/smartcache/SmartCacheListener;)Lio/github/edgar2701/smartcache/SmartCaches;
+	public final fun setValkeyClientLog (Ljava/lang/System$Logger$Level;)V
+	public final fun setValkeyClientLog (Ljava/lang/System$Logger$Level;Ljava/lang/String;)V
 	public final fun tiered (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;)Lio/github/edgar2701/smartcache/SmartCaches;
+	public final fun tiered (Lio/github/edgar2701/smartcache/ValkeyConfig;Ljava/lang/String;Lio/github/edgar2701/smartcache/SmartCacheListener;)Lio/github/edgar2701/smartcache/SmartCaches;
 }
 
 public abstract interface class io/github/edgar2701/smartcache/SmartCachesAsync : java/lang/AutoCloseable {
@@ -78,18 +116,22 @@ public abstract interface class io/github/edgar2701/smartcache/SmartCachesAsync 
 
 public final class io/github/edgar2701/smartcache/ValkeyConfig {
 	public static final field Companion Lio/github/edgar2701/smartcache/ValkeyConfig$Companion;
-	public synthetic fun <init> (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;ZZLjava/time/Duration;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;ZZLjava/time/Duration;[B[B[BLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun fromUrl (Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
 	public static final fun host (Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
 	public fun toString ()Ljava/lang/String;
+	public final fun withClientCertificate ([B[B)Lio/github/edgar2701/smartcache/ValkeyConfig;
 	public final fun withCluster (Z)Lio/github/edgar2701/smartcache/ValkeyConfig;
 	public final fun withCredentials (Ljava/lang/String;Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
 	public final fun withPassword (Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
 	public final fun withPort (I)Lio/github/edgar2701/smartcache/ValkeyConfig;
 	public final fun withRequestTimeout (Ljava/time/Duration;)Lio/github/edgar2701/smartcache/ValkeyConfig;
 	public final fun withTls (Z)Lio/github/edgar2701/smartcache/ValkeyConfig;
+	public final fun withTrustedCertificates ([B)Lio/github/edgar2701/smartcache/ValkeyConfig;
 }
 
 public final class io/github/edgar2701/smartcache/ValkeyConfig$Companion {
+	public final fun fromUrl (Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
 	public final fun host (Ljava/lang/String;)Lio/github/edgar2701/smartcache/ValkeyConfig;
 }
 

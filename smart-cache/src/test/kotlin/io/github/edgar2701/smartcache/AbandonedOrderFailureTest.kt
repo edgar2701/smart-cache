@@ -38,14 +38,16 @@ class AbandonedOrderFailureTest {
         }
     }
 
-    private fun assertOneWarning(name: String) {
+    /** The line of the undeleted key (task 10.4.1) and nothing else: none of an abandoned order. */
+    private fun assertOnlyUndeleted(name: String) {
         assertEquals(1, logger.messages.size, logger.text())
         val warning = logger.messages.single()
-        assertTrue(warning.startsWith("WARNING ") && name in warning, warning)
+        assertTrue(warning.startsWith("WARNING Valkey refused to delete or replace 1 changed keys ($name)"), warning)
+        assertFalse("had stopped waiting" in warning, warning)
         assertFalse(KEY in logger.text() || VALUE in logger.text(), logger.text())
     }
 
-    /** A refusal also leaves the key undeleted, which has its own line (task 10.4.1). */
+    /** A refusal, or an `Error`, also leaves the key undeleted, which has its own line (tasks 10.4.1 and 12.3). */
     private fun assertAbandonedAndRetried(name: String) {
         assertEquals(2, logger.messages.size, logger.text())
         val abandoned = logger.messages.single { "had stopped waiting" in it }
@@ -63,7 +65,7 @@ class AbandonedOrderFailureTest {
             assertTrue(order(cache).cancel(true))
             runCurrent()
 
-            assertOneWarning("AssertionError")
+            assertAbandonedAndRetried("AssertionError")
         }
     }
 
@@ -99,15 +101,15 @@ class AbandonedOrderFailureTest {
         runTest { cancelledAtHandover(L2Op.SET, InMemoryL2Store.rejected()) { it.put(KEY, VALUE) } }
 
     @Test
-    fun `a waited future gets the Error and nothing is logged`() =
+    fun `a waited future gets the Error and only the line of the undeleted key is logged`() =
         runTest {
-            store.failAll(L2Op.DELETE, AssertionError("refused"))
+            store.failAll(L2Op.DELETE, AssertionError("$KEY $VALUE"))
             withCache { cache ->
                 val waited = cache.invalidate(KEY)
                 runCurrent()
 
                 assertTrue(waited.isCompletedExceptionally)
-                assertEquals(emptyList<String>(), logger.messages)
+                assertOnlyUndeleted("AssertionError")
             }
         }
 

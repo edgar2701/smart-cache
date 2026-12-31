@@ -14,7 +14,9 @@ import io.github.edgar2701.smartcache.internal.OutageMode
 import io.github.edgar2701.smartcache.internal.RemoteSmartCache
 import io.github.edgar2701.smartcache.internal.ResolvedOptions
 import io.github.edgar2701.smartcache.internal.ValueCodec
+import io.github.edgar2701.smartcache.internal.closedException
 import io.github.edgar2701.smartcache.internal.keyFunctionFor
+import io.github.edgar2701.smartcache.internal.setGlideLog
 import io.github.edgar2701.smartcache.internal.valueCodecFor
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
@@ -30,8 +32,9 @@ import kotlin.reflect.typeOf
  * Factory and owner of the caches of one application. Create it with [local], [remote] or [tiered] and close it with
  * [close].
  *
- * Each instance owns one daemon thread, `smart-cache-timer`, that enforces `loadTimeout`. Only [close] stops it: an
- * instance that is never closed keeps that thread alive until the JVM exits.
+ * Each instance owns one daemon thread, `smart-cache-timer`, that enforces `loadTimeout` and times the events of a
+ * listener, and, with a [SmartCacheListener], another one, `smart-cache-events`, that calls it. Only [close] stops them: an instance that is
+ * never closed keeps them alive until the JVM exits.
  *
  * Log lines go to the [System.Logger] named `io.github.edgar2701.smartcache`. In `remote` and `tiered` some are written
  * on threads of GLIDE: its handler must not block, or it delays the requests to Valkey.
@@ -55,6 +58,9 @@ public class SmartCaches internal constructor(
     // The loads run here, not in the scope of whoever calls `get`; `close()` cancels it.
     private val scope = CoroutineScope(SupervisorJob() + runtime.dispatcher + CoroutineName("smart-cache"))
 
+    /** `prefix:`, the start of every key in Valkey, for the caches and the outage mode. Unused in `local` mode. */
+    private val keyPrefix = "$prefix:"
+
     /** The outage mode of §3.2, shared by every cache of this instance; only in `remote` and `tiered`. */
     private val outage: OutageMode? =
         l2?.let { store ->
@@ -62,12 +68,13 @@ public class SmartCaches internal constructor(
                 scope,
                 store,
                 bus,
-                keyPrefix = "$prefix:",
+                keyPrefix = keyPrefix,
                 notice = { cache, encoded -> InvalidationMessage(originId, cache, encoded).encode() },
                 caches = { synchronized(lock) { caches.values.toList() } },
                 checkpoints = runtime.checkpoints,
                 logger = runtime.logger,
                 ticker = runtime.ticker,
+                events = runtime.events,
             ).also(store::follow)
         }
 
@@ -98,7 +105,7 @@ public class SmartCaches internal constructor(
         keyType: KType,
         valueType: KType,
     ): SmartCache<K, V> {
-        check(!closed.get()) { "SmartCaches is closed" }
+        if (closed.get()) throw closedException()
         require(NAME_PATTERN.matches(name)) { "A cache name must match [A-Za-z0-9_.-]{1,64}" }
         val builder = CacheOptionsBuilder().apply(options)
         val cache: ManagedCache =
@@ -121,7 +128,7 @@ public class SmartCaches internal constructor(
                     scope,
                     closed,
                     l2,
-                    "$prefix:$name:",
+                    keyPrefix,
                     codec,
                     name,
                     checkNotNull(outage),
@@ -129,7 +136,7 @@ public class SmartCaches internal constructor(
                 )
             }
         synchronized(lock) {
-            check(!closed.get()) { "SmartCaches is closed" }
+            if (closed.get()) throw closedException()
             require(name !in caches) { "A cache named '$name' already exists" }
             caches[name] = cache
         }
@@ -199,15 +206,19 @@ public class SmartCaches internal constructor(
     public fun asAsync(): SmartCachesAsync = DefaultSmartCachesAsync(this)
 
     /**
-     * Releases everything, cancels the loads in flight and stops the `smart-cache-timer` thread of this instance.
+     * Releases everything, cancels the loads in flight and stops the threads of this instance.
      * In `remote` and `tiered` it first waits, at most 5 s, for the changes under way (`put`, `invalidate`, the end of
      * `write`, and their notices) to reach Valkey; if Valkey may not have received them all, it logs a warning with the
      * number of keys. Writes of one key are sent one at a time, so for a heavily written key that wait may not be enough
      * even with a healthy server: the calls whose changes are not sent still end without error.
-     * A change made after that, such as the end of a `write` whose block was still running, is not sent; it is logged once,
-     * and only if this method did not already warn. A notice to the other instances that cannot be published after that
-     * is logged once too, unless this method already warned.
-     * Without it that daemon thread stays alive until the JVM exits. Calling it again has no effect.
+     * A change made after that, such as the end of a `write` whose block was still running, can still reach Valkey if the
+     * connection is not closed yet. If it is not sent, or Valkey refuses it, that is logged: one line for all of them, and
+     * only if this method did not already warn. A notice to the other instances that cannot be published after that is
+     * logged once too, unless this method already warned or one of those changes was already logged.
+     * With a [SmartCacheListener] it then waits, at most 1 s more, for the listener to take what is left, and discards
+     * the rest: no call starts after the first `close()` returns, and one under way is not interrupted. It does not wait
+     * when the listener is the one that calls it.
+     * Without `close()` those daemon threads stay alive until the JVM exits. Calling it again has no effect.
      */
     override fun close() {
         val toClear =
@@ -218,12 +229,49 @@ public class SmartCaches internal constructor(
         scope.cancel()
         // What is being sent to Valkey goes first: deletes, puts and their notices.
         outage?.close(runtime.closeWait)
+        runtime.events?.close(runtime.listenerWait)
         toClear.forEach { it.clear() }
-        runtime.shutdownTimer()
+        runtime.stopThreads()
         closeConnections(l2, bus, runtime.logger)
     }
 
     public companion object {
+        /**
+         * Sets the level of the log of the Valkey client, which goes to standard output. Call it also to go back there
+         * after the overload with a file.
+         *
+         * This is the native log of the client, not the log of this library, which goes to [System.Logger]. It applies to
+         * the whole JVM, and the library never changes it by itself. It can be called at any moment, but call it before
+         * the first [remote] or [tiered] so that it covers their lines too. It loads the native library of the client.
+         *
+         * The levels are `OFF`, `ERROR`, `WARNING` and `INFO`. There is no more detail because it is not verified that
+         * the password stays out of it. The lines can show addresses of the servers.
+         *
+         * @throws IllegalArgumentException for any other level.
+         */
+        @JvmStatic
+        public fun setValkeyClientLog(level: System.Logger.Level): Unit = setGlideLog(level, fileName = null)
+
+        /**
+         * Like the one-argument [setValkeyClientLog], but the log goes to files instead of standard output.
+         *
+         * The files are `glide-logs/<fileName>.<date and hour>`, under the working directory. The environment variable
+         * `GLIDE_LOG_DIR` sets another directory, and an absolute [fileName] is used as it is.
+         *
+         * The directory must stay writable: if the client cannot create a file, it can end the whole process. Use a
+         * directory where only your application can write. This call creates the directory and checks once that a file
+         * can be created in it. With `OFF` the file is not used, and this call neither creates nor checks anything, but
+         * the client itself creates the directory of `GLIDE_LOG_DIR` if it does not exist.
+         *
+         * @throws IllegalArgumentException for any other level; if [fileName] is blank, ends in a separator or is not a
+         *   valid path; or if a file cannot be created there.
+         */
+        @JvmStatic
+        public fun setValkeyClientLog(
+            level: System.Logger.Level,
+            fileName: String,
+        ): Unit = setGlideLog(level, fileName)
+
         /** A [SmartCaches] that keeps its entries in the memory of this process. */
         @JvmStatic
         public fun local(): SmartCaches = SmartCaches(CacheRuntime())
@@ -244,22 +292,23 @@ public class SmartCaches internal constructor(
          * Meanwhile `get` goes to the source of truth (one load per key) and keeps nothing, unless the cache sets
          * `outageTtl`: then what it loads or `put`s stays in memory for `outageTtl`. `put`, `invalidate` and `write`
          * end without error, and the keys they changed are deleted from Valkey when it answers again. A deletion that
-         * Valkey refuses then is tried again as below. A wrong host, port or TLS setting looks the same and starts the
-         * instance in outage mode; on a cluster, a wrong TLS setting throws instead, because a node answers. With a
-         * `requestTimeout` of more than about 5 s, a wrong TLS setting may throw instead.
+         * Valkey refuses then is tried again as below. A wrong host, port, TLS setting or certificate looks the same and
+         * starts the instance in outage mode; on a cluster, a wrong TLS setting or certificate throws instead, because a
+         * node answers. With a `requestTimeout` of more than about 5 s, a wrong TLS setting or certificate may throw
+         * instead. A client key that does not match its certificate throws, also on a single server.
          *
          * **When Valkey refuses an order** (permissions or data), only that operation fails: a load uses the source,
-         * and `put`, `invalidate` and `write` throw [SmartCacheException] after trying ([InvalidationFailedException]
-         * from a `write` whose block completed). The library tries to delete that key again in the background until
-         * Valkey accepts it or `ttl` passes, and meanwhile this instance does not read it from Valkey: it asks the
-         * source and, with `outageTtl`, keeps what it loads in memory for that time. The keys are retried one at a
-         * time, in rounds that start 5 s after the previous one ends. At most 100 000 changed keys are tracked, those
-         * of an outage included: beyond that, a key is not retried and this instance can read its old value from Valkey
-         * until `ttl`. The user needs `PING`, `INFO` (the client uses it to connect) and `GET`, `SET` and `DEL` on the
-         * keys `prefix:*`; on a cluster also `CLUSTER SLOTS`, granted on every node.
+         * and `put` and `invalidate` throw [SmartCacheException] after trying. A `write` whose block completed returns its
+         * result: only the [SmartCacheListener] and the log tell of the refusal. The library tries to delete that key
+         * again in the background until Valkey accepts it or `ttl` passes, and meanwhile this instance does not read it
+         * from Valkey: it asks the source and, with `outageTtl`, keeps what it loads in memory for that time. The keys
+         * are retried one at a time, in rounds that start 5 s after the previous one ends. At most 100 000 changed keys
+         * are tracked, those of an outage included: beyond that, a key is not retried and this instance can read its old
+         * value from Valkey until `ttl`. The user needs `PING`, `INFO` (the client uses it to connect) and `GET`, `SET`
+         * and `DEL` on the keys `prefix:*`; on a cluster also `CLUSTER SLOTS`, granted on every node.
          *
-         * Each instance owns a Valkey client and one daemon thread, `smart-cache-timer`; [close] releases both. Neither the
-         * messages nor the logs hold keys, values or passwords.
+         * Each instance owns a Valkey client and one daemon thread, `smart-cache-timer` (and `smart-cache-events` with a
+         * listener); [close] releases them. Neither the messages nor the logs hold keys, values or passwords.
          *
          * @param config how to reach Valkey. Its password never leaves it.
          * @param prefix `[A-Za-z0-9_.-]{1,64}` (ASCII only): the namespace of the keys of this application.
@@ -272,6 +321,17 @@ public class SmartCaches internal constructor(
             config: ValkeyConfig,
             prefix: String,
         ): SmartCaches = connectRemote(config, prefix, CacheRuntime())
+
+        /**
+         * As the [remote] of two arguments, and [listener] learns of what happens to the instance, on its thread
+         * `smart-cache-events`. See [SmartCacheListener].
+         */
+        @JvmStatic
+        public fun remote(
+            config: ValkeyConfig,
+            prefix: String,
+            listener: SmartCacheListener,
+        ): SmartCaches = connectRemote(config, prefix, CacheRuntime(listener = listener))
 
         /** [remote] with its [runtime]: tests pass one with their own logger. */
         internal fun connectRemote(
@@ -310,14 +370,15 @@ public class SmartCaches internal constructor(
          * for `outageTtl`. A user without `SUBSCRIBE` or without access to the channel keeps the instance in outage
          * mode, with the warning in the log.
          *
-         * **When Valkey refuses an order**, as in [remote]; the notice of a failed `put` or `invalidate` is published all
-         * the same. A notice that Valkey refuses is logged and the operation succeeds; one that gets no
+         * **When Valkey refuses an order**, as in [remote]; the notice of a refused `put`, `invalidate` or `write` is
+         * published all the same. A notice that Valkey refuses is logged and the operation succeeds; one that gets no
          * answer starts the outage mode, and its key is deleted and published again on recovery. The user needs, besides what
          * [remote] needs, `PUBLISH`, `SUBSCRIBE` and `UNSUBSCRIBE` on the channel `prefix:inv`. `UNSUBSCRIBE` is used
          * only on close: without it all works, but GLIDE writes one `ERROR` line per close.
          *
          * Each instance owns one Valkey client, which also receives the notices, and one daemon thread,
-         * `smart-cache-timer`; [close] releases both. Neither the messages nor the logs hold keys, values or passwords.
+         * `smart-cache-timer` (and `smart-cache-events` with a listener); [close] releases them. Neither the messages nor
+         * the logs hold keys, values or passwords.
          *
          * @param config how to reach Valkey. Its password never leaves it.
          * @param prefix `[A-Za-z0-9_.-]{1,64}` (ASCII only): the namespace of the keys and of the channel of this
@@ -330,6 +391,17 @@ public class SmartCaches internal constructor(
             config: ValkeyConfig,
             prefix: String,
         ): SmartCaches = connectTiered(config, prefix, CacheRuntime())
+
+        /**
+         * As the [tiered] of two arguments, and [listener] learns of what happens to the instance, on its thread
+         * `smart-cache-events`. See [SmartCacheListener].
+         */
+        @JvmStatic
+        public fun tiered(
+            config: ValkeyConfig,
+            prefix: String,
+            listener: SmartCacheListener,
+        ): SmartCaches = connectTiered(config, prefix, CacheRuntime(listener = listener))
 
         /** [tiered] with its [runtime]: tests pass one with their own logger. */
         internal fun connectTiered(
@@ -353,7 +425,7 @@ public class SmartCaches internal constructor(
             try {
                 GlideConnection.open(config, channel, runtime.logger)
             } catch (failure: L2StoreException) {
-                runtime.shutdownTimer()
+                runtime.stopThreads()
                 // Only the class name of GLIDE's error: its message could hold the password.
                 throw SmartCacheException("Could not connect to Valkey: ${failure.reason}")
             }
@@ -372,7 +444,7 @@ public class SmartCaches internal constructor(
                 build()
             } catch (failure: Throwable) {
                 closeConnections(store, bus, runtime?.logger ?: System.getLogger(CacheRuntime.LOGGER_NAME))
-                runtime?.shutdownTimer()
+                runtime?.stopThreads()
                 throw failure
             }
 

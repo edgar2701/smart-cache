@@ -12,6 +12,7 @@ import io.github.edgar2701.smartcache.internal.RequestLimiter
 import io.github.edgar2701.smartcache.internal.ValueCodec
 import io.github.edgar2701.smartcache.internal.awaitGlide
 import io.github.edgar2701.smartcache.internal.valueCodecFor
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -28,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 import kotlin.reflect.KType
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** The operations of [L2Store], to program failures and hooks. */
 internal enum class L2Op { GET, SET, DELETE, PROBE }
@@ -275,7 +277,35 @@ internal class CapturingLogger : System.Logger {
     }
 }
 
-/** A `remote` [SmartCaches] over [l2]: virtual time, the load dispatcher and the timer from `runTest`. */
+/**
+ * The runtime of a test: virtual time, and the load dispatcher and the timer from `runTest`. The events of [listener] run
+ * on the same scheduler, or on their own real thread with [realEvents].
+ */
+internal fun TestScope.testRuntime(
+    checkpoints: Checkpoints = Checkpoints.NONE,
+    logger: System.Logger = CapturingLogger(),
+    listener: SmartCacheListener? = null,
+    realEvents: Boolean = false,
+    listenerWait: Duration = 1.seconds,
+    closeWait: Duration = 5.seconds,
+    eventDispatcher: CoroutineDispatcher? = null,
+): CacheRuntime =
+    StandardTestDispatcher(testScheduler).let { testDispatcher ->
+        CacheRuntime(
+            ticker = Ticker { testScheduler.currentTime * 1_000_000L },
+            dispatcher = testDispatcher,
+            executor = Executor { it.run() },
+            checkpoints = checkpoints,
+            timerDispatcher = testDispatcher,
+            logger = logger,
+            closeWait = closeWait,
+            listener = listener,
+            eventDispatcher = eventDispatcher ?: if (realEvents) null else testDispatcher,
+            listenerWait = listenerWait,
+        )
+    }
+
+/** A `remote` [SmartCaches] over [l2], with a [testRuntime] unless [runtime] is given. */
 internal fun TestScope.remoteCaches(
     l2: L2Store,
     prefix: String = "app",
@@ -283,20 +313,12 @@ internal fun TestScope.remoteCaches(
     logger: System.Logger = CapturingLogger(),
     codecFactory: (KType) -> ValueCodec<*> = { valueCodecFor<Any>(it) },
     startDown: String? = null,
+    runtime: CacheRuntime = testRuntime(checkpoints, logger),
 ): SmartCaches =
-    StandardTestDispatcher(testScheduler).let { testDispatcher ->
-        SmartCaches(
-            CacheRuntime(
-                ticker = Ticker { testScheduler.currentTime * 1_000_000L },
-                dispatcher = testDispatcher,
-                executor = Executor { it.run() },
-                checkpoints = checkpoints,
-                timerDispatcher = testDispatcher,
-                logger = logger,
-            ),
-            l2,
-            prefix,
-            codecFactory,
-            startDown = startDown,
-        )
-    }
+    SmartCaches(
+        runtime,
+        l2,
+        prefix,
+        codecFactory,
+        startDown = startDown,
+    )

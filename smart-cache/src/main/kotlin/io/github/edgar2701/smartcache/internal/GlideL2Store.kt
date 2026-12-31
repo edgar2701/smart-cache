@@ -8,6 +8,7 @@ import glide.api.models.GlideString
 import glide.api.models.GlideString.gs
 import glide.api.models.commands.SetOptions
 import glide.api.models.configuration.AdvancedGlideClientConfiguration
+import glide.api.models.configuration.AdvancedGlideClusterClientConfiguration
 import glide.api.models.configuration.BaseClientConfiguration
 import glide.api.models.configuration.BaseSubscriptionConfiguration
 import glide.api.models.configuration.ClusterSubscriptionConfiguration
@@ -16,6 +17,7 @@ import glide.api.models.configuration.GlideClusterClientConfiguration
 import glide.api.models.configuration.NodeAddress
 import glide.api.models.configuration.ServerCredentials
 import glide.api.models.configuration.StandaloneSubscriptionConfiguration
+import glide.api.models.configuration.TlsAdvancedConfiguration
 import io.github.edgar2701.smartcache.ValkeyConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.future.await
@@ -394,6 +396,11 @@ internal class GlideL2Store internal constructor(
                     .inflightRequestsLimit(RequestLimiter.GLIDE_LIMIT)
                     .credentials(credentials)
                     .apply {
+                        tlsConfigurationOf(config)?.let { tls ->
+                            advancedConfiguration(
+                                AdvancedGlideClusterClientConfiguration.builder().tlsAdvancedConfiguration(tls).build(),
+                            )
+                        }
                         onMessage?.let { subscriptionConfiguration(ClusterSubscriptionConfiguration.builder().callback(it).build()) }
                     }.build()
             } else {
@@ -412,11 +419,21 @@ internal class GlideL2Store internal constructor(
                         AdvancedGlideClientConfiguration
                             .builder()
                             .connectionTimeout(connectionTimeoutMillis(config))
+                            .apply { tlsConfigurationOf(config)?.let { tlsAdvancedConfiguration(it) } }
                             .build(),
                     ).apply {
                         onMessage?.let { subscriptionConfiguration(StandaloneSubscriptionConfiguration.builder().callback(it).build()) }
                     }.build()
             }
+        }
+
+        /** `null` without certificates, so that GLIDE keeps its defaults. The verification is never turned off. */
+        private fun tlsConfigurationOf(config: ValkeyConfig): TlsAdvancedConfiguration? {
+            if (config.trustedCertificates == null && config.clientCertificate == null) return null
+            val tls = TlsAdvancedConfiguration.builder()
+            config.trustedCertificates?.let { tls.rootCertificates(it) }
+            config.clientCertificate?.let { tls.useMutualTls(it, checkNotNull(config.clientKey)) }
+            return tls.build()
         }
 
         private fun connectionTimeoutMillis(config: ValkeyConfig): Int =
