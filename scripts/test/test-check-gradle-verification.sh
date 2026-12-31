@@ -415,9 +415,14 @@ off_case AT-OS13_neg_action_in_build_dir create .github/actions/build/action.yml
 off_case AT-OS13_neg_script_in_out_dir create scripts/out/x.sh "./gradlew build $FLAG off"
 off_case AT-OS13_neg_script_in_target_dir create scripts/target/x.sh "./gradlew build $FLAG off"
 
-# A script whose name holds a line break: any failure will do, the path cannot be printed on one line.
+# A script whose name holds a line break is rejected for its name: its path cannot be printed on one line.
 LINE="./gradlew build $FLAG off"
-expect_fail AT-OS13_neg_script_name_with_line_break "create 'scripts/a${NL}b.sh'"
+expect_fail AT-OS13_neg_script_name_with_line_break "create 'scripts/a${NL}b.sh'" \
+  "a file name holds a line break"
+
+# The long option as the default value of a shell variable.
+off_case AT-OS13_neg_flag_default_value_equals append scripts/check-oss-docs.sh "./gradlew build \"\${V:-$FLAG=off}\""
+off_case AT-OS13_neg_flag_default_value_space append scripts/check-oss-docs.sh "./gradlew build \${V:-$FLAG off}"
 
 # Metadata: an extra checksum to trust, and processing instructions.
 ALSO='<also-trust value=\"0000000000000000000000000000000000000000000000000000000000000000\"/>'
@@ -456,6 +461,7 @@ allowed_case AT-OS13_pos_workflow_args_list_strict append "$WORKFLOW" "         
 COMMAND_STRICT="commandLine(\"./gradlew\", \"$FLAG\", \"strict\")"
 allowed_case AT-OS13_pos_command_line_kts_strict append build.gradle.kts "$COMMAND_STRICT"
 allowed_case AT-OS13_pos_command_line_buildlogic_strict append build-logic/src/main/kotlin/smartcache/buildlogic/HygieneRules.kt "$COMMAND_STRICT"
+allowed_case AT-OS13_pos_flag_default_value_strict append scripts/check-oss-docs.sh "./gradlew build \"\${V:-$FLAG=strict}\""
 
 wait
 i=1

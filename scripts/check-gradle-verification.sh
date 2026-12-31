@@ -157,7 +157,7 @@ EOF2
 STRICT_SCAN='
   BEGIN {
     word = "dependency"; capital = "Dependency"
-    option = "(^|[^A-Za-z0-9_-])--?" word "-verification"
+    option = "((^|[^A-Za-z0-9_-])-|--)" word "-verification"
     property = "org.gradle." word ".verification"
     disabling = "disable" capital "Verification|[Dd]ependency" "VerificationMode"
   }
