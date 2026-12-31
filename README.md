@@ -67,13 +67,13 @@ Every Kotlin and Java block here and in the pages under `docs/` is compiled by t
 
 ### A complete `tiered` application
 
-Start a Valkey, then run the application with `VALKEY_URL=redis://localhost:6379`. With Docker:
+Start a Valkey with Docker, in the background (`docker stop my-valkey` stops it), then run the application with `VALKEY_URL=redis://localhost:6379`:
 
 ```sh
-docker run --rm -p 6379:6379 valkey/valkey:9.2.1
+docker run -d --rm --name my-valkey -p 6379:6379 valkey/valkey:9.2.1
 ```
 
-Put `Domain.kt` and `Application.kt` in the same package, add the `application` plugin with your main class, or run `main` from the IDE. Java needs only `Application.java`. The source and the block of `write` must not block the threads of the library, so the example gives them an executor: see [Things to know from Java](docs/blocking-code.md#things-to-know-from-java).
+Put `Domain.kt` and `Application.kt` in the same package. In a new Gradle project, add `kotlin("jvm")` with the same version as the serialization plugin, and `application`, to `plugins`, then set `application { mainClass = "ApplicationKt" }` (with your package in front, if you have one). Or run `main` from the IDE. Java needs only `Application.java`: the plugins `java` and `application`, the first dependency, and `application { mainClass = "Application" }`. The source and the block of `write` must not block the threads of the library, so the example gives them an executor: see [Things to know from Java](docs/blocking-code.md#things-to-know-from-java).
 
 The types the examples use (`Domain.kt`):
 
@@ -194,21 +194,21 @@ public final class Application {
     public static final class Names {
         private final SmartCacheAsync<Long, String> cache;
         private final Map<Long, String> rows;
-        private final ExecutorService io;
+        private final ExecutorService blocking;
 
-        public Names(SmartCachesAsync caches, Map<Long, String> rows, ExecutorService io) {
+        public Names(SmartCachesAsync caches, Map<Long, String> rows, ExecutorService blocking) {
             this.rows = rows;
-            this.io = io;
+            this.blocking = blocking;
             CacheOptions options = CacheOptions.ttl(Duration.ofMinutes(10)).withLocalTtl(Duration.ofSeconds(30));
             cache = caches.cache("names", Long.class, String.class,
-                    id -> CompletableFuture.supplyAsync(() -> rows.get(id), io), options);
+                    id -> CompletableFuture.supplyAsync(() -> rows.get(id), blocking), options);
         }
 
         public CompletableFuture<String> find(long id) {
             return cache.get(id);
         }
         public CompletableFuture<Void> save(long id, String name) {
-            return cache.write(id, () -> CompletableFuture.runAsync(() -> rows.put(id, name), io));
+            return cache.write(id, () -> CompletableFuture.runAsync(() -> rows.put(id, name), blocking));
         }
     }
 
@@ -216,20 +216,20 @@ public final class Application {
         String url = Objects.requireNonNull(System.getenv("VALKEY_URL"), "Set VALKEY_URL=redis://localhost:6379");
         SmartCachesAsync caches = SmartCaches.tiered(ValkeyConfig.fromUrl(url), "my-app", new Listener()).asAsync();
         Runtime.getRuntime().addShutdownHook(new Thread(caches::close));
-        ExecutorService io = Executors.newFixedThreadPool(4); // for the calls that block
+        ExecutorService blocking = Executors.newFixedThreadPool(4); // for the calls that block
         try {
-            Names names = new Names(caches, new ConcurrentHashMap<>(Map.of(42L, "Alan")), io);
+            Names names = new Names(caches, new ConcurrentHashMap<>(Map.of(42L, "Alan")), blocking);
             System.out.println(names.find(42).join());
             names.save(42, "Ada").join();
             System.out.println(names.find(42).join());
         } finally {
-            io.shutdown(); // its threads would keep the JVM running
+            blocking.shutdown(); // its threads would keep the JVM running
         }
     }
 }
 ```
 
-The first run prints the old name (Alan) and then the new one (Ada). Run it again within 10 minutes and both lines show the new name, because Valkey still has it. If Valkey does not answer, the application does not fail: it logs a `WARNING` and works in outage mode, so check that the log has none. `write` does not throw when Valkey refuses to delete a key, so register a listener, as the examples do: see [When Valkey refuses a change](docs/valkey-down.md#when-valkey-refuses-a-change).
+The first run prints the old name (Alan) and then the new one (Ada). Run it again within 10 minutes and both lines show the new name, because Valkey still has it. If Valkey does not answer, the application does not fail. It prints `Valkey is down`, and the library logs a `WARNING` and works in outage mode (the default logger of Java may write the level in the language of your system). At shutdown, a second `WARNING` says that a change may not have reached Valkey, and the listener counts it as `untracked`. The check that works in any language: there must be no `Valkey is down` line. `write` does not throw when Valkey refuses to delete a key, so register a listener, as the examples do: see [When Valkey refuses a change](docs/valkey-down.md#when-valkey-refuses-a-change).
 
 ### The three modes
 
@@ -239,7 +239,7 @@ The first run prints the old name (Alan) and then the new one (Ada). Run it agai
 | `remote` | `SmartCaches.remote(ValkeyConfig.fromUrl(url), "my-app", listener)` |
 | `tiered` | `SmartCaches.tiered(ValkeyConfig.fromUrl(url), "my-app", listener)` |
 
-`"my-app"` is the prefix. The rest of the code is the same, except the options each mode rejects (see [Options](#options)): the application above sets `localTtl`, which only `tiered` takes. From Java, `asAsync()` gives the same API with `CompletableFuture`. The listener is optional. Create one `SmartCaches` per application, reuse it, and `close()` it on shutdown. The scheme of the URL sets TLS: `redis` and `valkey` connect without TLS, `rediss` and `valkeys` with TLS. For an ACL user, a cluster and the other settings, see [connecting with an ACL user or to a cluster](docs/permissions.md#connecting-with-an-acl-user-or-to-a-cluster). For a complete example of each mode, see [examples](docs/examples.md).
+`"my-app"` is the prefix. The rest of the code is the same, except the options each mode rejects (see [Options](#options)): the application above sets `localTtl`, which only `tiered` takes. From Java, `asAsync()` gives the same API with `CompletableFuture`. The listener is optional. With `local`, the application above needs neither `VALKEY_URL` nor the listener: use `SmartCaches.local()` and remove `localTtl`, which `local` rejects. Each run then prints the old name again, because nothing outlives the process. Create one `SmartCaches` per application, reuse it, and `close()` it on shutdown. The scheme of the URL sets TLS: `redis` and `valkey` connect without TLS, `rediss` and `valkeys` with TLS. For an ACL user, a cluster and the other settings, see [connecting with an ACL user or to a cluster](docs/permissions.md#connecting-with-an-acl-user-or-to-a-cluster). For a complete example of each mode, see [examples](docs/examples.md).
 
 ## Options
 
