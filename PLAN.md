@@ -1412,7 +1412,7 @@ A program of its own, outside `build` and CI, that anyone can repeat with one co
 #### Debts
 
 - **Real failover,** with a real Valkey: a cluster with replicas whose primary stops, and a single server that becomes a replica (`READONLY`) and then a primary again. It checks what §3.3 and §3.4 say. If it shows a failure, it is reported before fixing it; what loses data beyond §3.3 and §3.4 stops the publication until the maintainer decides.
-- **`check-gradle-verification.sh`** also rejects the verification turned off outside its XML: `--dependency-verification` or `-F` with `off` or `lenient` in workflows and scripts, `org.gradle.dependency.verification` with those values in the `gradle.properties` of the repository, and `disableDependencyVerification` in the build scripts. It does not look at the home directory.
+- **`check-gradle-verification.sh`** also rejects the verification turned off or made lenient outside its XML: in workflows and scripts, `--dependency-verification` with any value but `strict`, `-F` with `off` or `lenient`, and `-Dorg.gradle.dependency.verification` with any value but `strict`; in every `gradle.properties` of the repository, that property with any value but `strict`; and in the build scripts and the Kotlin of `build-logic`, `disableDependencyVerification` and any `dependencyVerificationMode`. It does not look at the home directory.
 - **README:** the first page keeps what is needed to choose a mode, start, and go to production; the detail moves to pages under `docs/`, which the build already compiles. Nothing is deleted without saying where it went.
 
 #### Order
