@@ -345,12 +345,15 @@ class FailoverValkeyTest {
                 val eventsB = Events()
                 mode.open(configThrough(seed), prefix, eventsA).use { a ->
                     mode.open(configThrough(seed), prefix, eventsB).use { b ->
-                        // The ttl of the keys that are changed with the primary alive: the bound of §3.4.
+                        // The ttl of the traffic keys, changed with the primary alive: the bound of §3.4.
                         val short = 20.seconds
+                        // The ttl of the lost keys, stored before the kill: the old value must not expire before the
+                        // promotion is checked, so it is longer than the 60 s that awaitPromoted allows.
+                        val long = 75.seconds
                         val trafficA = mode.cacheOf(a, "traffic", truth, short)
                         val trafficB = mode.cacheOf(b, "traffic", truth, short)
-                        val lostA = mode.cacheOf(a, "lost", truth, short)
-                        val lostB = mode.cacheOf(b, "lost", truth, short)
+                        val lostA = mode.cacheOf(a, "lost", truth, long)
+                        val lostB = mode.cacheOf(b, "lost", truth, long)
                         // Long: an old value that the library did not delete would still be there.
                         val deadA = mode.cacheOf(a, "dead", truth, 10.minutes)
                         val deadB = mode.cacheOf(b, "dead", truth, 10.minutes)
@@ -439,15 +442,17 @@ class FailoverValkeyTest {
                         // Another instance may serve its memory for up to localTtl if it lost the notice.
                         awaitCurrent("$name: b reads the changes made while dead", mode.memory + 5.seconds, deadB, truth, dead)
 
-                        // And it goes away within ttl (ttl + localTtl in tiered) of the change, with margin for the runner.
+                        // Everything else that finished goes away within ttl (ttl + localTtl in tiered) of the last change,
+                        // with margin for the runner. Checked first: its bound ends long before the one of the lost keys.
                         val bound = short + mode.memory + 10.seconds
-                        for (cache in listOf(lostA, lostB)) {
-                            awaitCurrent("$name: the lost deletions expire", bound - lostAt.elapsedNow(), cache, truth, lost)
-                        }
-                        // Everything else that finished: at most as long, from the last change.
                         for (cache in listOf(trafficA, trafficB)) {
                             val keys = trafficThere + trafficElsewhere
                             awaitCurrent("$name: the traffic keys", bound - stopped.elapsedNow(), cache, truth, keys)
+                        }
+                        // The lost deletions: the same, with their own ttl.
+                        val lostBound = long + mode.memory + 10.seconds
+                        for (cache in listOf(lostA, lostB)) {
+                            awaitCurrent("$name: the lost deletions expire", lostBound - lostAt.elapsedNow(), cache, truth, lost)
                         }
                         awaitSettled(name, listOf(a to eventsA, b to eventsB))
                         assertEvents(name, eventsA)
