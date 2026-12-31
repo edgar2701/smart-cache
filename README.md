@@ -583,8 +583,8 @@ Recovery finishes while your service keeps writing. The keys that change during 
 
 **At startup.** `remote` and `tiered` block until Valkey answers or is found not to answer; in the second case they start in outage mode and log what to check. A wrong or missing password, or a user without the permissions needed to connect, throws `SmartCacheException`.
 
-- **Single server:** a wrong host, port or TLS setting looks like an outage. Startup waits up to the request timeout for a server that accepts the connection and does not answer. With a request timeout of more than about 5 s, something that accepts the connection and then closes it or answers with something else, such as a proxy in front of a server that is down, can make startup throw instead.
-- **Cluster:** a wrong setting can throw instead; see [Valkey Cluster](docs/cluster.md#at-startup).
+- **Single server:** a wrong host, port, TLS setting or certificate looks like an outage. Startup waits up to the request timeout for a server that accepts the connection and does not answer. With a request timeout of more than about 5 s, something that accepts the connection and then closes it or answers with something else, such as a proxy in front of a server that is down, can make startup throw instead; so can a wrong certificate. A client key that does not match its certificate throws `SmartCacheException` at once.
+- **Cluster:** a wrong setting or certificate can throw instead; see [Valkey Cluster](docs/cluster.md#at-startup).
 
 ## Testing a tiered cache
 
@@ -696,7 +696,7 @@ It is always bounded, but the windows are real:
 ## Security and logging
 
 - TLS is on by default. **`withTls(false)` with a password sends the password in clear text**: use it only on a trusted local network.
-- There is no option for a private CA or a client certificate: `withTls(false)` is not the way out, because it sends the password in clear text.
+- **A private CA and a client certificate** are set in `ValkeyConfig`. `withTrustedCertificates(pem)` takes the CA certificates, in PEM format, that verify the server; they replace those of the system, so include every CA you need. `withClientCertificate(certificatePem, privateKeyPem)` takes the client certificate, in PEM format, and its private key, which must be unencrypted (PKCS#8, PKCS#1 or SEC1) and in PEM format. Keep the line breaks of the PEM: if they were lost, for example in an environment variable, it is rejected. The key is treated like the password: it is never logged, never in an exception, and not in `toString()`. Valkey asks for a client certificate by default (`tls-auth-clients yes`). To renew a certificate, create the instance again. `withTls(false)` is still not the way out, because it sends the password in clear text.
 - The library logs through `System.Logger` (name `io.github.edgar2701.smartcache`). Its logs and exceptions never hold keys, values or passwords. Some lines are written on GLIDE's threads: the handler behind your `System.Logger` **must not block**, or it delays the requests to Valkey.
 - To send the library's log to SLF4J, add `org.slf4j:slf4j-jdk-platform-logging`, of the same version as your `slf4j-api`, to **your** application: it is not a dependency of this library. It routes every `System.Logger` of the JVM, not only this one.
 - The Valkey client (GLIDE) has its own **native log, which goes to standard output and can show addresses**. It is not the log of this library. `SmartCaches.setValkeyClientLog(level)` sets its level for the whole JVM: `OFF`, `ERROR`, `WARNING` or `INFO`. There is no more detail because it is not verified that the password stays out of it. It can be called at any moment; call it before the first `remote` or `tiered` to cover their lines too.
