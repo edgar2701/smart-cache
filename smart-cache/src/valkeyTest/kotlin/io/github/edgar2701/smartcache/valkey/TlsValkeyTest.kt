@@ -154,6 +154,8 @@ abstract class TlsContract(
             listOf(certificates.ca, certificates.client.certificate, certificates.strangeClient.key)
                 .flatMap { it.decodeToString().lines() }
                 .filter { it.isNotBlank() }
+                // GLIDE quotes what it cannot read as decimal bytes.
+                .flatMap { listOf(it, it.toByteArray().joinToString(", ")) }
         // Not with an assertion that prints the line: it would print the key.
         assertTrue(secrets.none { secret -> said.any { secret in it } }, "PEM content in the exception or in the logs")
     }
@@ -168,6 +170,7 @@ class TlsStandaloneValkeyTest : TlsContract(cluster = false) {
                     .host("127.0.0.1")
                     .withPort(server.port)
                     .withTrustedCertificates(server.certificates.ca)
+                    .withRequestTimeout(Duration.ofSeconds(5))
             SmartCaches.remote(config, "app").use { caches ->
                 assertFalse(caches.isInOutage(), "the instance did not connect")
                 val texts = caches.cache<String, String>("texts", source = { "loaded" }) { ttl = 5.minutes }

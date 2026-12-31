@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache
 
+import io.github.edgar2701.smartcache.internal.pemLabelsOf
 import io.github.edgar2701.smartcache.internal.valkeyConfigOf
 import java.time.Duration
 
@@ -63,12 +64,12 @@ public class ValkeyConfig private constructor(
      * need. The array is copied, so you can clear yours. It needs TLS: with TLS off it is rejected, and so is turning
      * TLS off afterwards. To renew a certificate, create the instance again.
      *
-     * @throws IllegalArgumentException if [pem] holds no PEM certificate, or TLS is off.
+     * @throws IllegalArgumentException if [pem] holds no well-formed PEM certificate, or TLS is off.
      */
     public fun withTrustedCertificates(pem: ByteArray): ValkeyConfig {
         val certificates = pem.copyOf()
         // Checked here because GLIDE accepts a CA that is not PEM in silence and then never connects.
-        require(isCertificate(certificates)) { "trusted certificates must be in PEM format" }
+        require(isCertificate(certificates)) { "trusted certificates hold no well-formed PEM certificate" }
         return copy(trustedCertificates = certificates)
     }
 
@@ -79,8 +80,8 @@ public class ValkeyConfig private constructor(
      * password: it is never logged, never part of an exception and never part of [toString]. It needs TLS: with TLS off
      * it is rejected, and so is turning TLS off afterwards. To renew a certificate, create the instance again.
      *
-     * @throws IllegalArgumentException if [certificatePem] holds no PEM certificate, [privateKeyPem] holds no
-     *   unencrypted PEM private key, or TLS is off.
+     * @throws IllegalArgumentException if [certificatePem] holds no well-formed PEM certificate, [privateKeyPem] holds
+     *   no well-formed PEM of an unencrypted private key, or TLS is off.
      */
     public fun withClientCertificate(
         certificatePem: ByteArray,
@@ -88,8 +89,8 @@ public class ValkeyConfig private constructor(
     ): ValkeyConfig {
         val certificate = certificatePem.copyOf()
         val privateKey = privateKeyPem.copyOf()
-        require(isCertificate(certificate)) { "the client certificate must be in PEM format" }
-        require(isUnencryptedKey(privateKey)) { "the client key must be an unencrypted private key in PEM format" }
+        require(isCertificate(certificate)) { "the client certificate holds no well-formed PEM certificate" }
+        require(isUnencryptedKey(privateKey)) { "the client key holds no well-formed PEM of an unencrypted private key" }
         return copy(clientCertificate = certificate, clientKey = privateKey)
     }
 
@@ -166,13 +167,13 @@ public class ValkeyConfig private constructor(
             "clientCertificate=${if (clientCertificate != null) "set" else "null"})"
 
     public companion object {
-        private val PRIVATE_KEY_BEGIN = Regex("-----BEGIN (RSA |EC )?PRIVATE KEY-----")
+        private val PRIVATE_KEY_LABELS = setOf("PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY")
 
-        private fun isCertificate(pem: ByteArray): Boolean = "-----BEGIN CERTIFICATE-----" in pem.toString(Charsets.ISO_8859_1)
+        private fun isCertificate(pem: ByteArray): Boolean = pemLabelsOf(pem)?.contains("CERTIFICATE") == true
 
         private fun isUnencryptedKey(pem: ByteArray): Boolean {
-            val text = pem.toString(Charsets.ISO_8859_1)
-            return PRIVATE_KEY_BEGIN.containsMatchIn(text) && "ENCRYPTED" !in text
+            val labels = pemLabelsOf(pem) ?: return false
+            return labels.any { it in PRIVATE_KEY_LABELS } && labels.none { "ENCRYPTED" in it }
         }
 
         /** A configuration for the server at [host], a name or an address, not blank, with the defaults. */

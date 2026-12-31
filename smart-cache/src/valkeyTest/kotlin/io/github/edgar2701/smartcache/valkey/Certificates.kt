@@ -92,8 +92,9 @@ internal class Certificates private constructor(
             alias,
             "-keyalg",
             "EC",
-            "-groupname",
-            "secp256r1",
+            // Not `-groupname`, which the `keytool` of JDK 11 may not have.
+            "-keysize",
+            "256",
             "-dname",
             "CN=smartcache-test-$alias",
             "-validity",

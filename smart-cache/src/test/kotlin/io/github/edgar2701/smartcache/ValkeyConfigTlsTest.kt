@@ -8,10 +8,14 @@ import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertAll
 import org.junit.jupiter.api.assertThrows
 import java.time.Duration
 
-/** `withTrustedCertificates` and `withClientCertificate` of PLAN §8: copies, `toString`, TLS off and what is not PEM. */
+/**
+ * `withTrustedCertificates` and `withClientCertificate` of PLAN §8: copies, `toString`, TLS off, what is not PEM and
+ * damaged PEM, which GLIDE quotes in its log and in its exception.
+ */
 class ValkeyConfigTlsTest {
     private companion object {
         /** Inside every rejected array: no message may hold it. */
@@ -22,6 +26,75 @@ class ValkeyConfigTlsTest {
         fun key(kind: String = PRIVATE_KEY): ByteArray = TlsPems.block(kind, MARK)
 
         fun certificate(): ByteArray = TlsPems.block("CERTIFICATE", MARK)
+
+        /** Composed, as in [TlsPems]: the hygiene scan rejects a private key written whole. */
+        const val DASHES = "-----"
+
+        fun begin(label: String) = "${DASHES}BEGIN $label$DASHES"
+
+        fun end(label: String) = "${DASHES}END $label$DASHES"
+
+        /**
+         * Arrays that must be rejected where a block of [label] is expected. Each one holds a well-formed marker of
+         * [label], most after a whole good block, so that looking for the marker is not enough to reject them.
+         */
+        fun damaged(label: String): Map<String, ByteArray> {
+            val begin = begin(label)
+            val end = end(label)
+            val good = "$begin\n$MARK\n$end\n"
+            val certificate = "${begin("CERTIFICATE")}\n$MARK\n${end("CERTIFICATE")}"
+            val key = "${begin(PRIVATE_KEY)}\n$MARK\n${end(PRIVATE_KEY)}"
+            val literal = "\\n"
+            return mapOf(
+                "line breaks turned into spaces" to good.replace('\n', ' '),
+                "line breaks turned into a literal backslash and n" to good.replace("\n", literal),
+                "a good block, then one with spaces" to good + good.replace('\n', ' '),
+                "a certificate and a key in one line" to "$certificate $key".replace('\n', ' '),
+                "a certificate and a key in one line, literal breaks" to "$certificate\n$key".replace("\n", literal),
+                "a certificate and a key in one line after a good block" to good + "$certificate $key".replace('\n', ' '),
+                "two blocks joined without a line break" to good.trimEnd() + good,
+                "BEGIN without its trailing dashes" to good + "${DASHES}BEGIN $label\n$MARK\n$end\n",
+                "END without its trailing dashes" to "$begin\n$MARK\n${DASHES}END $label\n",
+                "no END" to "$begin\n$MARK\n",
+                "no END after a good block" to good + "$begin\n$MARK\n",
+                "END with another label" to "$begin\n$MARK\n${end("PUBLIC KEY")}\n",
+                "END without BEGIN" to good + "$MARK\n$end\n",
+                "a BEGIN before the END of the one before" to "$begin\n$MARK\n$good",
+                "BEGIN and body in one line" to "$begin$MARK\n$end\n",
+                "body and END in one line" to "$begin\n$MARK$end\n",
+                "indented markers" to "  $begin\n  $MARK\n  $end\n",
+                "an indented BEGIN after a good block" to good + "\t$begin\n$MARK\n$end\n",
+                "text after a marker" to "$begin $MARK\n$MARK\n$end\n",
+                "dashes outside a block that are not a marker" to "$DASHES $MARK $DASHES\n$good",
+                "a marker inside a line of text" to "key: $begin\n$good",
+                "a header line in the body" to "$begin\nComment: $MARK\n\n$MARK\n$end\n",
+                "a literal backslash and n in the body" to "$begin\n$MARK$literal$MARK\n$end\n",
+                "an asterisk in the body" to "$begin\n$MARK*\n$end\n",
+                "URL-safe base64 in the body" to "$begin\n${MARK}_-\n$end\n",
+                "a byte that is not ASCII in the body" to "$begin\n$MARK\u00e9\n$end\n",
+                "a NUL in the body" to "$begin\n$MARK\u0000\n$end\n",
+            ).mapValues { it.value.toByteArray(Charsets.ISO_8859_1) }
+        }
+
+        /** What GLIDE accepts, made from a block of [label]. */
+        fun wellFormed(label: String): Map<String, ByteArray> {
+            val begin = begin(label)
+            val end = end(label)
+            val good = "$begin\n$MARK\n$MARK+/09==\n$end\n"
+            val parameters = "${begin("EC PARAMETERS")}\nBggqhkjOPQMBBw==\n${end("EC PARAMETERS")}\n"
+            return mapOf(
+                "LF" to good,
+                "CRLF" to good.replace("\n", "\r\n"),
+                "CR" to good.replace("\n", "\r"),
+                "blank lines" to "\n\n$begin\n\n$MARK\n \t\n$end\n\n",
+                "trailing white space" to "$begin \t\n$MARK  \n$end\t \n",
+                "no final line break" to good.trimEnd(),
+                "a body in a single line" to "$begin\n${MARK.repeat(20)}\n$end\n",
+                "text outside the blocks" to "Bag Attributes\n    localKeyID: 01 00\nsubject=/CN=x\n${good}the end - really\n",
+                "a block of parameters before" to parameters + good,
+                "two blocks" to good + good,
+            ).mapValues { it.value.toByteArray(Charsets.US_ASCII) }
+        }
     }
 
     private val base = ValkeyConfig.host("h")
@@ -231,5 +304,52 @@ class ValkeyConfigTlsTest {
 
         assertArrayEquals(chain, base.withTrustedCertificates(chain).trustedCertificates)
         assertArrayEquals(chain, base.withClientCertificate(chain, key()).clientCertificate)
+    }
+
+    /** Every case is tried, so that a failure names all those that were accepted. */
+    private fun assertAllRejected(
+        label: String,
+        call: (ByteArray) -> Unit,
+    ) = assertAll(damaged(label).map { (what, bytes) -> { assertRejected(what) { call(bytes) } } })
+
+    @Test
+    fun `damaged PEM is rejected as trusted certificates`() {
+        assertAllRejected("CERTIFICATE") { base.withTrustedCertificates(it) }
+    }
+
+    @Test
+    fun `damaged PEM is rejected as client certificate`() {
+        assertAllRejected("CERTIFICATE") { base.withClientCertificate(it, key()) }
+    }
+
+    @Test
+    fun `damaged PEM is rejected as client key`() {
+        for (kind in listOf(PRIVATE_KEY, "RSA $PRIVATE_KEY", "EC $PRIVATE_KEY")) {
+            assertAllRejected(kind) { base.withClientCertificate(certificate(), it) }
+        }
+    }
+
+    @Test
+    fun `well-formed PEM is accepted as it is in the three arrays`() {
+        for ((what, pem) in wellFormed("CERTIFICATE")) {
+            assertArrayEquals(pem, base.withTrustedCertificates(pem).trustedCertificates, what)
+            assertArrayEquals(pem, base.withClientCertificate(pem, key()).clientCertificate, what)
+        }
+        for (kind in listOf(PRIVATE_KEY, "RSA $PRIVATE_KEY", "EC $PRIVATE_KEY")) {
+            for ((what, pem) in wellFormed(kind)) {
+                assertArrayEquals(pem, base.withClientCertificate(certificate(), pem).clientKey, "$kind, $what")
+            }
+        }
+    }
+
+    @Test
+    fun `a file with a certificate and its key is accepted as both`() {
+        val file = certificate() + key()
+
+        val config = base.withTrustedCertificates(file).withClientCertificate(file, file)
+
+        assertArrayEquals(file, config.trustedCertificates)
+        assertArrayEquals(file, config.clientCertificate)
+        assertArrayEquals(file, config.clientKey)
     }
 }

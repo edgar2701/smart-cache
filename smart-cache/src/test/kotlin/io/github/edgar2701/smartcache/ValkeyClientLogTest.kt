@@ -16,6 +16,7 @@ import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * What the child JVM of [ValkeyClientLogTest] runs: the steps given as arguments, in order. The log of the Valkey client
@@ -25,7 +26,8 @@ import java.util.concurrent.TimeUnit
  * Steps: `level=L`, `file=L=name` and `javaFile=L=name` call the functions of the library; `refused=L=name` calls one that
  * must fail and reports how; `accepted` and `rejected` report the level of GLIDE after each call; `client=port` creates a
  * `remote` instance for a port where nothing listens; `await` waits for a line on standard input; `settle` gives the
- * client time to write a line that must not appear; `seenDirectory` reports the characters of `GLIDE_LOG_DIR`.
+ * client time to write a line that must not appear; `seenDirectory` reports the characters of `GLIDE_LOG_DIR`;
+ * `damaged` creates a `remote` instance with damaged PEM in each of the three arrays and reports what it threw.
  */
 internal object ClientLogProbe {
     @JvmStatic
@@ -63,6 +65,10 @@ internal object ClientLogProbe {
                     System.err.println("PROBE-DIRECTORY\t${codes.joinToString(",")}")
                 }
 
+                "damaged" -> {
+                    damaged()
+                }
+
                 "client" -> {
                     clients += SmartCaches.remote(ValkeyConfig.host("127.0.0.1").withPort(parts[1].toInt()).withTls(false), "app")
                 }
@@ -92,6 +98,45 @@ internal object ClientLogProbe {
     private const val SETTLE_MILLIS = 4_000L
 
     private fun levelOf(name: String) = System.Logger.Level.valueOf(name)
+
+    /** Inside every damaged array, and nowhere else. */
+    const val SENTINEL = "zqSentinelPemContentqz"
+
+    val DAMAGED_ARRAYS = listOf("trusted certificates", "client certificate", "client key")
+
+    /**
+     * The whole chain of what was thrown goes to standard error, which the test searches.
+     *
+     * A cluster and a port that accepts: GLIDE reads the PEM when it creates the client, which a cluster only does after
+     * its address answers. For a closed port, and for a standalone server, nothing was seen on standard output.
+     */
+    private fun damaged() {
+        // Composed: the hygiene scan rejects a private key written whole.
+        val kind = "PRIVATE" + " KEY"
+
+        // The line breaks turned into spaces.
+        fun oneLine(pem: ByteArray) = pem.decodeToString().replace('\n', ' ').toByteArray()
+        val key = oneLine(TlsPems.block(kind, SENTINEL))
+        // A certificate and its key, all in one line.
+        val both = oneLine(TlsPems.block("CERTIFICATE", SENTINEL)) + key
+        ServerSocket(0).use { server ->
+            thread(isDaemon = true) {
+                runCatching { while (true) server.accept().close() }
+            }
+            val config = ValkeyConfig.host("127.0.0.1").withPort(server.localPort).withCluster(true)
+            val cases: List<() -> ValkeyConfig> =
+                listOf(
+                    { config.withTrustedCertificates(both) },
+                    { config.withClientCertificate(both, TlsPems.PKCS8_KEY) },
+                    { config.withClientCertificate(TlsPems.CLIENT, key) },
+                )
+            DAMAGED_ARRAYS.zip(cases).forEach { (name, configure) ->
+                val failure = runCatching { SmartCaches.remote(configure(), "app").close() }.exceptionOrNull()
+                System.err.println("PROBE-DAMAGED\t$name\t${failure?.javaClass?.name}")
+                failure?.printStackTrace()
+            }
+        }
+    }
 
     private fun report(
         case: String,
@@ -372,6 +417,31 @@ class ValkeyClientLogTest {
         run.assertRejected(ClientLogProbe.REJECTED_WITH_OFF.map { "$it with OFF" })
     }
 
+    /**
+     * GLIDE quotes a damaged line of PEM, as decimal bytes, in its log at the default level and in its exception: such
+     * an array must not reach it.
+     */
+    @Test
+    fun `damaged PEM is rejected and nothing of it gets out`() {
+        val run = run("damaged")
+
+        val sentinel = ClientLogProbe.SENTINEL
+        val forms = mapOf("text" to sentinel, "decimal bytes" to sentinel.toByteArray().joinToString(", "))
+        val found =
+            mapOf("stdout" to run.stdout, "stderr" to run.stderr).flatMap { (stream, said) ->
+                forms.filterValues { it in said }.keys.map { "$it in $stream" }
+            }
+        // Not with the output in the message: it holds the content.
+        assertTrue(found.isEmpty(), "PEM content got out: $found")
+        val thrown =
+            run.stderr
+                .lines()
+                .filter { it.startsWith("PROBE-DAMAGED\t") }
+                .map { it.split('\t') }
+                .associate { it[1] to it[2] }
+        assertEquals(ClientLogProbe.DAMAGED_ARRAYS.associateWith { IllegalArgumentException::class.java.name }, thrown)
+    }
+
     private fun countsAsUnset(scenario: String) {
         val run = run(scenario)
 
@@ -568,6 +638,7 @@ class ValkeyClientLogTest {
                         child(base, listOf("file=OFF=client.log", "client=A", "settle"))
                     },
                     "offFile" to { base -> child(base, listOf("file=OFF=client.log", "client=A", "settle")) },
+                    "damaged" to { base -> child(base, listOf("damaged")) },
                     "accepted" to { base -> child(base, listOf("accepted")) },
                     "rejected" to { base -> child(base, listOf("rejected")) },
                 )
