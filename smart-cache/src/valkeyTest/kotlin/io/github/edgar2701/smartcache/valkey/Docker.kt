@@ -203,6 +203,25 @@ internal object Docker {
         throw AssertionError("The ports of $container stayed in use in each of $PORT_ATTEMPTS attempts. Last error: $last")
     }
 
+    /**
+     * Copies the directory [directory] of this machine into `/data` of [volume], through a container that is created and
+     * never started: the daemon may not share any directory of the machine, so there is no bind mount. The files get
+     * `root` as owner and keep their permissions.
+     */
+    fun copyIntoVolume(
+        volume: String,
+        directory: java.io.File,
+    ) {
+        val name = newName("copy")
+        ownContainers += name
+        runOk("create", "--name", name, "--label", "$LABEL_KEY=$runId", "-v", "$volume:/data", IMAGE, timeout = 300.seconds)
+        try {
+            runOk("cp", directory.path, "$name:/data/")
+        } finally {
+            remove(listOf(name), emptyList())
+        }
+    }
+
     fun stopContainer(name: String) {
         runOk("stop", "-t", "30", name, timeout = 60.seconds)
     }

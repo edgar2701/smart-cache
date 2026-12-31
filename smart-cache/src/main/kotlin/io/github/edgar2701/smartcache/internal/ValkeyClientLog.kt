@@ -48,7 +48,7 @@ private fun logFilePath(fileName: String): Path {
 private fun checkWritable(file: Path) {
     try {
         // As GLIDE resolves it: under GLIDE_LOG_DIR or, if unset or blank, `glide-logs`, unless the name is absolute.
-        val base = System.getenv("GLIDE_LOG_DIR")?.ifBlank { null } ?: "glide-logs"
+        val base = System.getenv("GLIDE_LOG_DIR")?.takeUnless { it.all(Char::isRustWhitespace) } ?: "glide-logs"
         val target = Paths.get(base).resolve(file).toAbsolutePath()
         val directory = target.parent
         // Asked first: createDirectories refuses a symbolic link to a directory.
@@ -60,6 +60,9 @@ private fun checkWritable(file: Path) {
         throw IllegalArgumentException("Cannot create the log file: ${failure.javaClass.simpleName}")
     }
 }
+
+// Blank for GLIDE is Rust's White_Space, which is not Kotlin's isWhitespace.
+private fun Char.isRustWhitespace() = Character.isSpaceChar(this) || this in '\t'..'\r' || this == '\u0085'
 
 private val ACCEPTED_LEVELS =
     setOf(System.Logger.Level.OFF, System.Logger.Level.ERROR, System.Logger.Level.WARNING, System.Logger.Level.INFO)

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.edgar2701.smartcache
 
+import io.github.edgar2701.smartcache.internal.pemLabelsOf
 import io.github.edgar2701.smartcache.internal.valkeyConfigOf
 import java.time.Duration
 
 /**
  * How to reach Valkey, for [SmartCaches.remote] and [SmartCaches.tiered]. Immutable: each `with...` returns a new
  * instance. Start with [host] or [fromUrl]; what is not set keeps its default: port 6379, no username, no password, TLS
- * on (in a URL, the scheme says it), a single server and a request timeout of 1 s.
+ * on (in a URL, the scheme says it), a single server, a request timeout of 1 s, the certificate authorities of the system
+ * and no client certificate.
  *
  * ```java
  * ValkeyConfig.host("valkey.internal").withPassword(password)
@@ -17,10 +19,12 @@ import java.time.Duration
  * `IllegalArgumentException`, by the call that sets it.
  *
  * It is a plain class and not a `data class` on purpose: the generated `toString`, `copy` and `componentN` of a data
- * class would expose the password. [toString] shows `password=***` when one is set and nothing else about it.
+ * class would expose the password. [toString] shows `password=***` when one is set and nothing else about it, and only
+ * whether the certificates are set, nothing of them or of the private key.
  *
- * Do not serialize or dump the object itself: the password is kept in a field, and whatever reads fields by reflection,
- * as some serializers, debuggers and logging tools do, reads it. Keep the settings you read it from instead.
+ * Do not serialize or dump the object itself: the password and the private key are kept in fields, and whatever reads
+ * fields by reflection, as some serializers, debuggers and logging tools do, reads them. Keep the settings you read them
+ * from instead.
  */
 public class ValkeyConfig private constructor(
     @get:JvmSynthetic internal val host: String,
@@ -30,12 +34,16 @@ public class ValkeyConfig private constructor(
     @get:JvmSynthetic internal val tls: Boolean,
     @get:JvmSynthetic internal val cluster: Boolean,
     @get:JvmSynthetic internal val requestTimeout: Duration,
+    @get:JvmSynthetic internal val trustedCertificates: ByteArray?,
+    @get:JvmSynthetic internal val clientCertificate: ByteArray?,
+    @get:JvmSynthetic internal val clientKey: ByteArray?,
 ) {
     init {
         require(host.isNotBlank()) { "host must not be blank" }
         require(username == null || password != null) { "username needs a password" }
         require(port in 1..65535) { "port must be between 1 and 65535" }
         require(!requestTimeout.isZero && !requestTimeout.isNegative) { "requestTimeout must be greater than zero" }
+        require(tls || (trustedCertificates == null && clientCertificate == null)) { "certificates need TLS" }
     }
 
     /**
@@ -49,6 +57,42 @@ public class ValkeyConfig private constructor(
         } else {
             requestTimeout.toMillis().coerceAtLeast(1).toInt()
         }
+
+    /**
+     * A copy that trusts the certificate authorities in [pem], one or more certificates in PEM format, to verify the
+     * certificate of the server. They replace those of the system, they are not added to them, so include every CA you
+     * need. The array is copied, so you can clear yours. It needs TLS: with TLS off it is rejected, and so is turning
+     * TLS off afterwards. To renew a certificate, create the instance again.
+     *
+     * @throws IllegalArgumentException if [pem] holds no well-formed PEM certificate, or TLS is off.
+     */
+    public fun withTrustedCertificates(pem: ByteArray): ValkeyConfig {
+        val certificates = pem.copyOf()
+        // Checked here because GLIDE accepts a CA that is not PEM in silence and then never connects.
+        require(isCertificate(certificates)) { "trusted certificates hold no well-formed PEM certificate" }
+        return copy(trustedCertificates = certificates)
+    }
+
+    /**
+     * A copy that identifies itself to the server with a client certificate. [certificatePem] is the certificate in PEM
+     * format, optionally followed by its chain; [privateKeyPem] is its private key, unencrypted, in PEM format: PKCS#8,
+     * PKCS#1 (RSA) or SEC1 (EC). Both arrays are copied, so you can clear yours. The private key is treated like the
+     * password: it is never logged, never part of an exception and never part of [toString]. It needs TLS: with TLS off
+     * it is rejected, and so is turning TLS off afterwards. To renew a certificate, create the instance again.
+     *
+     * @throws IllegalArgumentException if [certificatePem] holds no well-formed PEM certificate, [privateKeyPem] holds
+     *   no well-formed PEM of an unencrypted private key, or TLS is off.
+     */
+    public fun withClientCertificate(
+        certificatePem: ByteArray,
+        privateKeyPem: ByteArray,
+    ): ValkeyConfig {
+        val certificate = certificatePem.copyOf()
+        val privateKey = privateKeyPem.copyOf()
+        require(isCertificate(certificate)) { "the client certificate holds no well-formed PEM certificate" }
+        require(isUnencryptedKey(privateKey)) { "the client key holds no well-formed PEM of an unencrypted private key" }
+        return copy(clientCertificate = certificate, clientKey = privateKey)
+    }
 
     /** A copy with the port set, 1 to 65535. */
     public fun withPort(port: Int): ValkeyConfig = copy(port = port)
@@ -69,7 +113,7 @@ public class ValkeyConfig private constructor(
 
     /**
      * A copy that connects over TLS or not. It is on by default; turn it off only for a server on a trusted local
-     * network.
+     * network. `false` is rejected, with `IllegalArgumentException`, when certificates are set.
      */
     public fun withTls(tls: Boolean): ValkeyConfig = copy(tls = tls)
 
@@ -98,14 +142,40 @@ public class ValkeyConfig private constructor(
         tls: Boolean = this.tls,
         cluster: Boolean = this.cluster,
         requestTimeout: Duration = this.requestTimeout,
-    ): ValkeyConfig = ValkeyConfig(host, port, username, password, tls, cluster, requestTimeout)
+        trustedCertificates: ByteArray? = this.trustedCertificates,
+        clientCertificate: ByteArray? = this.clientCertificate,
+        clientKey: ByteArray? = this.clientKey,
+    ): ValkeyConfig =
+        ValkeyConfig(
+            host,
+            port,
+            username,
+            password,
+            tls,
+            cluster,
+            requestTimeout,
+            trustedCertificates,
+            clientCertificate,
+            clientKey,
+        )
 
-    /** The settings, with the password as `***`. */
+    /** The settings, with the password as `***` and the certificates as `set` or `null`. */
     override fun toString(): String =
         "ValkeyConfig(host=$host, port=$port, username=$username, password=${if (password != null) "***" else "null"}, " +
-            "tls=$tls, cluster=$cluster, requestTimeout=$requestTimeout)"
+            "tls=$tls, cluster=$cluster, requestTimeout=$requestTimeout, " +
+            "trustedCertificates=${if (trustedCertificates != null) "set" else "null"}, " +
+            "clientCertificate=${if (clientCertificate != null) "set" else "null"})"
 
     public companion object {
+        private val PRIVATE_KEY_LABELS = setOf("PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY")
+
+        private fun isCertificate(pem: ByteArray): Boolean = pemLabelsOf(pem)?.contains("CERTIFICATE") == true
+
+        private fun isUnencryptedKey(pem: ByteArray): Boolean {
+            val labels = pemLabelsOf(pem) ?: return false
+            return labels.any { it in PRIVATE_KEY_LABELS } && labels.none { "ENCRYPTED" in it }
+        }
+
         /** A configuration for the server at [host], a name or an address, not blank, with the defaults. */
         @JvmStatic
         public fun host(host: String): ValkeyConfig =
@@ -117,6 +187,9 @@ public class ValkeyConfig private constructor(
                 tls = true,
                 cluster = false,
                 requestTimeout = Duration.ofSeconds(1),
+                trustedCertificates = null,
+                clientCertificate = null,
+                clientKey = null,
             )
 
         /**

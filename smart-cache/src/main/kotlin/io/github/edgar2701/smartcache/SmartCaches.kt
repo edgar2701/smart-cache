@@ -292,9 +292,10 @@ public class SmartCaches internal constructor(
          * Meanwhile `get` goes to the source of truth (one load per key) and keeps nothing, unless the cache sets
          * `outageTtl`: then what it loads or `put`s stays in memory for `outageTtl`. `put`, `invalidate` and `write`
          * end without error, and the keys they changed are deleted from Valkey when it answers again. A deletion that
-         * Valkey refuses then is tried again as below. A wrong host, port or TLS setting looks the same and starts the
-         * instance in outage mode; on a cluster, a wrong TLS setting throws instead, because a node answers. With a
-         * `requestTimeout` of more than about 5 s, a wrong TLS setting may throw instead.
+         * Valkey refuses then is tried again as below. A wrong host, port, TLS setting or certificate looks the same and
+         * starts the instance in outage mode; on a cluster, a wrong TLS setting or certificate throws instead, because a
+         * node answers. With a `requestTimeout` of more than about 5 s, a wrong TLS setting or certificate may throw
+         * instead. A client key that does not match its certificate throws, also on a single server.
          *
          * **When Valkey refuses an order** (permissions or data), only that operation fails: a load uses the source,
          * and `put` and `invalidate` throw [SmartCacheException] after trying. A `write` whose block completed returns its

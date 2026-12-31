@@ -24,12 +24,33 @@ class JavaValkeyConfigTest {
 
         assertEquals(
                 "ValkeyConfig(host=valkey.internal, port=6390, username=svc, password=***, tls=false, cluster=true, "
-                        + "requestTimeout=PT2S)",
+                        + "requestTimeout=PT2S, trustedCertificates=null, clientCertificate=null)",
                 config.toString());
         assertEquals(
                 "ValkeyConfig(host=valkey.internal, port=6379, username=null, password=null, tls=true, cluster=false, "
-                        + "requestTimeout=PT1S)",
+                        + "requestTimeout=PT1S, trustedCertificates=null, clientCertificate=null)",
                 base.toString());
+    }
+
+    @Test
+    void theCertificatesAreSetFromJavaAndToStringOnlySaysThatTheyAre() {
+        // The markers are composed: the repository hygiene scan rejects a private key written whole.
+        byte[] certificate = pem("CERTIFICATE", "certificatebody");
+        byte[] key = pem("PRIVATE" + " KEY", "keybody");
+
+        ValkeyConfig config =
+                ValkeyConfig.host("h").withTrustedCertificates(certificate).withClientCertificate(certificate, key);
+
+        assertEquals(
+                "ValkeyConfig(host=h, port=6379, username=null, password=null, tls=true, cluster=false, "
+                        + "requestTimeout=PT1S, trustedCertificates=set, clientCertificate=set)",
+                config.toString());
+    }
+
+    private static byte[] pem(String kind, String body) {
+        String dashes = "-----";
+        return (dashes + "BEGIN " + kind + dashes + "\n" + body + "\n" + dashes + "END " + kind + dashes + "\n")
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     }
 
     @Test
@@ -38,7 +59,7 @@ class JavaValkeyConfigTest {
 
         assertEquals(
                 "ValkeyConfig(host=valkey.internal, port=6390, username=svc, password=***, tls=true, cluster=true, "
-                        + "requestTimeout=PT1S)",
+                        + "requestTimeout=PT1S, trustedCertificates=null, clientCertificate=null)",
                 config.toString());
         // The http URL is composed: the repository hygiene scan rejects it written whole.
         assertThrows(IllegalArgumentException.class, () -> ValkeyConfig.fromUrl("http:" + "//valkey.internal"));

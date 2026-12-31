@@ -12,12 +12,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A comparison of `remote` and `tiered` with Valkey used directly, that anyone can repeat, in `docs/performance.md`.
 - `ValkeyConfig.fromUrl`: the configuration from a URL with the scheme `redis`, `rediss`, `valkey` or `valkeys`, with percent-encoded credentials. What it does not accept is rejected, with a message that never holds a part of the URL.
 - `SmartCaches.setValkeyClientLog`: the level of the native log of the Valkey client, and optionally a file for it. You no longer have to declare `valkey-glide` to change it; if you did it only for that, you can remove it.
+- `ValkeyConfig.withTrustedCertificates` and `ValkeyConfig.withClientCertificate`: TLS with a private CA, and with a client certificate, both in PEM format. The CA you give replaces those of the system. The private key must be unencrypted, and it is never logged or shown by `toString()`. PEM that is not well formed is rejected.
 
 ### Changed
 
 - **`write` and `writeAll` return the result of the block even if Valkey refuses to delete a key.** Before, they threw `InvalidationFailedException`, although the source was already written, and a `write` inside the block of another cut it short. If you catch that exception, delete that `catch` and register a `SmartCacheListener`: `onRefusedChanges` tells you of the refusal. `invalidate` and `put` still throw `SmartCacheException`, and an `Error` is still thrown.
 - New log line, also without a listener: at most once per minute and cache, a `WARNING` with how many changed keys Valkey refused and how many changes are not tracked. It contains the name of the cache and no keys.
 - New log line: a `WARNING` when Valkey refuses a change made after `close()` (the block of a `write` that was still running). Of this line and that of a change not sent after `close()`, only one is written, once, and only if `close()` did not already warn. It contains no keys.
+- The startup warning, when Valkey does not answer, now also names the certificates.
+- `ValkeyConfig.toString()` ends with whether the certificates are set (`trustedCertificates` and `clientCertificate`), never with their content.
 
 ### Deprecated
 
