@@ -42,7 +42,7 @@ Medians of 3 runs on an Apple M1 (8 cores, 16 GiB), with Valkey in Docker on the
 
 ## Quick start
 
-Add the library (version **0.1.1**):
+Add the library (version **0.2.0**):
 
 <!-- install -->
 ```kotlin
@@ -53,7 +53,7 @@ plugins {
 }
 
 dependencies {
-    implementation("io.github.edgar2701:smart-cache:0.1.1")
+    implementation("io.github.edgar2701:smart-cache:0.2.0")
     // To call the suspend functions from Kotlin (runBlocking, Dispatchers.IO).
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     // Only if your own classes are @Serializable (@ProtoNumber lives here).
@@ -328,7 +328,7 @@ It is always bounded, but the windows are real:
 
 ## Status
 
-The latest version is **0.1.1**, published on [Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701/smart-cache). Before version 1.0 the API can still change. See [CHANGELOG.md](CHANGELOG.md) for what each version contains; the design is in [PLAN.md](PLAN.md).
+The latest version is **0.2.0**, published on [Maven Central](https://central.sonatype.com/artifact/io.github.edgar2701/smart-cache). Before version 1.0 the API can still change. See [CHANGELOG.md](CHANGELOG.md) for what each version contains; the design is in [PLAN.md](PLAN.md).
 
 - Java 11 or later.
 - To compile Kotlin code against it, Kotlin 2.2 or later; an older compiler cannot read the library. Java projects need no Kotlin plugin.
