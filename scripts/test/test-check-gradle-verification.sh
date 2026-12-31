@@ -390,6 +390,52 @@ off_case AT-OS13_neg_mode_settings_kts append settings.gradle.kts "$SETTING"
 off_case AT-OS13_neg_mode_groovy create extra.gradle "$SETTING"
 off_case AT-OS13_neg_mode_precompiled_script append build-logic/src/main/kotlin/smartcache.publishing.gradle.kts "$SETTING"
 
+# The long option also works with a single dash.
+ONE_DASH="-${DEP}-verification"
+off_case AT-OS13_neg_one_dash_workflow append "$WORKFLOW" "        run: ./gradlew build $ONE_DASH off"
+off_case AT-OS13_neg_one_dash_script append scripts/check-oss-docs.sh "./gradlew build $ONE_DASH off"
+
+# Lines of a .properties file: an even number of backslashes does not continue the line, and a lone CR
+# ends it.
+CR=$'\r'
+off_case AT-OS13_neg_property_after_even_backslashes append gradle.properties "a=b\\\\${NL}$PROP=off"
+off_case AT-OS13_neg_property_after_comment_and_cr append gradle.properties "# note${CR}$PROP=off"
+off_case AT-OS13_neg_property_after_line_and_cr append gradle.properties "a=b${CR}$PROP=off"
+off_case AT-OS13_neg_property_space_after_even_backslashes append gradle.properties "a=b\\\\${NL}$PROP off"
+off_case AT-OS13_neg_property_space_after_line_and_cr append gradle.properties "a=b${CR}$PROP off"
+
+# The option and its value as separate items of a list.
+off_case AT-OS13_neg_workflow_args_list append "$WORKFLOW" "          args: [\"$SHORT\", \"off\"]"
+COMMAND_OFF="commandLine(\"./gradlew\", \"$FLAG\", \"off\")"
+off_case AT-OS13_neg_command_line_kts append build.gradle.kts "$COMMAND_OFF"
+off_case AT-OS13_neg_command_line_buildlogic_kotlin append build-logic/src/main/kotlin/smartcache/buildlogic/HygieneRules.kt "$COMMAND_OFF"
+
+# Directories named like build outputs are still read under .github and scripts.
+off_case AT-OS13_neg_action_in_build_dir create .github/actions/build/action.yml "      run: ./gradlew build $FLAG off"
+off_case AT-OS13_neg_script_in_out_dir create scripts/out/x.sh "./gradlew build $FLAG off"
+off_case AT-OS13_neg_script_in_target_dir create scripts/target/x.sh "./gradlew build $FLAG off"
+
+# A script whose name holds a line break: any failure will do, the path cannot be printed on one line.
+LINE="./gradlew build $FLAG off"
+expect_fail AT-OS13_neg_script_name_with_line_break "create 'scripts/a${NL}b.sh'"
+
+# Metadata: an extra checksum to trust, and processing instructions.
+ALSO='<also-trust value=\"0000000000000000000000000000000000000000000000000000000000000000\"/>'
+ALSO_PROGRAM="/<sha256 / && !done { sub(/\\/>[[:space:]]*\$/, \">$ALSO</sha256>\"); done = 1 } { print }"
+expect_fail "AT-OS13_neg_also_trust" \
+  "rewrite \$ROOT_METADATA \"\$ALSO_PROGRAM\"" \
+  "root build: <also-trust> is not allowed"
+expect_fail "AT-OS13_neg_consumer_also_trust" \
+  "consumer_awk \"\$ALSO_PROGRAM\"" \
+  "release/consumer-check/: <also-trust> is not allowed"
+
+expect_fail "AT-OS13_neg_processing_instruction" \
+  "rewrite \$ROOT_METADATA '{ print } NR == 1 { print \"<?xml-stylesheet href=\\\"x\\\"?>\" }'" \
+  "root build: $COMMENTS"
+expect_fail "AT-OS13_neg_processing_instruction_on_first_line" \
+  "rewrite \$LOGIC_METADATA 'NR == 1 { \$0 = \$0 \"<?note?>\" } { print }'" \
+  "build-logic/: $COMMENTS"
+
 # What stays allowed next to the forms above.
 allowed_case() { # id append|create file line
   LINE="$4"
@@ -405,6 +451,11 @@ allowed_case AT-OS13_pos_awk_separator append scripts/check-oss-docs.sh "awk $SH
 allowed_case AT-OS13_pos_property_commented append gradle.properties "#$PROP=off"
 allowed_case AT-OS13_pos_enable_verification append build.gradle.kts \
   "configurations.all { resolutionStrategy.enable${CAP}Verification() }"
+allowed_case AT-OS13_pos_one_dash_strict append scripts/check-oss-docs.sh "./gradlew build $ONE_DASH strict"
+allowed_case AT-OS13_pos_workflow_args_list_strict append "$WORKFLOW" "          args: [\"$SHORT\", \"strict\"]"
+COMMAND_STRICT="commandLine(\"./gradlew\", \"$FLAG\", \"strict\")"
+allowed_case AT-OS13_pos_command_line_kts_strict append build.gradle.kts "$COMMAND_STRICT"
+allowed_case AT-OS13_pos_command_line_buildlogic_strict append build-logic/src/main/kotlin/smartcache/buildlogic/HygieneRules.kt "$COMMAND_STRICT"
 
 wait
 i=1
