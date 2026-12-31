@@ -430,6 +430,21 @@ internal class StandaloneValkey private constructor(
         Docker.runOk("unpause", container, timeout = 30.seconds)
     }
 
+    /**
+     * Makes the server a replica of a primary that does not exist (nothing listens on port 1 of the container): it keeps
+     * its data, goes on serving reads (`replica-serve-stale-data` is `yes` by default, so there is no `MASTERDOWN`) and
+     * refuses writes with `READONLY`, as an old primary does after a failover. A real second server would replace the
+     * data with its own at the first synchronization, and the old values that a test looks for would be gone.
+     */
+    fun becomeReplica() {
+        check(cli("REPLICAOF", "127.0.0.1", "1") == "OK") { "REPLICAOF failed" }
+    }
+
+    /** Makes the server a primary again, with the data it kept. */
+    fun becomePrimary() {
+        check(cli("REPLICAOF", "NO", "ONE") == "OK") { "REPLICAOF NO ONE failed" }
+    }
+
     /** Stops the server if it runs and starts it again with the same data, on [onPort] (the same one by default). */
     fun restart(onPort: Int = port) {
         replaceServer { startServer(onPort) }
@@ -464,10 +479,17 @@ internal class StandaloneValkey private constructor(
     }
 }
 
-/** A cluster of three primaries in ONE container; each node uses the same port inside and outside. */
-internal class ClusterValkey private constructor() : ValkeyFixture {
+/**
+ * A cluster of three primaries in ONE container; each node uses the same port inside and outside. With [replicas], each
+ * primary also has one replica, six nodes in all, and [nodeTimeout] is their `cluster-node-timeout`.
+ */
+internal class ClusterValkey private constructor(
+    private val replicas: Boolean = false,
+    private val nodeTimeout: Duration? = null,
+) : ValkeyFixture {
     private val volume = Docker.createVolume()
-    private var ports = freeClusterPorts()
+    private val nodeCount = if (replicas) 6 else 3
+    private var ports = freeClusterPorts(count = nodeCount)
     private lateinit var container: String
 
     init {
@@ -485,7 +507,7 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
             Docker.startContainerOnFreePorts(
                 "cluster",
                 volume,
-                nextPorts = { (if (first) ports else freeClusterPorts()).also { first = false } },
+                nextPorts = { (if (first) ports else freeClusterPorts(count = nodeCount)).also { first = false } },
                 spec = { chosen -> "sh" to listOf("-c", script(chosen)) },
             )
         container = started.first
@@ -505,7 +527,9 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
         done
         # Only the first start creates the cluster; a restart finds it again in nodes.conf, on the same volume.
         if [ ! -f /data/cluster-created ]; then
-          valkey-cli --cluster create ${ports.joinToString(" ") { "127.0.0.1:$it" }} --cluster-yes
+          valkey-cli --cluster create ${ports.joinToString(
+            " ",
+        ) { "127.0.0.1:$it" }} --cluster-yes${if (replicas) " --cluster-replicas 1" else ""}
           touch /data/cluster-created
         fi
         exec tail -f /dev/null
@@ -534,14 +558,150 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
                 "cluster_state:ok" in info && "cluster_slots_assigned:16384" in info
             }
         }
+        if (replicas) awaitReplication()
+    }
+
+    /** Waits until every node knows the three primaries and their replicas, and each replica follows its primary. */
+    private fun awaitReplication() {
+        for (port in ports) {
+            awaitCondition("the node on port $port sees three primaries and three replicas, in sync", timeout = 90.seconds) {
+                val nodes = nodes(port)
+                nodes.count { it.primary } == 3 &&
+                    nodes.count { !it.primary } == 3 &&
+                    (replicationInfo(port)["role"] == "master" || replicationInfo(port)["master_link_status"] == "up")
+            }
+        }
     }
 
     /** The command that starts the node on [port] in the background, the same at the first start and after [stopNode]. */
     private fun nodeCommand(port: String): String =
         "valkey-server --port $port --dir /data/$port --cluster-enabled yes --cluster-config-file nodes.conf " +
-            "--cluster-announce-ip 127.0.0.1 --appendonly yes --protected-mode no --daemonize yes --logfile /data/$port/valkey.log"
+            "--cluster-announce-ip 127.0.0.1 --appendonly yes --protected-mode no --daemonize yes --logfile /data/$port/valkey.log" +
+            (nodeTimeout?.let { " --cluster-node-timeout ${it.inWholeMilliseconds}" } ?: "") +
+            // The default waits 5 s for more replicas before the first synchronization.
+            (if (replicas) " --repl-diskless-sync-delay 0" else "")
 
-    /** The ports of the three primaries. */
+    /** A line of `CLUSTER NODES`: who the node is, whether it is a primary and which slots it holds. */
+    private class Node(
+        val id: String,
+        val port: Int,
+        val primary: Boolean,
+        val primaryId: String,
+        val failed: Boolean,
+        val slots: List<IntRange>,
+    )
+
+    /** The nodes as the node on [port] sees them. */
+    private fun nodes(port: Int): List<Node> =
+        cliOnNode(port, "cluster", "nodes").lines().filter { it.isNotBlank() }.map { line ->
+            val fields = line.trim().split(" ")
+            val flags = fields[2].split(",")
+            Node(
+                id = fields[0],
+                port = fields[1].substringBefore('@').substringAfterLast(':').toInt(),
+                primary = "master" in flags,
+                primaryId = fields[3],
+                failed = "fail" in flags,
+                // A slot under migration is written between brackets and is not one the node serves.
+                slots =
+                    fields.drop(8).filterNot { it.startsWith("[") }.map {
+                        it.substringBefore('-').toInt()..it.substringAfter('-').toInt()
+                    },
+            )
+        }
+
+    /** The fields of `INFO replication` of the node on [port]. */
+    fun replicationInfo(port: Int): Map<String, String> =
+        cliOnNode(port, "info", "replication")
+            .lines()
+            .filter { ':' in it }
+            .associate { it.substringBefore(':') to it.substringAfter(':').trim() }
+
+    /** Whether the server on [port] answers `PING`. */
+    fun isAlive(port: Int): Boolean =
+        Docker.run("exec", container, "valkey-cli", "-p", "$port", "ping", timeout = 30.seconds).output == "PONG"
+
+    /** The ports of the nodes that answer. */
+    fun liveNodes(): List<Int> = ports.filter(::isAlive)
+
+    /** For each of [keys], the port of the primary that holds its slot, as the first live node sees it. */
+    fun primariesOf(keys: List<String>): Map<String, Int> {
+        val live = liveNodes().first()
+        // One `docker exec` for all of them: one per key would take minutes for a few hundred.
+        val ask = "for key in \"\$@\"; do valkey-cli -p $live cluster keyslot \"\$key\"; done"
+        val slots = Docker.runOk("exec", container, "sh", "-c", ask, "sh", *keys.toTypedArray(), timeout = 60.seconds).lines()
+        val primaries = nodes(live).filter { it.primary && !it.failed }
+        return keys.zip(slots).associate { (key, slot) ->
+            key to primaries.single { node -> node.slots.any { slot.toInt() in it } }.port
+        }
+    }
+
+    /** The port of the primary that holds the slot of [key]. */
+    fun primaryOf(key: String): Int = primariesOf(listOf(key)).getValue(key)
+
+    /** The port of the replica of the primary on [primary]. */
+    fun replicaOf(primary: Int): Int {
+        val nodes = nodes(liveNodes().first())
+        val id = nodes.single { it.port == primary }.id
+        return nodes.single { !it.primary && it.primaryId == id }.port
+    }
+
+    /** Waits until each replica has applied all that its primary had written when this was called. */
+    fun awaitReplicated() {
+        for (primary in ports.filter { isAlive(it) && replicationInfo(it)["role"] == "master" }) {
+            val written = replicationInfo(primary).getValue("master_repl_offset").toLong()
+            val replica = replicaOf(primary)
+            awaitCondition("the replica on port $replica reaches the offset $written of its primary on port $primary") {
+                (replicationInfo(replica)["slave_repl_offset"]?.toLong() ?: -1) >= written
+            }
+        }
+    }
+
+    /** Kills the node on [port] with `SIGKILL`: unlike `SHUTDOWN`, it does not wait for its replica. */
+    fun kill(port: Int) {
+        signal(port, "KILL")
+        awaitCondition("the node on port $port is dead") { !isAlive(port) }
+    }
+
+    /** Sends the signal [name] to the server process of the node on [port], whose id is [pid]. */
+    fun signal(
+        port: Int,
+        name: String,
+        pid: Long = processId(port),
+    ) {
+        Docker.runOk("exec", container, "sh", "-c", "kill -$name $pid", timeout = 30.seconds)
+    }
+
+    /** The process id, inside the container, of the server on [port]. A stopped process does not answer: ask before. */
+    fun processId(port: Int): Long =
+        cliOnNode(port, "info", "server")
+            .lines()
+            .single { it.startsWith("process_id:") }
+            .substringAfter(':')
+            .trim()
+            .toLong()
+
+    /** Waits until the replica on [port] is a primary and every live node sees the cluster ok with every slot assigned. */
+    fun awaitPromoted(
+        port: Int,
+        timeout: Duration = 60.seconds,
+    ) {
+        awaitCondition("the replica on port $port is a primary and every live node sees the cluster ok", timeout = timeout) {
+            replicationInfo(port)["role"] == "master" &&
+                liveNodes().all { node ->
+                    val info = cliOnNode(node, "cluster", "info")
+                    "cluster_state:ok" in info && "cluster_slots_assigned:16384" in info
+                }
+        }
+    }
+
+    /** `CLUSTER FAILOVER` on the replica on [replica]: an ordered failover, in which its primary takes part. */
+    fun failover(replica: Int) {
+        val reply = cliOnNode(replica, "cluster", "failover")
+        check(reply == "OK") { "CLUSTER FAILOVER on port $replica: $reply" }
+    }
+
+    /** The ports of all the nodes: the three primaries, or the six nodes with replicas. */
     val nodePorts: List<Int> get() = ports
 
     /** Stops one primary (a clean SHUTDOWN that keeps its data) and leaves the other two running. */
@@ -628,12 +788,15 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
 
     companion object {
         /**
-         * Three ports from [candidates], no two equal or 10000 apart: a node listens on its port and on that plus 10000,
+         * [count] ports from [candidates], no two equal or 10000 apart: a node listens on its port and on that plus 10000,
          * the port of the cluster bus, so such a pair would leave one node unable to start.
          */
-        fun freeClusterPorts(candidates: () -> Int = Docker::freeClusterPort): List<Int> {
+        fun freeClusterPorts(
+            candidates: () -> Int = Docker::freeClusterPort,
+            count: Int = 3,
+        ): List<Int> {
             val chosen = mutableListOf<Int>()
-            while (chosen.size < 3) {
+            while (chosen.size < count) {
                 val port = candidates()
                 if (chosen.none { it == port || abs(it - port) == CLUSTER_BUS_OFFSET }) chosen += port
             }
@@ -645,6 +808,12 @@ internal class ClusterValkey private constructor() : ValkeyFixture {
         fun start(): ClusterValkey {
             Docker.requireAvailable()
             return ClusterValkey()
+        }
+
+        /** Three primaries with one replica each; [nodeTimeout] sets how soon a dead primary is replaced. */
+        fun startWithReplicas(nodeTimeout: Duration): ClusterValkey {
+            Docker.requireAvailable()
+            return ClusterValkey(replicas = true, nodeTimeout = nodeTimeout)
         }
     }
 }
