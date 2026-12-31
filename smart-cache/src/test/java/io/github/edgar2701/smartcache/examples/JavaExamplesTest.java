@@ -2,20 +2,26 @@
 package io.github.edgar2701.smartcache.examples;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import io.github.edgar2701.smartcache.CacheOptions;
 import io.github.edgar2701.smartcache.JavaFixtures;
 import io.github.edgar2701.smartcache.SmartCacheAsync;
 import io.github.edgar2701.smartcache.SmartCachesAsync;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
+import java.util.stream.Collectors;
 import kotlinx.coroutines.test.TestCoroutineScheduler;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -129,5 +135,56 @@ final class JavaExamplesTest {
             TieredExample.run(caches, find, delete, io);
         }
         verify();
+    }
+
+    @Test
+    void theApplicationReadsTheNewValueAfterSaveAndAsksTheSourceOnlyWhenItMust() {
+        Map<Long, String> rows = new ConcurrentHashMap<>(Map.of(42L, "Alan")) {
+            @Override
+            public String get(Object id) {
+                finds.incrementAndGet();
+                return super.get(id);
+            }
+        };
+        try (SmartCachesAsync caches = JavaFixtures.tiered(JavaFixtures.newStore(), JavaFixtures.newHub())) {
+            Application.Names names = new Application.Names(caches, rows, io);
+
+            assertEquals("Alan", names.find(42L).join());
+            assertEquals("Alan", names.find(42L).join());
+            assertEquals(1, finds.get());
+
+            names.save(42L, "Ada").join();
+
+            assertEquals("Ada", names.find(42L).join());
+            assertEquals(null, names.find(7L).join());
+            assertEquals(3, finds.get());
+        }
+    }
+
+    @Test
+    void theListenerOfTheApplicationPrintsTheThreeEventsWithoutKeys() {
+        ByteArrayOutputStream printed = new ByteArrayOutputStream();
+        PrintStream original = System.err;
+        System.setErr(new PrintStream(printed, true));
+        try {
+            TestCoroutineScheduler scheduler = new TestCoroutineScheduler();
+            try (SmartCachesAsync caches = JavaFixtures.remoteOn(
+                    scheduler, JavaFixtures.newStoreRefusingDeletes(), new Application.Listener(), "TimeoutException")) {
+                SmartCacheAsync<String, String> names = caches.cache(
+                        "names", String.class, String.class, id -> CompletableFuture.completedFuture("name"),
+                        CacheOptions.ttl(Duration.ofMinutes(10)));
+                scheduler.runCurrent();
+                scheduler.advanceTimeBy(5_000);
+                scheduler.runCurrent();
+                names.write("secret-key", () -> CompletableFuture.completedFuture("saved"));
+                scheduler.runCurrent();
+            }
+        } finally {
+            System.setErr(original);
+        }
+        assertEquals(
+                List.of("Valkey is down: TimeoutException", "Valkey is back", "names: 1 refused, 0 untracked, 1 waiting"),
+                printed.toString().lines().collect(Collectors.toList()));
+        assertFalse(printed.toString().contains("secret-key"));
     }
 }

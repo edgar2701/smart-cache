@@ -62,7 +62,8 @@ public class ValkeyConfig private constructor(
      * A copy that trusts the certificate authorities in [pem], one or more certificates in PEM format, to verify the
      * certificate of the server. They replace those of the system, they are not added to them, so include every CA you
      * need. The array is copied, so you can clear yours. It needs TLS: with TLS off it is rejected, and so is turning
-     * TLS off afterwards. To renew a certificate, create the instance again.
+     * TLS off afterwards. To renew a certificate, build a new `ValkeyConfig` with the new PEM, create a new
+     * `SmartCaches` with it and close the old one.
      *
      * @throws IllegalArgumentException if [pem] holds no well-formed PEM certificate, or TLS is off.
      */
@@ -78,7 +79,8 @@ public class ValkeyConfig private constructor(
      * format, optionally followed by its chain; [privateKeyPem] is its private key, unencrypted, in PEM format: PKCS#8,
      * PKCS#1 (RSA) or SEC1 (EC). Both arrays are copied, so you can clear yours. The private key is treated like the
      * password: it is never logged, never part of an exception and never part of [toString]. It needs TLS: with TLS off
-     * it is rejected, and so is turning TLS off afterwards. To renew a certificate, create the instance again.
+     * it is rejected, and so is turning TLS off afterwards. To renew a certificate, build a new `ValkeyConfig` with the
+     * new PEM, create a new `SmartCaches` with it and close the old one.
      *
      * @throws IllegalArgumentException if [certificatePem] holds no well-formed PEM certificate, [privateKeyPem] holds
      *   no well-formed PEM of an unencrypted private key, or TLS is off.

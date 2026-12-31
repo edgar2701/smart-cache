@@ -15,7 +15,10 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -107,5 +110,62 @@ class KotlinExamplesTest {
         }
         assertEquals(2, repository.finds.get())
         assertEquals(listOf("my-app:inv"), bus.published.map { it.first })
+    }
+
+    @Test
+    fun `the application reads the new value after save and asks the source only when it must`() {
+        val repository = CountingRepository()
+        val store = InMemoryL2Store()
+        val bus = InMemoryBusHub()
+        SmartCaches(CacheRuntime(logger = CapturingLogger()), store, "my-app", bus = bus.bus("my-app:inv")).use { caches ->
+            val users = UserService(caches, repository)
+            runBlocking {
+                assertEquals(User(42, "Alan"), users.find(42))
+                assertEquals(User(42, "Alan"), users.find(42))
+                assertEquals(1, repository.finds.get())
+
+                users.save(User(42, "Ada"))
+
+                assertEquals(User(42, "Ada"), users.find(42))
+                assertEquals(null, users.find(7))
+            }
+        }
+        assertEquals(3, repository.finds.get())
+        assertEquals(1, repository.saves.get())
+        assertEquals(listOf("my-app:inv"), bus.published.map { it.first })
+    }
+
+    @Test
+    fun `the listener of the application prints the three events without keys`() {
+        val printed = ByteArrayOutputStream()
+        val original = System.err
+        System.setErr(PrintStream(printed, true))
+        try {
+            runTest {
+                val store = InMemoryL2Store().apply { failAll(L2Op.DELETE, InMemoryL2Store.rejected()) }
+                val runtime = testRuntime(listener = AlertListener)
+                tieredCaches(store, InMemoryBusHub().bus(), runtime = runtime).use { caches ->
+                    val users = caches.cache<String, String>("users", source = { null }) { ttl = 10.minutes }
+                    users.write("secret-key") {}
+                    runCurrent()
+                    store.failAll(L2Op.GET)
+                    store.failAll(L2Op.PROBE)
+                    users.get("other-secret-key")
+                    runCurrent()
+                    store.stopFailing(L2Op.GET)
+                    store.stopFailing(L2Op.PROBE)
+                    advanceTimeBy(5.seconds)
+                    runCurrent()
+                }
+            }
+        } finally {
+            System.setErr(original)
+        }
+        val lines = printed.toString().lines().filter { it.isNotEmpty() }
+        assertEquals(
+            listOf("users: 1 refused, 0 untracked, 1 waiting", "Valkey is down: TimeoutException", "Valkey is back"),
+            lines,
+        )
+        assertFalse(printed.toString().contains("secret-key"))
     }
 }

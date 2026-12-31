@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A comparison of `remote` and `tiered` with Valkey used directly, that anyone can repeat, in `docs/performance.md`.
 - `ValkeyConfig.fromUrl`: the configuration from a URL with the scheme `redis`, `rediss`, `valkey` or `valkeys`, with percent-encoded credentials. What it does not accept is rejected, with a message that never holds a part of the URL.
 - `SmartCaches.setValkeyClientLog`: the level of the native log of the Valkey client, and optionally a file for it. You no longer have to declare `valkey-glide` to change it; if you did it only for that, you can remove it.
-- `ValkeyConfig.withTrustedCertificates` and `ValkeyConfig.withClientCertificate`: TLS with a private CA, and with a client certificate, both in PEM format. The CA you give replaces those of the system. The private key must be unencrypted, and it is never logged or shown by `toString()`. PEM that is not well formed is rejected.
+- `ValkeyConfig.withTrustedCertificates` and `ValkeyConfig.withClientCertificate`: TLS with a private CA, and with a client certificate, both in PEM format. The CA you give replaces those of the system. The private key must be unencrypted, and it is never logged or shown by `toString()`. The form of the PEM is checked when you set it (its markers, and only Base64 inside), but not whether it holds a valid certificate or key.
 
 ### Changed
 

@@ -75,11 +75,16 @@ internal class Certificates private constructor(
                     listOf(command) + args +
                         listOf("-keystore", store(alias), "-storetype", "PKCS12", "-storepass:env", "STORE_PASSWORD"),
                 ).redirectErrorStream(true)
+            // To a file: reading a pipe would block on a silent keytool before the limit of `waitFor` starts.
+            val output = File(directory, "keytool.log")
+            builder.redirectOutput(output)
             builder.environment()["STORE_PASSWORD"] = password
             val process = builder.start()
-            val output = process.inputStream.bufferedReader().readText()
-            check(process.waitFor(60, TimeUnit.SECONDS)) { "keytool ${args.first()} did not finish" }
-            check(process.exitValue() == 0) { "keytool ${args.first()} failed: $output" }
+            if (!process.waitFor(60, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                error("keytool ${args.first()} did not finish")
+            }
+            check(process.exitValue() == 0) { "keytool ${args.first()} failed: ${output.readText()}" }
         }
 
         private fun generate(
