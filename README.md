@@ -16,6 +16,8 @@ Which mode to choose, the examples and when Valkey directly is enough are recomm
 | `remote` | Valkey (GLIDE client) | Instances must share the data | User profiles, orders already closed |
 | `tiered` | Memory and Valkey, with invalidation notices over pub/sub | Shared data that is read very often and changes little | A product catalog, shared settings |
 
+`remote` and `tiered` need a Valkey server, or a compatible Redis: see [Status](#status).
+
 **Do not use it for:**
 
 - **Data that cannot be old**, such as a balance or the stock you are about to sell. The cache [can return an old value](#guarantees-you-can-read-old-data): read the source instead.
@@ -328,7 +330,7 @@ The latest version is **0.1.1**, published on [Maven Central](https://central.so
 
 - Java 11 or later.
 - To compile Kotlin code against it, Kotlin 2.2 or later; an older compiler cannot read the library. Java projects need no Kotlin plugin.
-- Valkey, for `remote` and `tiered`. The tests run against Valkey 9.2.1 with GLIDE 2.6.0.
+- A server for `remote` and `tiered`: Valkey. The tests run against Valkey 9.2.1 with GLIDE 2.6.0. Redis 6.2 to 7.2 should also work, because GLIDE 2.6.0 [lists those versions as compatible](https://github.com/valkey-io/valkey-glide/blob/v2.6.0/README.md#supported-engine-versions), but the automated tests of this project do not cover Redis. Redis 8 is not on that list.
 - The GLIDE JAR (about 44 MB, with a native library) is a dependency even if you only use `local`.
 
 ## More pages
@@ -353,3 +355,5 @@ License: Apache-2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
 ## Trademarks
 
 Valkey is a trademark of LF Projects, LLC. smart-cache is an independent project and is not affiliated with or endorsed by the Valkey project or LF Projects.
+
+Redis is a registered trademark of Redis Ltd. Any rights therein are reserved to Redis Ltd. smart-cache is not affiliated with, endorsed, supported or certified by Redis Ltd.
